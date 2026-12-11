@@ -3,7 +3,7 @@
 Cliente de música multiplataforma (Windows, Linux, Android) hecho con **Rust + Tauri v2**.
 
 - Importa playlists **públicas** de Spotify sin API keys (parsing del HTML público).
-- Reproduce el audio buscando cada pista en **YouTube Music** (InnerTube vía `rustypipe`).
+- Busca cada pista en **YouTube Music** (InnerTube vía `rustypipe`) y extrae el audio con **yt-dlp**.
 - Todo se guarda en una base **SQLite** local.
 
 > Estado: Fase 1 en desarrollo.
@@ -14,8 +14,11 @@ Requisitos en Windows: Rust (toolchain **MSVC**), Node 20+, VS Build Tools, WebV
 
 ```sh
 npm install
+node scripts/fetch-yt-dlp.mjs   # descarga yt-dlp (verifica SHA-256) a src-tauri/binaries/
 npx tauri dev
 ```
+
+![Reproductor](docs/screenshots/2026-12-11-reproductor.jpg)
 
 Pruebas:
 

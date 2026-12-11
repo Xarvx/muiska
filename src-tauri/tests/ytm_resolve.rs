@@ -1,8 +1,8 @@
 //! Pruebas contra YouTube Music real. Ejecutar con:
 //! `cargo test --test ytm_resolve -- --ignored --nocapture`
 
-use muiska_lib::db;
 use muiska_lib::spotify;
+use muiska_lib::ytdlp::YtDlp;
 use muiska_lib::ytm::YtMusic;
 use muiska_lib::ytm::matching::Wanted;
 
@@ -10,6 +10,8 @@ use muiska_lib::ytm::matching::Wanted;
 #[ignore = "requiere red"]
 async fn finds_and_streams_known_tracks() {
     let ytm = YtMusic::new(None).unwrap();
+    let ytdlp = YtDlp::locate(None);
+    println!("yt-dlp: {}", ytdlp.binary().display());
     let http = spotify::http_client().unwrap();
 
     let cases = [
@@ -29,7 +31,7 @@ async fn finds_and_streams_known_tracks() {
             m.score.unwrap_or(0.0)
         );
 
-        let s = ytm.resolve_stream(&m.video_id).await.unwrap();
+        let s = ytdlp.resolve(&m.video_id).await.unwrap();
         println!(
             "   {} {:?} {} kbps, {:?} bytes, caduca en {} min",
             s.codec.as_deref().unwrap_or("?"),
@@ -39,16 +41,20 @@ async fn finds_and_streams_known_tracks() {
             (s.expires_at - db_now()) / 60
         );
 
-        let mut req = http.get(&s.url).header("Range", "bytes=0-65535");
-        if let Some(ua) = &s.user_agent {
-            req = req.header("User-Agent", ua);
+        // Primer trozo y uno pasado el primer MiB (donde fallaba el cliente iOS de rustypipe).
+        let total = s.content_length.unwrap_or(2_200_000) as u64;
+        for (a, b) in [(0u64, 65_535u64), (1_048_576, 1_114_111), (total - 65_536, total - 1)] {
+            let mut req = http.get(&s.url).header("Range", format!("bytes={a}-{b}"));
+            if let Some(ua) = &s.user_agent {
+                req = req.header("User-Agent", ua);
+            }
+            let res = req.send().await.unwrap();
+            let status = res.status();
+            let len = res.bytes().await.unwrap().len();
+            println!("   googlevideo bytes={a}-{b} → {status}, {len} B");
+            assert!(status.is_success(), "googlevideo devolvió {status} en {a}-{b}");
+            assert_eq!(len as u64, b - a + 1);
         }
-        let res = req.send().await.unwrap();
-        let status = res.status();
-        let len = res.bytes().await.unwrap().len();
-        println!("   googlevideo → {status}, {len} bytes");
-        assert!(status.is_success(), "googlevideo devolvió {status}");
-        assert_eq!(len, 65_536);
     }
 }
 
@@ -86,75 +92,7 @@ async fn matches_users_playlist_sample() {
     assert!(found * 10 >= n * 8, "menos del 80% de coincidencias");
 }
 
-/// Diagnóstico: qué rangos acepta googlevideo para una URL recién resuelta.
-#[tokio::test]
-#[ignore = "requiere red"]
-async fn probe_range_limits() {
-    let ytm = YtMusic::new(None).unwrap();
-    let http = spotify::http_client().unwrap();
-    let s = ytm.resolve_stream("dgKVWq165wU").await.unwrap();
-    println!("UA: {:?}\nlen: {:?}", s.user_agent, s.content_length);
-    let host = s.url.split('/').nth(2).unwrap_or("");
-    let c_param = s.url.split(['?', '&']).find(|p| p.starts_with("c=")).unwrap_or("c=?");
-    println!("host: {host} {c_param}");
-
-    let ranges = [(0u64, 65_535u64), (0, 524_287), (0, 1_048_575), (1_048_576, 2_097_151), (2_500_000, 2_600_000)];
-    for (a, b) in ranges {
-        for via_param in [false, true] {
-            let mut req = if via_param {
-                http.get(format!("{}&range={a}-{b}", s.url))
-            } else {
-                http.get(&s.url).header("Range", format!("bytes={a}-{b}"))
-            };
-            if let Some(ua) = &s.user_agent {
-                req = req.header("User-Agent", ua);
-            }
-            let res = req.send().await.unwrap();
-            let st = res.status();
-            let n = res.bytes().await.map(|b| b.len()).unwrap_or(0);
-            println!("{a:>8}-{b:<8} {} → {st} ({n} B)", if via_param { "&range" } else { "Range " });
-        }
-    }
-}
-
-/// Diagnóstico: qué clientes InnerTube sirven el archivo completo sin PO token.
-#[tokio::test]
-#[ignore = "requiere red"]
-async fn probe_clients_beyond_first_mib() {
-    use rustypipe::client::{ClientType, RustyPipe};
-    let rp = RustyPipe::builder().no_botguard().no_reporter().no_storage().build().unwrap();
-    let http = spotify::http_client().unwrap();
-    for client in [ClientType::Tv, ClientType::Android, ClientType::Mobile, ClientType::Ios, ClientType::Desktop] {
-        let q = rp.query();
-        match q.player_from_client("dgKVWq165wU", client).await {
-            Ok(p) => {
-                let Some(a) = p.audio_streams.iter().max_by_key(|s| s.bitrate) else {
-                    println!("{client:?}: sin audio");
-                    continue;
-                };
-                let ua = q.user_agent(client).into_owned();
-                let mut line = format!("{client:?}: {} {}kbps", a.mime, a.bitrate / 1000);
-                for (s, e) in [(0u64, 1_048_575u64), (1_048_576, 2_097_151), (3_000_000, 3_100_000)] {
-                    let st = http
-                        .get(&a.url)
-                        .header("Range", format!("bytes={s}-{e}"))
-                        .header("User-Agent", &ua)
-                        .send()
-                        .await
-                        .map(|r| r.status().as_u16())
-                        .unwrap_or(0);
-                    line += &format!(" | {s}: {st}");
-                }
-                println!("{line}");
-            }
-            Err(e) => println!("{client:?}: ERROR {e}"),
-        }
-    }
-}
-
 fn db_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
-#[allow(dead_code)]
-fn _uses_db(_: db::YtMatch) {}

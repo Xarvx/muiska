@@ -20,7 +20,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process"] }
 
 # HTTP: rustls (ring) para no depender de OpenSSL en Linux/Android.
 # Fijado a 0.12 para compartir el mismo reqwest que usa rustypipe.
@@ -30,7 +30,7 @@ scraper = "0.29"
 # SQLite embebido (bundled) con migraciones versionadas.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "derive"] }
 
-# YouTube Music (InnerTube) — se usará en el siguiente paso de la Fase 1.
+# YouTube Music (InnerTube): solo búsqueda. El audio lo resuelve yt-dlp (sidecar).
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
 [profile.release]

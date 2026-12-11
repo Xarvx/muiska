@@ -4,6 +4,7 @@ pub mod db;
 pub mod error;
 pub mod media;
 pub mod spotify;
+pub mod ytdlp;
 pub mod ytm;
 
 use sqlx::SqlitePool;
@@ -14,6 +15,7 @@ pub struct AppState {
     pub db: SqlitePool,
     pub http: reqwest::Client,
     pub ytm: ytm::YtMusic,
+    pub ytdlp: ytdlp::YtDlp,
     /// Evita resolver la misma URL de audio varias veces en paralelo.
     pub resolve_lock: tokio::sync::Mutex<()>,
 }
@@ -30,7 +32,9 @@ pub fn run() {
             let db = tauri::async_runtime::block_on(db::open(&dir.join("muiska.db")))?;
             let http = spotify::http_client()?;
             let ytm = ytm::YtMusic::new(Some(&dir.join("rustypipe")))?;
-            app.manage(AppState { db, http, ytm, resolve_lock: Default::default() });
+            let ytdlp = ytdlp::YtDlp::locate(Some(dir.join("yt-dlp-cache")));
+            eprintln!("[muiska] yt-dlp: {}", ytdlp.binary().display());
+            app.manage(AppState { db, http, ytm, ytdlp, resolve_lock: Default::default() });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

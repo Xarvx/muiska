@@ -1,0 +1,184 @@
+//! Resolución de URLs de audio con yt-dlp (programa auxiliar / sidecar).
+//!
+//! rustypipe ya no desofusca las firmas de YouTube, así que delegamos la
+//! extracción en yt-dlp, que se actualiza en cuanto YouTube cambia algo.
+//! La búsqueda sigue en rustypipe (no necesita desofuscar).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::db::CachedStream;
+use crate::error::{AppError, AppResult};
+
+const EXE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+const TIMEOUT: Duration = Duration::from_secs(45);
+/// Opus (WebM) primero; AAC (M4A) como respaldo.
+const FORMAT: &str = "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio";
+
+pub struct YtDlp {
+    bin: PathBuf,
+    cache_dir: Option<PathBuf>,
+}
+
+/// Subconjunto del JSON de `yt-dlp -J`.
+#[derive(Deserialize)]
+struct Info {
+    url: Option<String>,
+    ext: Option<String>,
+    acodec: Option<String>,
+    abr: Option<f64>,
+    filesize: Option<i64>,
+    filesize_approx: Option<i64>,
+    #[serde(default)]
+    http_headers: BTreeMap<String, String>,
+}
+
+impl YtDlp {
+    /// Busca el binario: junto al ejecutable (sidecar empaquetado), variable
+    /// `MUISKA_YTDLP`, `src-tauri/binaries/` (solo en desarrollo) o el PATH.
+    pub fn locate(cache_dir: Option<PathBuf>) -> Self {
+        let beside_exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(EXE)))
+            .filter(|p| p.is_file());
+        let from_env = std::env::var_os("MUISKA_YTDLP").map(PathBuf::from).filter(|p| p.is_file());
+        let dev = dev_binary().filter(|p| p.is_file());
+        let bin = beside_exe.or(from_env).or(dev).unwrap_or_else(|| PathBuf::from(EXE));
+        Self { bin, cache_dir }
+    }
+
+    pub fn binary(&self) -> &Path {
+        &self.bin
+    }
+
+    /// Ejecuta yt-dlp y devuelve la mejor URL de solo audio para `video_id`.
+    pub async fn resolve(&self, video_id: &str) -> AppResult<CachedStream> {
+        let mut cmd = tokio::process::Command::new(&self.bin);
+        cmd.args(["-J", "--no-playlist", "--no-warnings", "--no-progress", "--ignore-config", "-f", FORMAT]);
+        match &self.cache_dir {
+            Some(dir) => cmd.arg("--cache-dir").arg(dir),
+            None => cmd.arg("--no-cache-dir"),
+        };
+        cmd.arg(format!("https://music.youtube.com/watch?v={video_id}"))
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW: sin ventanas de consola parpadeando.
+            cmd.creation_flags(0x0800_0000);
+        }
+
+        let out = tokio::time::timeout(TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| AppError::YouTube(format!("{video_id}: yt-dlp tardó más de {}s", TIMEOUT.as_secs())))?
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    AppError::YouTube("no se encontró yt-dlp (ejecuta `node scripts/fetch-yt-dlp.mjs`)".into())
+                } else {
+                    AppError::Io(e)
+                }
+            })?;
+
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
+            return Err(AppError::YouTube(format!("{video_id}: {}", line.trim())));
+        }
+
+        parse_info(video_id, &out.stdout)
+    }
+}
+
+fn parse_info(video_id: &str, json: &[u8]) -> AppResult<CachedStream> {
+    let info: Info =
+        serde_json::from_slice(json).map_err(|e| AppError::YouTube(format!("JSON de yt-dlp inesperado: {e}")))?;
+    let url = info.url.ok_or_else(|| AppError::YouTube(format!("{video_id}: yt-dlp no devolvió URL")))?;
+
+    let expires_at = url_param(&url, "expire")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or_else(|| crate::db::now() + 5 * 3600);
+
+    let mime = match info.ext.as_deref() {
+        Some("webm") => "audio/webm",
+        Some("m4a" | "mp4") => "audio/mp4",
+        Some("mp3") => "audio/mpeg",
+        _ => "audio/webm",
+    };
+    let codec = info.acodec.as_deref().map(|c| match c {
+        c if c.starts_with("mp4a") => "aac".to_owned(),
+        c => c.to_owned(),
+    });
+    let user_agent = info.http_headers.get("User-Agent").cloned();
+    let headers = (!info.http_headers.is_empty()).then(|| serde_json::to_string(&info.http_headers).unwrap_or_default());
+
+    Ok(CachedStream {
+        video_id: video_id.to_owned(),
+        url,
+        mime: Some(mime.to_owned()),
+        codec,
+        bitrate: info.abr.map(|k| (k * 1000.0).round() as i64),
+        content_length: info.filesize.or(info.filesize_approx).filter(|n| *n > 0),
+        expires_at,
+        user_agent,
+        headers,
+    })
+}
+
+fn url_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    let query = url.split_once('?')?.1;
+    query.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+}
+
+#[cfg(debug_assertions)]
+fn dev_binary() -> Option<PathBuf> {
+    let triple = env!("MUISKA_TARGET_TRIPLE");
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join(format!("yt-dlp-{triple}{ext}")))
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_binary() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ytdlp_json() {
+        let json = br#"{
+            "id": "dgKVWq165wU", "format_id": "251", "ext": "webm", "acodec": "opus", "abr": 140.674,
+            "filesize": 3689915,
+            "url": "https://rr5---sn-x.googlevideo.com/videoplayback?expire=1796999587&ei=abc&itag=251&c=VISIONOS",
+            "http_headers": { "User-Agent": "Mozilla/5.0 Test", "Accept-Language": "en-us,en;q=0.5" }
+        }"#;
+        let s = parse_info("dgKVWq165wU", json).unwrap();
+        assert_eq!(s.expires_at, 1_796_999_587);
+        assert_eq!(s.mime.as_deref(), Some("audio/webm"));
+        assert_eq!(s.codec.as_deref(), Some("opus"));
+        assert_eq!(s.bitrate, Some(140_674));
+        assert_eq!(s.content_length, Some(3_689_915));
+        assert_eq!(s.user_agent.as_deref(), Some("Mozilla/5.0 Test"));
+        assert!(s.headers.unwrap().contains("Accept-Language"));
+    }
+
+    #[test]
+    fn aac_and_missing_fields() {
+        let json = br#"{ "ext": "m4a", "acodec": "mp4a.40.2", "url": "https://x/videoplayback?itag=140" }"#;
+        let s = parse_info("x", json).unwrap();
+        assert_eq!(s.mime.as_deref(), Some("audio/mp4"));
+        assert_eq!(s.codec.as_deref(), Some("aac"));
+        assert!(s.expires_at > crate::db::now());
+        assert!(parse_info("x", br#"{ "ext": "webm" }"#).is_err());
+    }
+
+    #[test]
+    fn reads_url_params() {
+        assert_eq!(url_param("https://a/b?x=1&expire=99&y=2", "expire"), Some("99"));
+        assert_eq!(url_param("https://a/b?expired=1", "expire"), None);
+    }
+}

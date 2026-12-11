@@ -35,6 +35,8 @@ pub struct CachedStream {
     pub content_length: Option<i64>,
     pub expires_at: i64,
     pub user_agent: Option<String>,
+    /// Cabeceras HTTP (JSON objeto) a repetir al pedir la URL.
+    pub headers: Option<String>,
 }
 
 /// Margen de seguridad: una URL que caduca en menos de esto se considera caducada.
@@ -87,7 +89,7 @@ pub async fn save_match(pool: &SqlitePool, m: &YtMatch) -> AppResult<()> {
 /// Devuelve la URL cacheada solo si sigue vigente.
 pub async fn fresh_stream(pool: &SqlitePool, video_id: &str) -> AppResult<Option<CachedStream>> {
     Ok(sqlx::query_as(
-        "SELECT video_id, url, mime, codec, bitrate, content_length, expires_at, user_agent
+        "SELECT video_id, url, mime, codec, bitrate, content_length, expires_at, user_agent, headers
          FROM stream_cache WHERE video_id = ?1 AND expires_at > ?2",
     )
     .bind(video_id)
@@ -98,8 +100,8 @@ pub async fn fresh_stream(pool: &SqlitePool, video_id: &str) -> AppResult<Option
 
 pub async fn save_stream(pool: &SqlitePool, s: &CachedStream) -> AppResult<()> {
     sqlx::query(
-        "INSERT INTO stream_cache (video_id, url, mime, codec, bitrate, content_length, expires_at, fetched_at, user_agent)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+        "INSERT INTO stream_cache (video_id, url, mime, codec, bitrate, content_length, expires_at, fetched_at, user_agent, headers)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (video_id) DO UPDATE SET
              url = excluded.url,
              mime = excluded.mime,
@@ -108,7 +110,8 @@ pub async fn save_stream(pool: &SqlitePool, s: &CachedStream) -> AppResult<()> {
              content_length = excluded.content_length,
              expires_at = excluded.expires_at,
              fetched_at = excluded.fetched_at,
-             user_agent = excluded.user_agent",
+             user_agent = excluded.user_agent,
+             headers = excluded.headers",
     )
     .bind(&s.video_id)
     .bind(&s.url)
@@ -119,6 +122,7 @@ pub async fn save_stream(pool: &SqlitePool, s: &CachedStream) -> AppResult<()> {
     .bind(s.expires_at)
     .bind(now())
     .bind(&s.user_agent)
+    .bind(&s.headers)
     .execute(pool)
     .await?;
     Ok(())

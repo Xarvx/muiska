@@ -1,8 +1,7 @@
 //! Protocolo `stream://localhost/<video_id>`: proxy de audio por rangos.
 //!
 //! El `<audio>` del WebView pide rangos de bytes a este protocolo; nosotros los
-//! pedimos a googlevideo con el User-Agent del cliente InnerTube que generó la
-//! URL. Si googlevideo responde 403/410 (URL caducada o revocada), se re-resuelve
+//! pedimos a googlevideo con las cabeceras que indicó yt-dlp al generar la URL. Si googlevideo responde 403/410 (URL caducada o revocada), se re-resuelve
 //! la URL y se reintenta una vez, sin que la UI se entere.
 
 use tauri::http::{Request, Response, StatusCode, header};
@@ -57,10 +56,16 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
             _ => end,
         };
 
-        let mut upstream = state.http.get(&stream.url).header(header::RANGE, format!("bytes={start}-{end}"));
-        if let Some(ua) = &stream.user_agent {
+        let mut upstream = state.http.get(&stream.url);
+        let extra: std::collections::BTreeMap<String, String> =
+            stream.headers.as_deref().and_then(|h| serde_json::from_str(h).ok()).unwrap_or_default();
+        for (k, v) in &extra {
+            upstream = upstream.header(k.as_str(), v.as_str());
+        }
+        if let (Some(ua), false) = (&stream.user_agent, extra.contains_key("User-Agent")) {
             upstream = upstream.header(header::USER_AGENT, ua);
         }
+        upstream = upstream.header(header::RANGE, format!("bytes={start}-{end}"));
         let res = upstream.send().await?;
         let status = res.status();
 

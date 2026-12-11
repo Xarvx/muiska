@@ -49,7 +49,7 @@ pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> App
             return Ok(s);
         }
     }
-    let s = state.ytm.resolve_stream(video_id).await?;
+    let s = state.ytdlp.resolve(video_id).await?;
     db::save_stream(&state.db, &s).await?;
     Ok(s)
 }
