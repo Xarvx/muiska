@@ -66,17 +66,31 @@ impl YtMusic {
             duration_ms: c.duration_ms.map(|d| d as i64),
             score: Some(score),
             manual: false,
+            cover_url: c.cover_url.clone(),
         }))
     }
 }
 
 fn to_candidate(t: TrackItem) -> Candidate {
+    let cover_url = t.cover.iter().max_by_key(|th| th.width).map(|th| upscale_thumbnail(&th.url));
     Candidate {
+        cover_url,
         is_song: t.track_type.is_track(),
         video_id: t.id,
         title: t.name,
         artists: t.artists.into_iter().map(|a| a.name).collect(),
         duration_ms: t.duration.map(|s| s as u64 * 1000),
+    }
+}
+
+/// Las miniaturas de googleusercontent llevan el tamaño en la URL
+/// (`…=w120-h120-l90-rj`): pedimos 544 px, suficiente para la barra y Media Session.
+fn upscale_thumbnail(url: &str) -> String {
+    match url.rsplit_once('=') {
+        Some((base, params)) if url.contains("googleusercontent.com") && params.starts_with('w') => {
+            format!("{base}=w544-h544-l90-rj")
+        }
+        _ => url.to_owned(),
     }
 }
 

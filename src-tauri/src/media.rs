@@ -16,6 +16,7 @@ pub struct PreparedTrack {
     pub codec: Option<String>,
     pub bitrate: Option<i64>,
     pub mime: Option<String>,
+    pub cover_url: Option<String>,
 }
 
 /// Devuelve la coincidencia guardada o la busca en YouTube Music y la guarda.
@@ -35,29 +36,50 @@ pub async fn ensure_match(state: &AppState, track_id: i64) -> AppResult<YtMatch>
 }
 
 /// URL de audio vigente para `video_id`. Con `force`, ignora la caché.
-pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> AppResult<CachedStream> {
+/// Devuelve además la miniatura del video si hubo que resolverla ahora.
+pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> AppResult<(CachedStream, Option<String>)> {
     if !force {
         if let Some(s) = db::fresh_stream(&state.db, video_id).await? {
-            return Ok(s);
+            return Ok((s, None));
         }
     }
-    // Serializa resoluciones: el WebView lanza varias peticiones de rango a la vez
-    // al empezar una pista y no queremos N llamadas a InnerTube.
-    let _guard = state.resolve_lock.lock().await;
+    // Un candado por video: el WebView lanza varias peticiones de rango a la vez
+    // al empezar una pista, pero una precarga lenta no debe bloquear a otra pista.
+    let lock = state.resolve_lock_for(video_id);
+    let _guard = lock.lock().await;
     if !force {
         if let Some(s) = db::fresh_stream(&state.db, video_id).await? {
-            return Ok(s);
+            return Ok((s, None));
         }
     }
-    let s = state.ytdlp.resolve(video_id).await?;
-    db::save_stream(&state.db, &s).await?;
-    Ok(s)
+    let r = state.ytdlp.resolve(video_id).await?;
+    db::save_stream(&state.db, &r.stream).await?;
+    Ok((r.stream, r.thumbnail))
 }
 
-/// Deja una pista lista para sonar: coincidencia + URL en caché.
+/// Deja una pista lista para sonar: coincidencia + URL en caché + carátula.
 pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<PreparedTrack> {
     let m = ensure_match(state, track_id).await?;
-    let s = ensure_stream(state, &m.video_id, false).await?;
+    let (s, thumbnail) = ensure_stream(state, &m.video_id, false).await?;
+
+    // Carátula: la de la pista si ya tiene; si no, la del resultado de YTM
+    // (cuadrada, del álbum) o, en su defecto, la miniatura del video.
+    let info = db::track_info(&state.db, track_id).await?;
+    let cover_url = match info.cover_url {
+        Some(c) => Some(c),
+        None => {
+            // Último recurso, siempre disponible: miniatura 16:9 estándar del video
+            // (centrada con object-fit: cover deja ver la portada).
+            let url = m
+                .cover_url
+                .clone()
+                .or(thumbnail)
+                .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", m.video_id));
+            db::set_track_cover_if_missing(&state.db, track_id, &url).await?;
+            Some(url)
+        }
+    };
+
     Ok(PreparedTrack {
         track_id,
         video_id: m.video_id,
@@ -65,5 +87,6 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
         codec: s.codec,
         bitrate: s.bitrate,
         mime: s.mime,
+        cover_url,
     })
 }

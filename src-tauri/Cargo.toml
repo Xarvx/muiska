@@ -5,7 +5,7 @@ description = "Cliente de música multiplataforma: playlists de Spotify, audio d
 authors = ["kxtudios"]
 license = "GPL-3.0-or-later"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 
 [lib]
 # `muiska_lib` evita colisión con el binario en Windows; staticlib/cdylib son necesarios para Android/iOS.
@@ -32,6 +32,11 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 
 # YouTube Music (InnerTube): solo búsqueda. El audio lo resuelve yt-dlp (sidecar).
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+# rquickjs-sys (lo usa rustypipe) no trae bindings pregenerados para Android:
+# se generan con bindgen usando la libclang del NDK (ver scripts/android-build.ps1).
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs-sys = { version = "0.9", features = ["bindgen"] }
 
 [profile.release]
 codegen-units = 1

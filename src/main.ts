@@ -148,6 +148,12 @@ function renderTracks() {
         n.textContent = String(t.position + 1);
       }
 
+      const cover = el("img", "trk__cover");
+      cover.alt = "";
+      cover.loading = "lazy";
+      cover.decoding = "async";
+      if (t.coverUrl) cover.src = t.coverUrl;
+
       const main = el("div", "trk__main");
       const title = el("div", "trk__title", t.title);
       if (t.explicit) title.append(el("span", "trk__e", "E"));
@@ -157,7 +163,7 @@ function renderTracks() {
         title.append(flag);
       }
       main.append(title, el("div", "trk__artist", t.artists));
-      li.append(n, main, el("span", "trk__dur", mmss(t.durationMs / 1000)));
+      li.append(n, cover, main, el("span", "trk__dur", mmss(t.durationMs / 1000)));
       return li;
     }),
   );
@@ -225,11 +231,7 @@ player.on("trackChange", ({ track, context }) => {
   els.barTitle.textContent = track?.title ?? "";
   els.barArtist.textContent = track?.artists ?? "";
   els.barCodec.textContent = "BUSCANDO…";
-  const cover = context?.coverUrl ?? "";
-  if (els.barCover.getAttribute("src") !== cover) {
-    els.barCover.src = cover;
-    tintFromCover(cover || null);
-  }
+  setBarCover(track?.coverUrl ?? context?.coverUrl ?? null);
   document.title = track ? `${track.title} · ${track.artists}` : "Muiska";
   renderTracks();
   // Mantener visible la pista actual si se está viendo su playlist.
@@ -238,7 +240,20 @@ player.on("trackChange", ({ track, context }) => {
   }
 });
 
+function setBarCover(url: string | null) {
+  const next = url ?? "";
+  if (els.barCover.getAttribute("src") === next) return;
+  els.barCover.src = next;
+  tintFromCover(url);
+}
+
 player.on("streamInfo", (s) => {
+  if (s.coverUrl) {
+    setBarCover(s.coverUrl);
+    // Actualiza la miniatura de la fila sin re-renderizar la lista.
+    const img = els.tracks.querySelector<HTMLImageElement>(".trk.is-current .trk__cover");
+    if (img && img.getAttribute("src") !== s.coverUrl) img.src = s.coverUrl;
+  }
   const kbps = s.bitrate ? `${Math.round(s.bitrate / 1000)} KBPS` : "";
   els.barCodec.textContent = [s.codec?.toUpperCase(), kbps].filter(Boolean).join(" · ");
   els.barCodec.title = `YouTube ${s.videoId}` + (s.score != null ? ` · match ${Math.round(s.score * 100)}%` : "");

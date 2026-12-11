@@ -134,6 +134,8 @@ export class Player {
       if (gen !== this.generation) return; // el usuario ya eligió otra
       track.videoId = prepared.videoId;
       track.matchScore = prepared.score;
+      if (prepared.coverUrl) track.coverUrl = prepared.coverUrl;
+      this.updateMediaMetadata(track);
       this.emit("streamInfo", prepared);
       this.audio.src = streamUrl(prepared.videoId);
       await this.audio.play();
@@ -167,6 +169,7 @@ export class Player {
       .then((p) => {
         t.videoId = p.videoId;
         t.matchScore = p.score;
+        if (p.coverUrl) t.coverUrl = p.coverUrl;
       })
       .catch(() => {
         /* se reintentará al llegar a ella */
@@ -219,12 +222,12 @@ export class Player {
 
   private updateMediaMetadata(t: TrackRow) {
     if (!("mediaSession" in navigator)) return;
-    const art = this.context?.coverUrl;
+    const art = t.coverUrl ?? this.context?.coverUrl;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
       artist: t.artists,
       album: this.context?.name ?? "",
-      artwork: art ? [{ src: art, sizes: "640x640", type: "image/jpeg" }] : [],
+      artwork: art ? [{ src: art }] : [],
     });
   }
 }

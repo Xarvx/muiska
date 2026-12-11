@@ -4,7 +4,8 @@ mod media;
 mod playlists;
 
 pub use media::{
-    CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream, track_info,
+    CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream,
+    set_track_cover_if_missing, track_info,
 };
 pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, save_playlist};
 

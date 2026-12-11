@@ -45,7 +45,7 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         .and_then(|v| v.to_str().ok())
         .and_then(parse_range);
 
-    let mut stream = media::ensure_stream(state, video_id, false).await?;
+    let (mut stream, _) = media::ensure_stream(state, video_id, false).await?;
     for attempt in 0..2 {
         let (start, end) = match range {
             Some((s, e)) => (s, e.unwrap_or(s + CHUNK - 1).min(s + CHUNK - 1)),
@@ -72,7 +72,7 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         if (status == StatusCode::FORBIDDEN || status == StatusCode::GONE) && attempt == 0 {
             eprintln!("[audio] {video_id}: googlevideo {status}, re-resolviendo");
             db::invalidate_stream(&state.db, video_id).await?;
-            stream = media::ensure_stream(state, video_id, true).await?;
+            stream = media::ensure_stream(state, video_id, true).await?.0;
             continue;
         }
         if status == StatusCode::RANGE_NOT_SATISFIABLE {

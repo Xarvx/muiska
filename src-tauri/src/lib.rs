@@ -7,6 +7,9 @@ pub mod spotify;
 pub mod ytdlp;
 pub mod ytm;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use sqlx::SqlitePool;
 use tauri::Manager;
 
@@ -16,8 +19,23 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub ytm: ytm::YtMusic,
     pub ytdlp: ytdlp::YtDlp,
-    /// Evita resolver la misma URL de audio varias veces en paralelo.
-    pub resolve_lock: tokio::sync::Mutex<()>,
+    /// Un candado por video_id: evita resolver la misma URL varias veces en paralelo.
+    resolve_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl AppState {
+    pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp) -> Self {
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default() }
+    }
+
+    pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.resolve_locks.lock().unwrap_or_else(|e| e.into_inner());
+        // Limpieza barata: descarta candados que nadie está usando.
+        if map.len() > 64 {
+            map.retain(|_, l| Arc::strong_count(l) > 1);
+        }
+        map.entry(video_id.to_owned()).or_default().clone()
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -34,7 +52,7 @@ pub fn run() {
             let ytm = ytm::YtMusic::new(Some(&dir.join("rustypipe")))?;
             let ytdlp = ytdlp::YtDlp::locate(Some(dir.join("yt-dlp-cache")));
             eprintln!("[muiska] yt-dlp: {}", ytdlp.binary().display());
-            app.manage(AppState { db, http, ytm, ytdlp, resolve_lock: Default::default() });
+            app.manage(AppState::new(db, http, ytm, ytdlp));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

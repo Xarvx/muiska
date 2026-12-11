@@ -31,7 +31,9 @@ async fn finds_and_streams_known_tracks() {
             m.score.unwrap_or(0.0)
         );
 
-        let s = ytdlp.resolve(&m.video_id).await.unwrap();
+        let r = ytdlp.resolve(&m.video_id).await.unwrap();
+        println!("   carátula: {:?} · miniatura: {:?}", m.cover_url, r.thumbnail);
+        let s = r.stream;
         println!(
             "   {} {:?} {} kbps, {:?} bytes, caduca en {} min",
             s.codec.as_deref().unwrap_or("?"),

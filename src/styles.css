@@ -219,7 +219,7 @@ svg { display: block; fill: currentColor; }
 
 .trk {
   display: grid;
-  grid-template-columns: 36px 1fr auto;
+  grid-template-columns: 28px 40px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 7px 16px;
@@ -250,6 +250,12 @@ svg { display: block; fill: currentColor; }
 .trk__n, .trk__dur { font: 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .trk__n { text-align: right; }
 .trk__main { min-width: 0; }
+.trk__cover {
+  width: 40px; height: 40px;
+  object-fit: cover;
+  background: var(--surface-2);
+  border-radius: var(--radius-s);
+}
 .trk__title, .trk__artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trk__title { font-weight: 500; }
 .trk__artist { color: var(--text-secondary); font-size: 13px; }

@@ -34,6 +34,21 @@ struct Info {
     filesize_approx: Option<i64>,
     #[serde(default)]
     http_headers: BTreeMap<String, String>,
+    thumbnail: Option<String>,
+    #[serde(default)]
+    thumbnails: Vec<Thumb>,
+}
+
+#[derive(Deserialize)]
+struct Thumb {
+    url: String,
+    width: Option<u32>,
+}
+
+/// Resultado de yt-dlp: URL de audio + miniatura del video.
+pub struct Resolved {
+    pub stream: CachedStream,
+    pub thumbnail: Option<String>,
 }
 
 impl YtDlp {
@@ -55,7 +70,12 @@ impl YtDlp {
     }
 
     /// Ejecuta yt-dlp y devuelve la mejor URL de solo audio para `video_id`.
-    pub async fn resolve(&self, video_id: &str) -> AppResult<CachedStream> {
+    pub async fn resolve(&self, video_id: &str) -> AppResult<Resolved> {
+        if cfg!(target_os = "android") || cfg!(target_os = "ios") {
+            // yt-dlp no corre en móvil; Fase 2: NewPipeExtractor en el servicio nativo.
+            let _ = video_id;
+            return Err(AppError::YouTube("la reproducción en Android aún no está disponible (Fase 2)".into()));
+        }
         let mut cmd = tokio::process::Command::new(&self.bin);
         cmd.args(["-J", "--no-playlist", "--no-warnings", "--no-progress", "--ignore-config", "-f", FORMAT]);
         match &self.cache_dir {
@@ -92,7 +112,7 @@ impl YtDlp {
     }
 }
 
-fn parse_info(video_id: &str, json: &[u8]) -> AppResult<CachedStream> {
+fn parse_info(video_id: &str, json: &[u8]) -> AppResult<Resolved> {
     let info: Info =
         serde_json::from_slice(json).map_err(|e| AppError::YouTube(format!("JSON de yt-dlp inesperado: {e}")))?;
     let url = info.url.ok_or_else(|| AppError::YouTube(format!("{video_id}: yt-dlp no devolvió URL")))?;
@@ -113,8 +133,16 @@ fn parse_info(video_id: &str, json: &[u8]) -> AppResult<CachedStream> {
     });
     let user_agent = info.http_headers.get("User-Agent").cloned();
     let headers = (!info.http_headers.is_empty()).then(|| serde_json::to_string(&info.http_headers).unwrap_or_default());
+    // JPG más grande con tamaño conocido (WebP no siempre lo decodifica Media Session).
+    let thumbnail = info
+        .thumbnails
+        .iter()
+        .filter(|t| t.width.is_some() && t.url.contains(".jpg"))
+        .max_by_key(|t| t.width)
+        .map(|t| t.url.clone())
+        .or(info.thumbnail);
 
-    Ok(CachedStream {
+    let stream = CachedStream {
         video_id: video_id.to_owned(),
         url,
         mime: Some(mime.to_owned()),
@@ -124,7 +152,8 @@ fn parse_info(video_id: &str, json: &[u8]) -> AppResult<CachedStream> {
         expires_at,
         user_agent,
         headers,
-    })
+    };
+    Ok(Resolved { stream, thumbnail })
 }
 
 fn url_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
@@ -154,9 +183,19 @@ mod tests {
             "id": "dgKVWq165wU", "format_id": "251", "ext": "webm", "acodec": "opus", "abr": 140.674,
             "filesize": 3689915,
             "url": "https://rr5---sn-x.googlevideo.com/videoplayback?expire=1796999587&ei=abc&itag=251&c=VISIONOS",
-            "http_headers": { "User-Agent": "Mozilla/5.0 Test", "Accept-Language": "en-us,en;q=0.5" }
+            "http_headers": { "User-Agent": "Mozilla/5.0 Test", "Accept-Language": "en-us,en;q=0.5" },
+            "thumbnail": "https://i.ytimg.com/vi_webp/dgKVWq165wU/maxresdefault.webp",
+            "thumbnails": [
+                { "url": "https://i.ytimg.com/vi/dgKVWq165wU/hqdefault.jpg", "width": 480 },
+                { "url": "https://i.ytimg.com/vi/dgKVWq165wU/hq720.jpg", "width": 1280 },
+                { "url": "https://i.ytimg.com/vi_webp/dgKVWq165wU/maxresdefault.webp", "width": 1920 }
+            ]
         }"#;
-        let s = parse_info("dgKVWq165wU", json).unwrap();
+        assert_eq!(
+            parse_info("dgKVWq165wU", json).unwrap().thumbnail.as_deref(),
+            Some("https://i.ytimg.com/vi/dgKVWq165wU/hq720.jpg")
+        );
+        let s = parse_info("dgKVWq165wU", json).unwrap().stream;
         assert_eq!(s.expires_at, 1_796_999_587);
         assert_eq!(s.mime.as_deref(), Some("audio/webm"));
         assert_eq!(s.codec.as_deref(), Some("opus"));
@@ -169,7 +208,9 @@ mod tests {
     #[test]
     fn aac_and_missing_fields() {
         let json = br#"{ "ext": "m4a", "acodec": "mp4a.40.2", "url": "https://x/videoplayback?itag=140" }"#;
-        let s = parse_info("x", json).unwrap();
+        let r = parse_info("x", json).unwrap();
+        assert!(r.thumbnail.is_none());
+        let s = r.stream;
         assert_eq!(s.mime.as_deref(), Some("audio/mp4"));
         assert_eq!(s.codec.as_deref(), Some("aac"));
         assert!(s.expires_at > crate::db::now());

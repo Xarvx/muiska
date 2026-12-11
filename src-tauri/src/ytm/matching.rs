@@ -19,6 +19,8 @@ pub struct Candidate {
     pub duration_ms: Option<u64>,
     /// `true` si es una "canción" de YTM (audio oficial) y no un videoclip.
     pub is_song: bool,
+    /// Carátula (la miniatura más grande disponible).
+    pub cover_url: Option<String>,
 }
 
 /// Umbral por debajo del cual consideramos que no hay coincidencia fiable.
@@ -221,6 +223,7 @@ mod tests {
             artists: artists.iter().map(|s| s.to_string()).collect(),
             duration_ms: Some(secs * 1000),
             is_song,
+            cover_url: None,
         }
     }
 

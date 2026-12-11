@@ -35,6 +35,7 @@ export interface PreparedTrack {
   codec: string | null;
   bitrate: number | null;
   mime: string | null;
+  coverUrl: string | null;
 }
 
 export interface AppError {
