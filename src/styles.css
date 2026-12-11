@@ -1,0 +1,233 @@
+/* Muiska · tema por defecto
+   Los tokens de :root son la API CSS pública: un tema "solo CSS" puede
+   sobrescribirlos sin tocar la estructura. */
+:root {
+  --bg-primary: #0d0e12;
+  --surface-1: #14161d;
+  --surface-2: #1b1e27;
+  --line: #262a35;
+  --text-primary: #ede7dc;
+  --text-secondary: #9a9689;
+  --text-muted: #6b6a63;
+  --accent: #f2a541;           /* se teñirá con la carátula activa */
+  --accent-ink: #1a1206;
+  --danger: #e5675a;
+
+  --font-display: "Space Grotesk", "Archivo", "Helvetica Neue", "Segoe UI Variable Display", sans-serif;
+  --font-mono: "JetBrains Mono", "Space Mono", "Cascadia Mono", ui-monospace, monospace;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --t-fast: 150ms;
+  --t-med: 220ms;
+
+  --rail-w: 300px;
+  --radius-s: 3px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body { height: 100%; }
+
+body {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 14px/1.4 var(--font-display);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+.meta {
+  font: 500 11px/1.3 var(--font-mono);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.app {
+  display: grid;
+  grid-template-columns: var(--rail-w) 1fr;
+  height: 100vh;
+}
+
+/* ---------- Rail ---------- */
+.rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-1);
+  border-right: 1px solid var(--line);
+}
+
+.rail__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 18px 16px 14px;
+}
+
+.wordmark {
+  font-weight: 700;
+  font-size: 22px;
+  letter-spacing: -0.04em;
+}
+
+.import {
+  display: grid;
+  gap: 6px;
+  padding: 0 16px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.import__row { display: flex; }
+
+.import input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--line);
+  border-right: 0;
+  border-radius: var(--radius-s) 0 0 var(--radius-s);
+  font: 12px var(--font-mono);
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease);
+}
+.import input:focus { border-color: var(--accent); }
+.import input::placeholder { color: var(--text-muted); }
+
+.import button {
+  width: 38px;
+  height: 34px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border: 0;
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  font: 700 15px var(--font-mono);
+  cursor: pointer;
+  transition: filter var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+.import button:hover { filter: brightness(1.08); }
+.import button:active { transform: translateY(1px); }
+.import button:disabled { filter: grayscale(1) brightness(0.6); cursor: progress; }
+
+.import__status { min-height: 14px; text-transform: none; }
+.import__status[data-tone="error"] { color: var(--danger); }
+.import__status[data-tone="ok"] { color: var(--accent); }
+
+.playlists {
+  list-style: none;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.pl {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 16px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.pl:hover { background: var(--surface-2); }
+.pl[aria-selected="true"] { background: var(--surface-2); border-left-color: var(--accent); }
+
+.pl__cover {
+  width: 40px; height: 40px;
+  object-fit: cover;
+  background: var(--surface-2);
+  border-radius: var(--radius-s);
+}
+.pl__name {
+  font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* ---------- Stage ---------- */
+.stage { overflow-y: auto; min-height: 0; }
+
+.empty {
+  height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 10px;
+  padding: 0 8vw;
+}
+.empty__big {
+  font-size: clamp(32px, 5vw, 64px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 0.95;
+  max-width: 12ch;
+}
+
+.detail__head {
+  display: flex;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 40px 32px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.detail__cover {
+  width: 168px; height: 168px;
+  object-fit: cover;
+  background: var(--surface-2);
+  border-radius: var(--radius-s);
+  flex-shrink: 0;
+}
+.detail__info { display: grid; gap: 8px; min-width: 0; }
+.detail__title {
+  font-size: clamp(28px, 4vw, 56px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 0.95;
+  overflow-wrap: anywhere;
+}
+
+.tracks { list-style: none; padding: 8px 16px 48px; }
+
+.trk {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 16px;
+  border-radius: var(--radius-s);
+  transition: background var(--t-fast) var(--ease);
+}
+.trk:hover { background: var(--surface-1); }
+.trk__n, .trk__dur { font: 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.trk__n { text-align: right; }
+.trk__main { min-width: 0; }
+.trk__title, .trk__artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk__title { font-weight: 500; }
+.trk__artist { color: var(--text-secondary); font-size: 13px; }
+.trk__e {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 4px;
+  font: 600 9px/14px var(--font-mono);
+  color: var(--bg-primary);
+  background: var(--text-muted);
+  border-radius: 2px;
+  vertical-align: 2px;
+}
+
+/* ---------- Móvil / táctil ---------- */
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+  .pl, .trk { padding-block: 11px; }
+  .import input, .import button { height: 44px; }
+  .import button { width: 48px; }
+  .detail__head { padding: 24px 16px 16px; gap: 16px; }
+  .detail__cover { width: 112px; height: 112px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

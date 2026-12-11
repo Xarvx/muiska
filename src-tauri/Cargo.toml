@@ -1,0 +1,41 @@
+[package]
+name = "muiska"
+version = "0.1.0"
+description = "Cliente de música multiplataforma: playlists de Spotify, audio de YouTube Music"
+authors = ["kxtudios"]
+license = "GPL-3.0-or-later"
+edition = "2024"
+rust-version = "1.85"
+
+[lib]
+# `muiska_lib` evita colisión con el binario en Windows; staticlib/cdylib son necesarios para Android/iOS.
+name = "muiska_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+# HTTP: rustls (ring) para no depender de OpenSSL en Linux/Android.
+# Fijado a 0.12 para compartir el mismo reqwest que usa rustypipe.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "brotli", "http2"] }
+scraper = "0.29"
+
+# SQLite embebido (bundled) con migraciones versionadas.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "derive"] }
+
+# YouTube Music (InnerTube) — se usará en el siguiente paso de la Fase 1.
+rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

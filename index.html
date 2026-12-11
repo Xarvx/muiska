@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Muiska</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <aside class="rail" aria-label="Biblioteca">
+        <header class="rail__head">
+          <span class="wordmark">muiska</span>
+          <span class="meta" id="lib-count">0 PL</span>
+        </header>
+
+        <form class="import" id="import-form" autocomplete="off">
+          <label class="meta" for="import-url">Importar desde Spotify</label>
+          <div class="import__row">
+            <input id="import-url" name="url" type="text" spellcheck="false"
+                   placeholder="open.spotify.com/playlist/…" />
+            <button type="submit" id="import-btn" aria-label="Importar">↵</button>
+          </div>
+          <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
+        </form>
+
+        <ul class="playlists" id="playlists" role="listbox" aria-label="Playlists"></ul>
+      </aside>
+
+      <main class="stage" id="stage">
+        <section class="empty" id="empty">
+          <p class="empty__big">Pega una playlist pública.</p>
+          <p class="meta">URL · URI spotify: · ID de 22 caracteres</p>
+        </section>
+
+        <section class="detail" id="detail" hidden>
+          <header class="detail__head">
+            <img class="detail__cover" id="detail-cover" alt="" width="168" height="168" />
+            <div class="detail__info">
+              <span class="meta" id="detail-owner"></span>
+              <h1 class="detail__title" id="detail-title"></h1>
+              <span class="meta" id="detail-stats"></span>
+            </div>
+          </header>
+          <ol class="tracks" id="tracks"></ol>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

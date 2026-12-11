@@ -1,0 +1,52 @@
+//! Capa de persistencia SQLite.
+
+mod playlists;
+
+pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, save_playlist};
+
+use std::path::Path;
+use std::str::FromStr;
+use std::time::Duration;
+
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+
+use crate::error::AppResult;
+
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// Abre (o crea) la base de datos en `path` y aplica migraciones pendientes.
+pub async fn open(path: &Path) -> AppResult<SqlitePool> {
+    let opts = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    connect(opts, 4).await
+}
+
+/// Base de datos en memoria, para pruebas.
+pub async fn open_in_memory() -> AppResult<SqlitePool> {
+    let opts = SqliteConnectOptions::from_str("sqlite::memory:")?;
+    // Una sola conexión: cada conexión `:memory:` es una base distinta.
+    connect(opts, 1).await
+}
+
+async fn connect(opts: SqliteConnectOptions, max: u32) -> AppResult<SqlitePool> {
+    let opts = opts
+        .journal_mode(SqliteJournalMode::Wal)
+        .synchronous(SqliteSynchronous::Normal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(max)
+        .connect_with(opts)
+        .await?;
+    MIGRATOR.run(&pool).await?;
+    Ok(pool)
+}
+
+pub(crate) fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
+}

@@ -1,0 +1,46 @@
+# --- Dependencias y builds ---
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/app/src/main/jniLibs/
+*.apk
+*.aab
+
+# --- Datos locales de la app ---
+*.db
+*.db-shm
+*.db-wal
+*.muiska
+
+# --- Secretos: NUNCA al repo ---
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+key.properties
+keystore.properties
+*.pem
+*.p12
+*.pfx
+*.key
+*.snk
+tauri-signing*.key
+*.secret
+credentials*.json
+
+# --- Capturas de pruebas (solo docs/screenshots/ se versiona) ---
+.shots/
+*.shot.png
+
+# --- Editor / SO ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
