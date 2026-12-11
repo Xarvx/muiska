@@ -1,0 +1,134 @@
+//! Coincidencias con YouTube Music y caché de URLs de audio.
+
+use serde::Serialize;
+use sqlx::{FromRow, SqlitePool};
+
+use super::now;
+use crate::error::{AppError, AppResult};
+
+#[derive(Debug, Clone, FromRow)]
+pub struct TrackInfo {
+    pub title: String,
+    pub artists: String,
+    pub duration_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct YtMatch {
+    pub track_id: i64,
+    pub video_id: String,
+    pub matched_title: Option<String>,
+    pub matched_artist: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub score: Option<f64>,
+    pub manual: bool,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct CachedStream {
+    pub video_id: String,
+    pub url: String,
+    pub mime: Option<String>,
+    pub codec: Option<String>,
+    pub bitrate: Option<i64>,
+    pub content_length: Option<i64>,
+    pub expires_at: i64,
+    pub user_agent: Option<String>,
+}
+
+/// Margen de seguridad: una URL que caduca en menos de esto se considera caducada.
+const EXPIRY_MARGIN_SECS: i64 = 120;
+
+pub async fn track_info(pool: &SqlitePool, track_id: i64) -> AppResult<TrackInfo> {
+    sqlx::query_as("SELECT title, artists, duration_ms FROM tracks WHERE id = ?1")
+        .bind(track_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::Other(format!("pista {track_id} no existe")))
+}
+
+pub async fn get_match(pool: &SqlitePool, track_id: i64) -> AppResult<Option<YtMatch>> {
+    Ok(sqlx::query_as(
+        "SELECT track_id, video_id, matched_title, matched_artist, duration_ms, score, manual
+         FROM yt_matches WHERE track_id = ?1",
+    )
+    .bind(track_id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn save_match(pool: &SqlitePool, m: &YtMatch) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO yt_matches (track_id, video_id, matched_title, matched_artist, duration_ms, score, manual, resolved_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+         ON CONFLICT (track_id) DO UPDATE SET
+             video_id = excluded.video_id,
+             matched_title = excluded.matched_title,
+             matched_artist = excluded.matched_artist,
+             duration_ms = excluded.duration_ms,
+             score = excluded.score,
+             manual = excluded.manual,
+             resolved_at = excluded.resolved_at",
+    )
+    .bind(m.track_id)
+    .bind(&m.video_id)
+    .bind(&m.matched_title)
+    .bind(&m.matched_artist)
+    .bind(m.duration_ms)
+    .bind(m.score)
+    .bind(m.manual)
+    .bind(now())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Devuelve la URL cacheada solo si sigue vigente.
+pub async fn fresh_stream(pool: &SqlitePool, video_id: &str) -> AppResult<Option<CachedStream>> {
+    Ok(sqlx::query_as(
+        "SELECT video_id, url, mime, codec, bitrate, content_length, expires_at, user_agent
+         FROM stream_cache WHERE video_id = ?1 AND expires_at > ?2",
+    )
+    .bind(video_id)
+    .bind(now() + EXPIRY_MARGIN_SECS)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn save_stream(pool: &SqlitePool, s: &CachedStream) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO stream_cache (video_id, url, mime, codec, bitrate, content_length, expires_at, fetched_at, user_agent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT (video_id) DO UPDATE SET
+             url = excluded.url,
+             mime = excluded.mime,
+             codec = excluded.codec,
+             bitrate = excluded.bitrate,
+             content_length = excluded.content_length,
+             expires_at = excluded.expires_at,
+             fetched_at = excluded.fetched_at,
+             user_agent = excluded.user_agent",
+    )
+    .bind(&s.video_id)
+    .bind(&s.url)
+    .bind(&s.mime)
+    .bind(&s.codec)
+    .bind(s.bitrate)
+    .bind(s.content_length)
+    .bind(s.expires_at)
+    .bind(now())
+    .bind(&s.user_agent)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Marca una URL como inválida (p. ej. tras un 403) para forzar re-resolución.
+pub async fn invalidate_stream(pool: &SqlitePool, video_id: &str) -> AppResult<()> {
+    sqlx::query("UPDATE stream_cache SET expires_at = 0, failures = failures + 1 WHERE video_id = ?1")
+        .bind(video_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

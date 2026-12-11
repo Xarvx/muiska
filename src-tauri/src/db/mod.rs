@@ -1,7 +1,11 @@
 //! Capa de persistencia SQLite.
 
+mod media;
 mod playlists;
 
+pub use media::{
+    CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream, track_info,
+};
 pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, save_playlist};
 
 use std::path::Path;

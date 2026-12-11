@@ -28,3 +28,4 @@ cargo test -- --ignored --nocapture         # contra Spotify / YouTube reales
 ### Limitaciones conocidas
 
 - La página embed de Spotify expone como máximo **100 pistas** por playlist.
+- Algunas pistas solo existen en YouTube como subidas de terceros; se marcan con baja confianza.

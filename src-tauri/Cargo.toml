@@ -39,3 +39,7 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[lints.rust]
+# MSVC imprime "Creando biblioteca …" al enlazar el cdylib; no es un problema.
+linker_messages = "allow"

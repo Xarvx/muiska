@@ -13,6 +13,12 @@ pub enum AppError {
     #[error("Spotify cambió el formato de su página: {0}")]
     SpotifyFormat(String),
 
+    #[error("No se encontró en YouTube Music: {0}")]
+    NoMatch(String),
+
+    #[error("YouTube: {0}")]
+    YouTube(String),
+
     #[error("Error de red: {0}")]
     Http(#[from] reqwest::Error),
 
@@ -35,6 +41,8 @@ impl AppError {
             Self::InvalidPlaylistUrl(_) => "invalidPlaylistUrl",
             Self::PlaylistNotFound => "playlistNotFound",
             Self::SpotifyFormat(_) => "spotifyFormat",
+            Self::NoMatch(_) => "noMatch",
+            Self::YouTube(_) => "youtube",
             Self::Http(_) => "network",
             Self::Db(_) | Self::Migrate(_) => "database",
             Self::Io(_) => "io",
