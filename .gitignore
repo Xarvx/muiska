@@ -36,6 +36,7 @@ credentials*.json
 # --- Capturas de pruebas (solo docs/screenshots/ se versiona) ---
 .shots/
 *.shot.png
+*.shot.jpg
 
 # --- Editor / SO ---
 .vscode/*

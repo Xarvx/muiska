@@ -40,13 +40,62 @@
             <div class="detail__info">
               <span class="meta" id="detail-owner"></span>
               <h1 class="detail__title" id="detail-title"></h1>
-              <span class="meta" id="detail-stats"></span>
+              <div class="detail__actions">
+                <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir playlist">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+                </button>
+                <span class="meta" id="detail-stats"></span>
+              </div>
             </div>
           </header>
           <ol class="tracks" id="tracks"></ol>
         </section>
       </main>
+
+      <footer class="bar" id="bar" data-state="idle" aria-label="Reproductor">
+        <div class="bar__now">
+          <img class="bar__cover" id="bar-cover" alt="" width="48" height="48" />
+          <div class="bar__text">
+            <div class="bar__title" id="bar-title"></div>
+            <div class="bar__artist" id="bar-artist"></div>
+          </div>
+        </div>
+
+        <div class="bar__center">
+          <div class="bar__controls">
+            <button class="ctl" id="ctl-prev" type="button" aria-label="Anterior" title="Anterior (Ctrl+←)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+            </button>
+            <button class="ctl ctl--main" id="ctl-toggle" type="button" aria-label="Reproducir" title="Reproducir / pausa (Espacio)">
+              <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+              <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+              <span class="i-load" aria-hidden="true"></span>
+            </button>
+            <button class="ctl" id="ctl-next" type="button" aria-label="Siguiente" title="Siguiente (Ctrl+→)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+            </button>
+          </div>
+          <div class="seek">
+            <span class="seek__t" id="t-cur">0:00</span>
+            <div class="seek__track" id="seek" role="slider" tabindex="0" aria-label="Posición"
+                 aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+              <div class="seek__buf" id="seek-buf"></div>
+              <div class="seek__fill" id="seek-fill"></div>
+            </div>
+            <span class="seek__t" id="t-dur">0:00</span>
+          </div>
+        </div>
+
+        <div class="bar__side">
+          <span class="meta bar__codec" id="bar-codec"></span>
+          <label class="vol" title="Volumen (↑/↓)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7"/></svg>
+            <input id="vol" type="range" min="0" max="1" step="0.01" aria-label="Volumen" />
+          </label>
+        </div>
+      </footer>
     </div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

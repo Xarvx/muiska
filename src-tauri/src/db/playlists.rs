@@ -32,6 +32,10 @@ pub struct TrackRow {
     pub duration_ms: i64,
     pub explicit: bool,
     pub cover_url: Option<String>,
+    /// Vídeo de YouTube Music asociado, si ya se buscó.
+    pub video_id: Option<String>,
+    /// Confianza del matching (0..1).
+    pub match_score: Option<f64>,
 }
 
 const SUMMARY_SELECT: &str = "
@@ -123,9 +127,11 @@ pub async fn list_playlists(pool: &SqlitePool) -> AppResult<Vec<PlaylistSummary>
 pub async fn get_playlist_tracks(pool: &SqlitePool, playlist_id: i64) -> AppResult<Vec<TrackRow>> {
     let rows = sqlx::query_as(
         "SELECT t.id, pt.position, t.spotify_uri, t.title, t.artists, t.album,
-                t.duration_ms, t.explicit, t.cover_url
+                t.duration_ms, t.explicit, t.cover_url,
+                m.video_id, m.score AS match_score
          FROM playlist_tracks pt
          JOIN tracks t ON t.id = pt.track_id
+         LEFT JOIN yt_matches m ON m.track_id = t.id
          WHERE pt.playlist_id = ?1
          ORDER BY pt.position",
     )

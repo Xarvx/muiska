@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.googleusercontent.com; media-src 'self' https://*.googlevideo.com blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: https://i.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.googleusercontent.com; media-src 'self' stream: http://stream.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

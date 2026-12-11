@@ -1,0 +1,230 @@
+// Motor de reproducción del escritorio: cola + <audio> + Media Session.
+// Su forma (state / controls / on) es la base de la futura `window.MuiskaAPI`.
+import { api, errKind, errMessage, streamUrl, type PreparedTrack, type TrackRow } from "./api";
+
+export interface QueueContext {
+  playlistId: number;
+  coverUrl: string | null;
+  name: string;
+}
+
+export interface PlayerEvents {
+  trackChange: { track: TrackRow | null; index: number; context: QueueContext | null };
+  timeUpdate: { currentTime: number; duration: number; buffered: number };
+  playStateChange: { isPlaying: boolean; isLoading: boolean };
+  streamInfo: PreparedTrack;
+  trackFailed: { track: TrackRow; message: string; kind: string };
+  error: { message: string };
+}
+
+type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
+
+const VOLUME_KEY = "muiska.volume";
+
+export class Player {
+  private audio = new Audio();
+  // Tipado laxo internamente; `on`/`emit` garantizan la correspondencia evento↔payload.
+  private handlers = new Map<keyof PlayerEvents, Set<(payload: never) => void>>();
+  private queue: TrackRow[] = [];
+  private index = -1;
+  private context: QueueContext | null = null;
+  /** Evita que una preparación lenta pise a una pista elegida después. */
+  private generation = 0;
+  private loading = false;
+  private consecutiveFailures = 0;
+
+  constructor() {
+    this.audio.preload = "auto";
+    this.audio.volume = Number(localStorage.getItem(VOLUME_KEY) ?? 0.8);
+
+    this.audio.addEventListener("timeupdate", () => this.emitTime());
+    this.audio.addEventListener("progress", () => this.emitTime());
+    this.audio.addEventListener("durationchange", () => this.emitTime());
+    this.audio.addEventListener("play", () => this.emitState());
+    this.audio.addEventListener("pause", () => this.emitState());
+    this.audio.addEventListener("playing", () => {
+      this.consecutiveFailures = 0;
+      this.setLoading(false);
+    });
+    this.audio.addEventListener("waiting", () => this.setLoading(true));
+    this.audio.addEventListener("ended", () => void this.next());
+    this.audio.addEventListener("error", () => {
+      const track = this.current;
+      if (!track || !this.audio.src) return;
+      const code = this.audio.error?.code ?? 0;
+      this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
+    });
+
+    this.setupMediaSession();
+  }
+
+  // ---------- Estado ----------
+  get current(): TrackRow | null {
+    return this.queue[this.index] ?? null;
+  }
+  get currentIndex() {
+    return this.index;
+  }
+  get queueContext() {
+    return this.context;
+  }
+  get isPlaying() {
+    return !this.audio.paused;
+  }
+  get volume() {
+    return this.audio.volume;
+  }
+
+  // ---------- Eventos ----------
+  on<K extends keyof PlayerEvents>(event: K, fn: Handler<K>): () => void {
+    let set = this.handlers.get(event);
+    if (!set) this.handlers.set(event, (set = new Set()));
+    set.add(fn as (payload: never) => void);
+    return () => set.delete(fn as (payload: never) => void);
+  }
+
+  private emit<K extends keyof PlayerEvents>(event: K, payload: PlayerEvents[K]) {
+    this.handlers.get(event)?.forEach((fn) => (fn as Handler<K>)(payload));
+  }
+
+  private emitTime() {
+    const a = this.audio;
+    const buffered = a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
+    const duration = Number.isFinite(a.duration) ? a.duration : (this.current?.durationMs ?? 0) / 1000;
+    this.emit("timeUpdate", { currentTime: a.currentTime, duration, buffered });
+    if ("mediaSession" in navigator && duration > 0 && a.currentTime <= duration) {
+      try {
+        navigator.mediaSession.setPositionState({ duration, position: a.currentTime, playbackRate: 1 });
+      } catch {
+        /* algunos WebViews no lo implementan */
+      }
+    }
+  }
+
+  private emitState() {
+    this.emit("playStateChange", { isPlaying: this.isPlaying, isLoading: this.loading });
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = this.isPlaying ? "playing" : "paused";
+  }
+
+  private setLoading(v: boolean) {
+    this.loading = v;
+    this.emitState();
+  }
+
+  // ---------- Controles ----------
+  /** Reemplaza la cola y empieza en `index`. */
+  async playQueue(tracks: TrackRow[], index: number, context: QueueContext) {
+    this.queue = tracks;
+    this.context = context;
+    await this.playIndex(index);
+  }
+
+  async playIndex(index: number) {
+    const track = this.queue[index];
+    if (!track) return;
+    const gen = ++this.generation;
+    this.index = index;
+    this.audio.pause();
+    this.setLoading(true);
+    this.emit("trackChange", { track, index, context: this.context });
+    this.updateMediaMetadata(track);
+
+    try {
+      const prepared = await api.prepareTrack(track.id);
+      if (gen !== this.generation) return; // el usuario ya eligió otra
+      track.videoId = prepared.videoId;
+      track.matchScore = prepared.score;
+      this.emit("streamInfo", prepared);
+      this.audio.src = streamUrl(prepared.videoId);
+      await this.audio.play();
+      this.prefetch(index + 1);
+    } catch (e) {
+      if (gen !== this.generation) return;
+      // play() rechazado por una carga abortada al cambiar de pista: ignorar.
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      this.fail(track, errMessage(e), errKind(e));
+    }
+  }
+
+  /** Pista fallida: avisa y salta a la siguiente (con freno ante fallos en cadena). */
+  private fail(track: TrackRow, message: string, kind: string) {
+    this.setLoading(false);
+    this.emit("trackFailed", { track, message, kind });
+    this.consecutiveFailures++;
+    if (this.consecutiveFailures < 4 && this.index < this.queue.length - 1) {
+      void this.playIndex(this.index + 1);
+    } else {
+      this.emit("error", { message: "Varias pistas seguidas fallaron; reproducción detenida." });
+    }
+  }
+
+  /** Busca y cachea la siguiente pista en segundo plano. */
+  private prefetch(index: number) {
+    const t = this.queue[index];
+    if (!t) return;
+    api
+      .prepareTrack(t.id)
+      .then((p) => {
+        t.videoId = p.videoId;
+        t.matchScore = p.score;
+      })
+      .catch(() => {
+        /* se reintentará al llegar a ella */
+      });
+  }
+
+  play() {
+    if (this.current && this.audio.src) void this.audio.play();
+    else if (this.queue.length) void this.playIndex(Math.max(0, this.index));
+  }
+  pause() {
+    this.audio.pause();
+  }
+  toggle() {
+    if (this.isPlaying) this.pause();
+    else this.play();
+  }
+  async next() {
+    if (this.index < this.queue.length - 1) await this.playIndex(this.index + 1);
+    else {
+      this.audio.pause();
+      this.emitState();
+    }
+  }
+  async prev() {
+    // Como en cualquier reproductor: si ya avanzó, vuelve al inicio de la pista.
+    if (this.audio.currentTime > 3 || this.index <= 0) this.seek(0);
+    else await this.playIndex(this.index - 1);
+  }
+  seek(seconds: number) {
+    if (!this.audio.src) return;
+    this.audio.currentTime = Math.max(0, seconds);
+    this.emitTime();
+  }
+  setVolume(v: number) {
+    this.audio.volume = Math.min(1, Math.max(0, v));
+    localStorage.setItem(VOLUME_KEY, String(this.audio.volume));
+  }
+
+  // ---------- Integración con el SO ----------
+  private setupMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    ms.setActionHandler("play", () => this.play());
+    ms.setActionHandler("pause", () => this.pause());
+    ms.setActionHandler("nexttrack", () => void this.next());
+    ms.setActionHandler("previoustrack", () => void this.prev());
+    ms.setActionHandler("seekto", (d) => d.seekTime != null && this.seek(d.seekTime));
+  }
+
+  private updateMediaMetadata(t: TrackRow) {
+    if (!("mediaSession" in navigator)) return;
+    const art = this.context?.coverUrl;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title,
+      artist: t.artists,
+      album: this.context?.name ?? "",
+      artwork: art ? [{ src: art, sizes: "640x640", type: "image/jpeg" }] : [],
+    });
+  }
+}
