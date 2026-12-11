@@ -2,10 +2,13 @@
 #   pwsh scripts/android-build.ps1                 → arm64, release firmado
 #   pwsh scripts/android-build.ps1 -Targets aarch64,armv7
 #   pwsh scripts/android-build.ps1 -Debug
+#   pwsh scripts/android-build.ps1 -TargetDir X:\cargo-target\muiska   (o $env:MUISKA_TARGET_DIR)
 # La firma usa src-tauri/gen/android/keystore.properties (ignorado por git).
 param(
     [string[]]$Targets = @("aarch64"),
-    [switch]$Debug
+    [switch]$Debug,
+    # Directorio de compilación de Cargo; útil para sacarlo de un disco lleno.
+    [string]$TargetDir = $env:MUISKA_TARGET_DIR
 )
 $ErrorActionPreference = "Stop"
 
@@ -39,6 +42,7 @@ foreach ($rustTarget in $clangTriples.Keys) {
     Set-Item "env:$name" "$common --target=$($clangTriples[$rustTarget])"
 }
 
+if ($TargetDir) { $env:CARGO_TARGET_DIR = $TargetDir; Write-Host "Target dir $TargetDir" }
 Write-Host "SDK $sdk`nNDK $ndk`nTargets $($Targets -join ', ')"
 $tauriArgs = @("tauri", "android", "build", "--apk", "--target") + $Targets
 if ($Debug) { $tauriArgs += "--debug" }

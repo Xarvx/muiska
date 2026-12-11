@@ -151,6 +151,12 @@ export class Player {
   /** Pista fallida: avisa y salta a la siguiente (con freno ante fallos en cadena). */
   private fail(track: TrackRow, message: string, kind: string) {
     this.setLoading(false);
+    // Errores que afectarían igual a cualquier otra pista: no tiene sentido saltar.
+    if (kind === "unsupported" || kind === "network") {
+      this.consecutiveFailures = 0;
+      this.emit("error", { message });
+      return;
+    }
     this.emit("trackFailed", { track, message, kind });
     this.consecutiveFailures++;
     if (this.consecutiveFailures < 4 && this.index < this.queue.length - 1) {

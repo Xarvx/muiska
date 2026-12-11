@@ -1,6 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.muiska" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- Muiska es siempre oscuro: el fondo de ventana se ve detrás de las barras del sistema. -->
+    <style name="Theme.muiska" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/muiska_bg</item>
+        <item name="colorSurface">@color/muiska_bg</item>
     </style>
 </resources>

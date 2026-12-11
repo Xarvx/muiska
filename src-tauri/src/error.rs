@@ -19,6 +19,10 @@ pub enum AppError {
     #[error("YouTube: {0}")]
     YouTube(String),
 
+    /// Función que esta plataforma todavía no soporta.
+    #[error("{0}")]
+    Unsupported(String),
+
     #[error("Error de red: {0}")]
     Http(#[from] reqwest::Error),
 
@@ -43,6 +47,7 @@ impl AppError {
             Self::SpotifyFormat(_) => "spotifyFormat",
             Self::NoMatch(_) => "noMatch",
             Self::YouTube(_) => "youtube",
+            Self::Unsupported(_) => "unsupported",
             Self::Http(_) => "network",
             Self::Db(_) | Self::Migrate(_) => "database",
             Self::Io(_) => "io",

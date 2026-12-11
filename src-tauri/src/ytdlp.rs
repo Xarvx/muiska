@@ -74,7 +74,9 @@ impl YtDlp {
         if cfg!(target_os = "android") || cfg!(target_os = "ios") {
             // yt-dlp no corre en móvil; Fase 2: NewPipeExtractor en el servicio nativo.
             let _ = video_id;
-            return Err(AppError::YouTube("la reproducción en Android aún no está disponible (Fase 2)".into()));
+            return Err(AppError::Unsupported(
+                "La reproducción en Android todavía no está disponible.".into(),
+            ));
         }
         let mut cmd = tokio::process::Command::new(&self.bin);
         cmd.args(["-J", "--no-playlist", "--no-warnings", "--no-progress", "--ignore-config", "-f", FORMAT]);
