@@ -60,6 +60,9 @@ pub fn run() {
             commands::list_playlists,
             commands::get_playlist_tracks,
             commands::prepare_track,
+            commands::search_ytm,
+            commands::open_collection,
+            commands::prepare_video,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");

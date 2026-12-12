@@ -90,3 +90,20 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
         cover_url,
     })
 }
+
+/// Prepara un video de YouTube Music directamente (resultado de búsqueda), sin pista en la base.
+pub async fn prepare_video(state: &AppState, video_id: &str, cover_url: Option<String>) -> AppResult<PreparedTrack> {
+    let (s, thumbnail) = ensure_stream(state, video_id, false).await?;
+    let cover_url = cover_url
+        .or(thumbnail)
+        .or_else(|| Some(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")));
+    Ok(PreparedTrack {
+        track_id: 0,
+        video_id: video_id.to_owned(),
+        score: None,
+        codec: s.codec,
+        bitrate: s.bitrate,
+        mime: s.mime,
+        cover_url,
+    })
+}

@@ -38,6 +38,51 @@ export interface PreparedTrack {
   coverUrl: string | null;
 }
 
+export interface YtTrack {
+  videoId: string;
+  title: string;
+  artists: string;
+  album: string | null;
+  durationMs: number;
+  coverUrl: string | null;
+}
+export interface YtAlbum {
+  id: string;
+  name: string;
+  artists: string;
+  year: number | null;
+  coverUrl: string | null;
+}
+export interface YtArtist {
+  id: string;
+  name: string;
+  subscribers: number | null;
+  avatarUrl: string | null;
+}
+export interface YtPlaylist {
+  id: string;
+  name: string;
+  owner: string | null;
+  trackCount: number | null;
+  coverUrl: string | null;
+}
+export interface SearchResults {
+  tracks: YtTrack[];
+  albums: YtAlbum[];
+  artists: YtArtist[];
+  playlists: YtPlaylist[];
+}
+export type CollectionKind = "album" | "playlist" | "artist";
+export interface Collection {
+  kind: CollectionKind;
+  id: string;
+  name: string;
+  subtitle: string | null;
+  coverUrl: string | null;
+  tracks: YtTrack[];
+  albums: YtAlbum[];
+}
+
 export interface AppError {
   kind: string;
   message: string;
@@ -48,6 +93,10 @@ export const api = {
   listPlaylists: () => invoke<PlaylistSummary[]>("list_playlists"),
   playlistTracks: (playlistId: number) => invoke<TrackRow[]>("get_playlist_tracks", { playlistId }),
   prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),
+  prepareVideo: (videoId: string, coverUrl: string | null) =>
+    invoke<PreparedTrack>("prepare_video", { videoId, coverUrl }),
+  search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
+  openCollection: (kind: CollectionKind, id: string) => invoke<Collection>("open_collection", { kind, id }),
 };
 
 /** URL del proxy de audio en Rust (`stream://localhost/<id>` o `http://stream.localhost/<id>`). */
@@ -61,3 +110,19 @@ export const errKind = (e: unknown): string =>
 
 /** Umbral por debajo del cual la coincidencia se marca como dudosa. */
 export const LOW_CONFIDENCE = 0.75;
+
+/** Pista de YouTube Music con la forma de `TrackRow` (id negativo = no está en la base de datos). */
+let adhocId = 0;
+export const toTrackRow = (t: YtTrack, position: number): TrackRow => ({
+  id: --adhocId,
+  position,
+  spotifyUri: "",
+  title: t.title,
+  artists: t.artists,
+  album: t.album,
+  durationMs: t.durationMs,
+  explicit: false,
+  coverUrl: t.coverUrl,
+  videoId: t.videoId,
+  matchScore: null,
+});

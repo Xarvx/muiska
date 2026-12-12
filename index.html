@@ -9,39 +9,104 @@
   </head>
   <body>
     <div class="app">
-      <aside class="rail" aria-label="Biblioteca">
+      <aside class="rail" aria-label="Navegación">
         <header class="rail__head">
           <span class="wordmark">muiska</span>
           <span class="meta" id="lib-count">0 PL</span>
         </header>
 
-        <form class="import" id="import-form" autocomplete="off">
-          <label class="meta" for="import-url">Importar desde Spotify</label>
-          <div class="import__row">
-            <input id="import-url" name="url" type="text" spellcheck="false"
-                   placeholder="open.spotify.com/playlist/…" />
-            <button type="submit" id="import-btn" aria-label="Importar">↵</button>
-          </div>
-          <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
-        </form>
+        <nav class="nav" id="nav" aria-label="Secciones">
+          <button type="button" class="nav__item" data-view="home">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Inicio</span>
+          </button>
+          <button type="button" class="nav__item" data-view="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><span>Buscar</span>
+          </button>
+          <button type="button" class="nav__item" data-view="library">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zM9 4h3v16H9zM14.2 5.1l2.9-.8 3.3 15.5-2.9.8z"/></svg><span>Biblioteca</span>
+          </button>
+          <button type="button" class="nav__item" data-view="profile">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 20c0-3.6 3.6-6 8-6s8 2.4 8 6z"/></svg><span>Perfil</span>
+          </button>
+        </nav>
 
         <ul class="playlists" id="playlists" role="listbox" aria-label="Playlists"></ul>
       </aside>
 
       <main class="stage" id="stage">
-        <section class="empty" id="empty">
-          <p class="empty__big">Pega una playlist pública.</p>
-          <p class="meta">URL · URI spotify: · ID de 22 caracteres</p>
+        <!-- Inicio -->
+        <section class="view" id="view-home" data-view="home" hidden>
+          <header class="view__head">
+            <h1 class="view__title">Inicio</h1>
+          </header>
+          <div class="block" id="home-recent-block">
+            <h2 class="block__title meta">Tus playlists</h2>
+            <div class="cards" id="home-cards"></div>
+          </div>
+          <div class="empty" id="home-empty" hidden>
+            <p class="empty__big">Busca algo o pega una playlist.</p>
+            <p class="meta">Buscar · Biblioteca → Importar desde Spotify</p>
+          </div>
         </section>
 
-        <section class="detail" id="detail" hidden>
+        <!-- Buscar -->
+        <section class="view" id="view-search" data-view="search" hidden>
+          <form class="search" id="search-form" role="search" autocomplete="off">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>
+            <input id="search-input" type="search" spellcheck="false" enterkeyhint="search"
+                   placeholder="Canciones, álbumes, artistas, playlists…" aria-label="Buscar en YouTube Music" />
+            <kbd class="meta">/</kbd>
+          </form>
+          <div class="tabs" id="search-tabs" role="tablist" aria-label="Tipo de resultado" hidden>
+            <button type="button" role="tab" data-kind="all" aria-selected="true">Todo</button>
+            <button type="button" role="tab" data-kind="tracks" aria-selected="false">Canciones</button>
+            <button type="button" role="tab" data-kind="albums" aria-selected="false">Álbumes</button>
+            <button type="button" role="tab" data-kind="artists" aria-selected="false">Artistas</button>
+            <button type="button" role="tab" data-kind="playlists" aria-selected="false">Playlists</button>
+          </div>
+          <p class="meta search__status" id="search-status" role="status" aria-live="polite"></p>
+          <div id="search-results"></div>
+        </section>
+
+        <!-- Biblioteca -->
+        <section class="view" id="view-library" data-view="library" hidden>
+          <header class="view__head">
+            <h1 class="view__title">Biblioteca</h1>
+          </header>
+          <form class="import" id="import-form" autocomplete="off">
+            <label class="meta" for="import-url">Importar desde Spotify</label>
+            <div class="import__row">
+              <input id="import-url" name="url" type="text" spellcheck="false"
+                     placeholder="open.spotify.com/playlist/…" />
+              <button type="submit" id="import-btn" aria-label="Importar">↵</button>
+            </div>
+            <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
+          </form>
+          <div class="block">
+            <h2 class="block__title meta">Playlists</h2>
+            <div class="cards" id="library-cards"></div>
+          </div>
+        </section>
+
+        <!-- Perfil (local, sin cuenta) -->
+        <section class="view" id="view-profile" data-view="profile" hidden>
+          <header class="view__head">
+            <h1 class="view__title">Perfil</h1>
+            <p class="meta">Local · sin cuenta · sin telemetría</p>
+          </header>
+          <dl class="stats" id="profile-stats"></dl>
+        </section>
+
+        <!-- Detalle: playlist importada, álbum, playlist de YTM o artista -->
+        <section class="detail view" id="detail" data-view="detail" hidden>
+          <button type="button" class="back meta" id="detail-back">← Volver</button>
           <header class="detail__head">
             <img class="detail__cover" id="detail-cover" alt="" width="168" height="168" />
             <div class="detail__info">
               <span class="meta" id="detail-owner"></span>
               <h1 class="detail__title" id="detail-title"></h1>
               <div class="detail__actions">
-                <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir playlist">
+                <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
                 </button>
                 <span class="meta" id="detail-stats"></span>
@@ -49,6 +114,10 @@
             </div>
           </header>
           <ol class="tracks" id="tracks"></ol>
+          <div class="block" id="detail-albums-block" hidden>
+            <h2 class="block__title meta">Álbumes</h2>
+            <div class="cards" id="detail-albums"></div>
+          </div>
         </section>
       </main>
 

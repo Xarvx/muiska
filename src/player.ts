@@ -3,7 +3,8 @@
 import { api, errKind, errMessage, streamUrl, type PreparedTrack, type TrackRow } from "./api";
 
 export interface QueueContext {
-  playlistId: number;
+  /** Identifica la lista de origen: `pl:<id>`, `album:<id>`, `search`… */
+  key: string;
   coverUrl: string | null;
   name: string;
 }
@@ -18,6 +19,10 @@ export interface PlayerEvents {
 }
 
 type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
+
+/** Las pistas con id negativo vienen de la búsqueda y no están en la base de datos. */
+const prepare = (t: TrackRow) =>
+  t.id < 0 && t.videoId ? api.prepareVideo(t.videoId, t.coverUrl) : api.prepareTrack(t.id);
 
 const VOLUME_KEY = "muiska.volume";
 
@@ -130,7 +135,7 @@ export class Player {
     this.updateMediaMetadata(track);
 
     try {
-      const prepared = await api.prepareTrack(track.id);
+      const prepared = await prepare(track);
       if (gen !== this.generation) return; // el usuario ya eligió otra
       track.videoId = prepared.videoId;
       track.matchScore = prepared.score;
@@ -170,8 +175,7 @@ export class Player {
   private prefetch(index: number) {
     const t = this.queue[index];
     if (!t) return;
-    api
-      .prepareTrack(t.id)
+    prepare(t)
       .then((p) => {
         t.videoId = p.videoId;
         t.matchScore = p.score;

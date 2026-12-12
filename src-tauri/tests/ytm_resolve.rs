@@ -98,3 +98,22 @@ fn db_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
 }
 
+
+#[tokio::test]
+#[ignore = "requiere red"]
+async fn search_and_open_collections() {
+    let ytm = YtMusic::new(None).unwrap();
+    let r = ytm.search_all("Daft Punk").await.unwrap();
+    assert!(!r.tracks.is_empty() && !r.albums.is_empty() && !r.artists.is_empty() && !r.playlists.is_empty(), "{r:?}");
+    assert!(r.tracks[0].cover_url.is_some());
+
+    let album = ytm.open_album(&r.albums[0].id).await.unwrap();
+    assert!(!album.tracks.is_empty());
+    assert!(album.tracks[0].cover_url.is_some(), "las pistas de álbum heredan la portada");
+
+    let artist = ytm.open_artist(&r.artists[0].id).await.unwrap();
+    assert!(!artist.tracks.is_empty());
+
+    let pl = ytm.open_playlist(&r.playlists[0].id).await.unwrap();
+    assert!(!pl.tracks.is_empty());
+}

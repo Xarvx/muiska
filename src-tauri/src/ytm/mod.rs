@@ -3,6 +3,7 @@
 //! La extracción de audio vive en [`crate::ytdlp`]: rustypipe 0.11.4 ya no
 //! desofusca las firmas de YouTube.
 
+pub mod browse;
 pub mod matching;
 
 use std::path::Path;
@@ -18,7 +19,7 @@ use matching::{Candidate, Wanted};
 const CANDIDATES_PER_SEARCH: usize = 8;
 
 pub struct YtMusic {
-    rp: RustyPipe,
+    pub(crate) rp: RustyPipe,
 }
 
 impl YtMusic {
@@ -85,7 +86,7 @@ fn to_candidate(t: TrackItem) -> Candidate {
 
 /// Las miniaturas de googleusercontent llevan el tamaño en la URL
 /// (`…=w120-h120-l90-rj`): pedimos 544 px, suficiente para la barra y Media Session.
-fn upscale_thumbnail(url: &str) -> String {
+pub(crate) fn upscale_thumbnail(url: &str) -> String {
     match url.rsplit_once('=') {
         Some((base, params)) if url.contains("googleusercontent.com") && params.starts_with('w') => {
             format!("{base}=w544-h544-l90-rj")
@@ -94,6 +95,6 @@ fn upscale_thumbnail(url: &str) -> String {
     }
 }
 
-fn yt_err(e: rustypipe::error::Error) -> AppError {
+pub(crate) fn yt_err(e: rustypipe::error::Error) -> AppError {
     AppError::YouTube(e.to_string())
 }
