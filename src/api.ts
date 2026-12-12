@@ -46,6 +46,8 @@ export interface YtTrack {
   durationMs: number;
   coverUrl: string | null;
 }
+export type NewTrack = Pick<YtTrack, "videoId" | "title" | "artists" | "album" | "durationMs" | "coverUrl">;
+
 export interface YtAlbum {
   id: string;
   name: string;
@@ -95,12 +97,28 @@ export const api = {
   prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),
   prepareVideo: (videoId: string, coverUrl: string | null) =>
     invoke<PreparedTrack>("prepare_video", { videoId, coverUrl }),
+  createPlaylist: (name: string) => invoke<PlaylistSummary>("create_playlist", { name }),
+  renamePlaylist: (playlistId: number, name: string) =>
+    invoke<PlaylistSummary>("rename_playlist", { playlistId, name }),
+  deletePlaylist: (playlistId: number) => invoke<void>("delete_playlist", { playlistId }),
+  addYtTracks: (playlistId: number, tracks: NewTrack[]) =>
+    invoke<PlaylistSummary>("add_yt_tracks", { playlistId, tracks }),
+  addLibraryTracks: (playlistId: number, trackIds: number[]) =>
+    invoke<PlaylistSummary>("add_library_tracks", { playlistId, trackIds }),
+  removePlaylistTrack: (playlistId: number, position: number) =>
+    invoke<PlaylistSummary>("remove_playlist_track", { playlistId, position }),
+  movePlaylistTrack: (playlistId: number, from: number, to: number) =>
+    invoke<void>("move_playlist_track", { playlistId, from, to }),
   search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
   openCollection: (kind: CollectionKind, id: string) => invoke<Collection>("open_collection", { kind, id }),
 };
 
 /** URL del proxy de audio en Rust (`stream://localhost/<id>` o `http://stream.localhost/<id>`). */
 export const streamUrl = (videoId: string) => convertFileSrc(videoId, "stream");
+
+/** Carátula servida por el proxy local (`cover://`): caché en disco y reintentos. */
+export const coverSrc = (url: string | null | undefined): string =>
+  url && url.startsWith("https://") ? convertFileSrc(url, "cover") : (url ?? "");
 
 export const errMessage = (e: unknown): string =>
   typeof e === "object" && e && "message" in e ? (e as AppError).message : String(e);

@@ -60,3 +60,54 @@ pub async fn prepare_video(
 ) -> AppResult<media::PreparedTrack> {
     media::prepare_video(&state, &video_id, cover_url).await
 }
+
+// ---------- Playlists propias ----------
+
+#[tauri::command]
+pub async fn create_playlist(state: State<'_, AppState>, name: String) -> AppResult<PlaylistSummary> {
+    db::create_playlist(&state.db, &name).await
+}
+
+#[tauri::command]
+pub async fn rename_playlist(state: State<'_, AppState>, playlist_id: i64, name: String) -> AppResult<PlaylistSummary> {
+    db::rename_playlist(&state.db, playlist_id, &name).await
+}
+
+#[tauri::command]
+pub async fn delete_playlist(state: State<'_, AppState>, playlist_id: i64) -> AppResult<()> {
+    db::delete_playlist(&state.db, playlist_id).await
+}
+
+/// Añade pistas de YouTube Music (resultados de búsqueda, álbumes…).
+#[tauri::command]
+pub async fn add_yt_tracks(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    tracks: Vec<db::NewTrack>,
+) -> AppResult<PlaylistSummary> {
+    db::add_new_tracks(&state.db, playlist_id, &tracks).await
+}
+
+/// Añade pistas que ya están en la base (de otra playlist).
+#[tauri::command]
+pub async fn add_library_tracks(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    track_ids: Vec<i64>,
+) -> AppResult<PlaylistSummary> {
+    db::add_existing_tracks(&state.db, playlist_id, &track_ids).await
+}
+
+#[tauri::command]
+pub async fn remove_playlist_track(
+    state: State<'_, AppState>,
+    playlist_id: i64,
+    position: i64,
+) -> AppResult<PlaylistSummary> {
+    db::remove_track(&state.db, playlist_id, position).await
+}
+
+#[tauri::command]
+pub async fn move_playlist_track(state: State<'_, AppState>, playlist_id: i64, from: i64, to: i64) -> AppResult<()> {
+    db::move_track(&state.db, playlist_id, from, to).await
+}

@@ -36,6 +36,11 @@ export class Player {
   /** Evita que una preparación lenta pise a una pista elegida después. */
   private generation = 0;
   private loading = false;
+  /** Pista que suena pero ya no está en la cola (se quitó de la playlist en edición). */
+  private ghost: TrackRow | null = null;
+  private ghostAt = 0;
+  /** Generación de pista que ya gastó su reintento automático. */
+  private retriedGen = -1;
   private consecutiveFailures = 0;
 
   constructor() {
@@ -57,6 +62,17 @@ export class Player {
       const track = this.current;
       if (!track || !this.audio.src) return;
       const code = this.audio.error?.code ?? 0;
+      // Cortes de red / URL revocada a mitad de pista: un reintento en la misma posición
+      // (el proxy re-resuelve la URL si hace falta) antes de rendirse y saltar.
+      if ((code === 2 || code === 4) && this.retriedGen !== this.generation) {
+        this.retriedGen = this.generation;
+        const at = this.audio.currentTime;
+        const src = this.audio.src.split("?")[0];
+        this.audio.src = `${src}?retry=${Date.now()}`;
+        this.audio.currentTime = at;
+        void this.audio.play().catch(() => {});
+        return;
+      }
       this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
     });
 
@@ -65,7 +81,7 @@ export class Player {
 
   // ---------- Estado ----------
   get current(): TrackRow | null {
-    return this.queue[this.index] ?? null;
+    return this.queue[this.index] ?? this.ghost;
   }
   get currentIndex() {
     return this.index;
@@ -124,9 +140,26 @@ export class Player {
     await this.playIndex(index);
   }
 
+  /** Sustituye la cola (la playlist se editó) sin interrumpir la pista que suena. */
+  replaceQueue(tracks: TrackRow[]) {
+    const cur = this.current;
+    this.queue = tracks;
+    if (!cur) return;
+    const i = tracks.findIndex((t) => t.id === cur.id);
+    if (i >= 0) {
+      this.index = i;
+      this.ghost = null;
+    } else {
+      this.ghostAt = Math.min(this.index >= 0 ? this.index : this.ghostAt, tracks.length);
+      this.ghost = cur;
+      this.index = -1;
+    }
+  }
+
   async playIndex(index: number) {
     const track = this.queue[index];
     if (!track) return;
+    this.ghost = null;
     const gen = ++this.generation;
     this.index = index;
     this.audio.pause();
@@ -198,6 +231,15 @@ export class Player {
     else this.play();
   }
   async next() {
+    if (this.index < 0 && this.ghost) {
+      const at = this.ghostAt;
+      if (at < this.queue.length) await this.playIndex(at);
+      else {
+        this.audio.pause();
+        this.emitState();
+      }
+      return;
+    }
     if (this.index < this.queue.length - 1) await this.playIndex(this.index + 1);
     else {
       this.audio.pause();
@@ -206,6 +248,11 @@ export class Player {
   }
   async prev() {
     // Como en cualquier reproductor: si ya avanzó, vuelve al inicio de la pista.
+    if (this.index < 0 && this.ghost) {
+      if (this.audio.currentTime > 3 || this.ghostAt <= 0) this.seek(0);
+      else await this.playIndex(this.ghostAt - 1);
+      return;
+    }
     if (this.audio.currentTime > 3 || this.index <= 0) this.seek(0);
     else await this.playIndex(this.index - 1);
   }

@@ -1,3 +1,5 @@
+import { coverSrc } from "./api";
+
 // Extrae un color dominante de la carátula y lo ajusta para que cumpla
 // contraste WCAG AA (≥ 4.5:1) sobre el fondo de la app.
 
@@ -109,5 +111,5 @@ export function tintFromCover(url: string | null) {
     root.setProperty("--accent-ink", hex(BG));
   };
   img.onerror = reset;
-  img.src = url;
+  img.src = coverSrc(url);
 }

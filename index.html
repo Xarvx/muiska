@@ -9,6 +9,22 @@
   </head>
   <body>
     <div class="app">
+      <header class="titlebar" id="titlebar" data-tauri-drag-region hidden>
+        <span class="titlebar__mark" data-tauri-drag-region>M</span>
+        <span class="titlebar__title meta" id="titlebar-title" data-tauri-drag-region>MUISKA</span>
+        <div class="wc" role="group" aria-label="Ventana">
+          <button type="button" class="wc__btn" id="wc-min" aria-label="Minimizar">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5h8" /></svg>
+          </button>
+          <button type="button" class="wc__btn" id="wc-max" aria-label="Maximizar">
+            <svg class="i-max" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5h7v7h-7z" /></svg>
+            <svg class="i-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5h5.5V8M2.5 4h5.5v5.5H2.5z" /></svg>
+          </button>
+          <button type="button" class="wc__btn wc__btn--close" id="wc-close" aria-label="Cerrar">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
+          </button>
+        </div>
+      </header>
       <aside class="rail" aria-label="Navegación">
         <header class="rail__head">
           <span class="wordmark">muiska</span>
@@ -83,7 +99,14 @@
             <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
           </form>
           <div class="block">
-            <h2 class="block__title meta">Playlists</h2>
+            <div class="block__row">
+              <h2 class="block__title meta">Playlists</h2>
+              <button type="button" class="btn-ghost" id="new-pl-btn">+ Nueva playlist</button>
+            </div>
+            <form class="newpl" id="new-pl-form" autocomplete="off" hidden>
+              <input id="new-pl-name" type="text" maxlength="120" placeholder="Nombre de la playlist" aria-label="Nombre de la playlist" />
+              <button type="submit" class="btn-ghost btn-ghost--accent">Crear</button>
+            </form>
             <div class="cards" id="library-cards"></div>
           </div>
         </section>
@@ -110,6 +133,9 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
                 </button>
                 <span class="meta" id="detail-stats"></span>
+                <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>
+                <button type="button" class="btn-ghost" id="detail-rename" hidden>Renombrar</button>
+                <button type="button" class="btn-ghost btn-ghost--danger" id="detail-delete" hidden>Eliminar</button>
               </div>
             </div>
           </header>

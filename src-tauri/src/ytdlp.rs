@@ -31,7 +31,6 @@ struct Info {
     acodec: Option<String>,
     abr: Option<f64>,
     filesize: Option<i64>,
-    filesize_approx: Option<i64>,
     #[serde(default)]
     http_headers: BTreeMap<String, String>,
     thumbnail: Option<String>,
@@ -150,7 +149,9 @@ fn parse_info(video_id: &str, json: &[u8]) -> AppResult<Resolved> {
         mime: Some(mime.to_owned()),
         codec,
         bitrate: info.abr.map(|k| (k * 1000.0).round() as i64),
-        content_length: info.filesize.or(info.filesize_approx).filter(|n| *n > 0),
+        // Solo el tamaño exacto: `filesize_approx` es una estimación y, usada como tope,
+        // cortaba la pista a los pocos segundos (el total real llega en Content-Range).
+        content_length: info.filesize.filter(|n| *n > 0),
         expires_at,
         user_agent,
         headers,

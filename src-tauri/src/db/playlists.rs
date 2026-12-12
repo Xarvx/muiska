@@ -38,8 +38,11 @@ pub struct TrackRow {
     pub match_score: Option<f64>,
 }
 
-const SUMMARY_SELECT: &str = "
-    SELECT p.id, p.source, p.source_id, p.name, p.owner, p.cover_url,
+pub(super) const SUMMARY_SELECT: &str = "
+    SELECT p.id, p.source, p.source_id, p.name, p.owner,
+           COALESCE(p.cover_url, (SELECT t2.cover_url FROM playlist_tracks x JOIN tracks t2 ON t2.id = x.track_id
+                                  WHERE x.playlist_id = p.id AND t2.cover_url IS NOT NULL
+                                  ORDER BY x.position LIMIT 1)) AS cover_url,
            COUNT(pt.track_id)            AS track_count,
            COALESCE(SUM(t.duration_ms),0) AS duration_ms,
            p.maybe_truncated, p.updated_at

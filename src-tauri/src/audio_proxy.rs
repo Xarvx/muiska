@@ -18,6 +18,13 @@ pub const SCHEME: &str = "stream";
 /// grandes, y trozos pequeños permiten empezar a sonar antes.
 const CHUNK: u64 = 1024 * 1024;
 
+/// Intentos por trozo ante errores transitorios (red, 5xx, URL caducada).
+const MAX_ATTEMPTS: u32 = 4;
+
+fn backoff(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(250 * 2u64.pow(attempt))
+}
+
 pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn(async move {
@@ -46,7 +53,8 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         .and_then(parse_range);
 
     let (mut stream, _) = media::ensure_stream(state, video_id, false).await?;
-    for attempt in 0..2 {
+    let mut last_err = String::new();
+    for attempt in 0..MAX_ATTEMPTS {
         let (start, end) = match range {
             Some((s, e)) => (s, e.unwrap_or(s + CHUNK - 1).min(s + CHUNK - 1)),
             None => (0, CHUNK - 1),
@@ -66,13 +74,28 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
             upstream = upstream.header(header::USER_AGENT, ua);
         }
         upstream = upstream.header(header::RANGE, format!("bytes={start}-{end}"));
-        let res = upstream.send().await?;
+        let res = match upstream.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                // Corte de red puntual: reintenta el mismo trozo con la misma URL.
+                last_err = e.to_string();
+                eprintln!("[audio] {video_id}: fallo de red ({e}), reintento {}", attempt + 1);
+                tokio::time::sleep(backoff(attempt)).await;
+                continue;
+            }
+        };
         let status = res.status();
 
-        if (status == StatusCode::FORBIDDEN || status == StatusCode::GONE) && attempt == 0 {
+        if status == StatusCode::FORBIDDEN || status == StatusCode::GONE || status == StatusCode::NOT_FOUND {
             eprintln!("[audio] {video_id}: googlevideo {status}, re-resolviendo");
+            last_err = format!("googlevideo respondió {status}");
             db::invalidate_stream(&state.db, video_id).await?;
             stream = media::ensure_stream(state, video_id, true).await?.0;
+            continue;
+        }
+        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+            last_err = format!("googlevideo respondió {status}");
+            tokio::time::sleep(backoff(attempt)).await;
             continue;
         }
         if status == StatusCode::RANGE_NOT_SATISFIABLE {
@@ -83,7 +106,16 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         }
 
         let content_range = res.headers().get(header::CONTENT_RANGE).cloned();
-        let body = res.bytes().await?.to_vec();
+        let body = match res.bytes().await {
+            Ok(b) => b.to_vec(),
+            Err(e) => {
+                // Se cortó a mitad del trozo: se vuelve a pedir completo.
+                last_err = e.to_string();
+                eprintln!("[audio] {video_id}: trozo incompleto ({e}), reintento {}", attempt + 1);
+                tokio::time::sleep(backoff(attempt)).await;
+                continue;
+            }
+        };
         let mime = stream.mime.as_deref().unwrap_or("audio/webm");
         // Quita parámetros ("audio/webm; codecs=\"opus\"") que algunos WebViews rechazan.
         let mime = mime.split(';').next().unwrap_or(mime).trim();
@@ -106,7 +138,7 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         };
         return Ok(b.body(body).unwrap());
     }
-    Err(AppError::YouTube("googlevideo rechazó la URL tras re-resolverla".into()))
+    Err(AppError::YouTube(format!("googlevideo no respondió tras {MAX_ATTEMPTS} intentos ({last_err})")))
 }
 
 /// `bytes=START-` o `bytes=START-END` (no admitimos multi-rango ni sufijos).

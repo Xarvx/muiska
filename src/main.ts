@@ -1,10 +1,12 @@
 import {
   api,
+  coverSrc,
   errMessage,
   LOW_CONFIDENCE,
   toTrackRow,
   type Collection,
   type CollectionKind,
+  type NewTrack,
   type PlaylistSummary,
   type SearchResults,
   type TrackRow,
@@ -13,6 +15,7 @@ import {
   type YtPlaylist,
 } from "./api";
 import { tintFromCover } from "./accent";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Player, type QueueContext } from "./player";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -60,6 +63,12 @@ const els = {
   tDur: $("t-dur"),
   vol: $<HTMLInputElement>("vol"),
   toast: $("toast"),
+  newPlBtn: $<HTMLButtonElement>("new-pl-btn"),
+  newPlForm: $<HTMLFormElement>("new-pl-form"),
+  newPlName: $<HTMLInputElement>("new-pl-name"),
+  dAdd: $<HTMLButtonElement>("detail-add"),
+  dRename: $<HTMLButtonElement>("detail-rename"),
+  dDelete: $<HTMLButtonElement>("detail-delete"),
 };
 
 const player = new Player();
@@ -69,6 +78,9 @@ let playlists: PlaylistSummary[] = [];
 let detailKey: string | null = null;
 let detailTracks: TrackRow[] = [];
 let detailCtx: QueueContext | null = null;
+/** Playlist de la biblioteca que muestra el detalle (null si es álbum/artista de YTM). */
+let detailPlaylist: PlaylistSummary | null = null;
+const isLocal = (p: PlaylistSummary | null) => p?.source === "local";
 const failedTracks = new Set<number>();
 
 // ---------- Utilidades ----------
@@ -95,8 +107,9 @@ function setStatus(text: string, tone: "ok" | "error" | "" = "") {
 }
 
 let toastTimer = 0;
-function toast(text: string) {
+function toast(text: string, tone: "ok" | "error" = "error") {
   els.toast.textContent = text;
+  els.toast.dataset.tone = tone;
   els.toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (els.toast.hidden = true), 4200);
@@ -143,7 +156,7 @@ function renderPlaylists() {
       const img = el("img", "pl__cover");
       img.alt = "";
       img.loading = "lazy";
-      if (p.coverUrl) img.src = p.coverUrl;
+      if (p.coverUrl) img.src = coverSrc(p.coverUrl);
 
       const info = el("div");
       info.style.minWidth = "0";
@@ -209,7 +222,7 @@ function card(o: CardOpts): HTMLElement {
   img.alt = "";
   img.loading = "lazy";
   img.decoding = "async";
-  if (o.cover) img.src = o.cover;
+  if (o.cover) img.src = coverSrc(o.cover);
   b.append(img, el("div", "card__title", o.title));
   if (o.sub) b.append(el("div", "card__sub meta", o.sub));
   b.addEventListener("click", o.onOpen);
@@ -228,6 +241,7 @@ async function selectPlaylist(id: number) {
     stats: `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}` + (p.maybeTruncated ? " · LÍMITE EMBED 100" : ""),
     tracks: rows,
     albums: [],
+    playlist: p,
   });
 }
 
@@ -239,13 +253,19 @@ interface DetailData {
   stats: string;
   tracks: TrackRow[];
   albums: YtAlbum[];
+  playlist?: PlaylistSummary;
 }
 
 function openDetail(d: DetailData) {
   detailKey = d.key;
   detailTracks = d.tracks;
   detailCtx = { key: d.key, coverUrl: d.cover, name: d.title };
-  els.cover.src = d.cover ?? "";
+  detailPlaylist = d.playlist ?? null;
+  els.dAdd.hidden = !!d.playlist && isLocal(d.playlist);
+  els.dRename.hidden = !isLocal(detailPlaylist);
+  els.dDelete.hidden = !detailPlaylist;
+  resetDelete();
+  els.cover.src = coverSrc(d.cover);
   els.owner.textContent = d.kicker;
   els.title.textContent = d.title;
   els.stats.textContent = d.stats;
@@ -305,6 +325,224 @@ const playlistCard = (p: YtPlaylist) =>
 
 const compact = (n: number) =>
   n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)} K` : String(n);
+
+// ---------- Playlists propias ----------
+const rowsToNew = (rows: TrackRow[]) => ({
+  yt: rows
+    .filter((r) => r.id < 0 && r.videoId)
+    .map<NewTrack>((r) => ({
+      videoId: r.videoId!,
+      title: r.title,
+      artists: r.artists,
+      album: r.album,
+      durationMs: r.durationMs,
+      coverUrl: r.coverUrl,
+    })),
+  lib: rows.filter((r) => r.id > 0).map((r) => r.id),
+});
+
+async function addRowsTo(playlistId: number, rows: TrackRow[]) {
+  const { yt, lib } = rowsToNew(rows);
+  if (yt.length) await api.addYtTracks(playlistId, yt);
+  if (lib.length) await api.addLibraryTracks(playlistId, lib);
+  await refresh();
+  const name = playlists.find((p) => p.id === playlistId)?.name ?? "la playlist";
+  toast(`${rows.length === 1 ? "Añadida" : `${rows.length} añadidas`} a ${name}`, "ok");
+  if (detailPlaylist?.id === playlistId) await reloadDetail();
+}
+
+let menuEl: HTMLElement | null = null;
+function closeMenu() {
+  menuEl?.remove();
+  menuEl = null;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (menuEl && !menuEl.contains(e.target as Node)) closeMenu();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeMenu();
+});
+
+/** Menú "Añadir a…" junto al botón pulsado. */
+function openAddMenu(anchor: HTMLElement, rows: TrackRow[]) {
+  closeMenu();
+  const menu = el("div", "menu");
+  menu.setAttribute("role", "menu");
+  const fail = (err: unknown) => toast(errMessage(err));
+
+  const locals = playlists.filter((p) => isLocal(p));
+  menu.append(el("div", "menu__title meta", rows.length === 1 ? "Añadir a" : `Añadir ${rows.length} pistas a`));
+  for (const p of locals) {
+    const b = el("button", "menu__item", p.name);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.addEventListener("click", () => {
+      closeMenu();
+      addRowsTo(p.id, rows).catch(fail);
+    });
+    menu.append(b);
+  }
+
+  const form = el("form", "menu__new");
+  const input = el("input");
+  input.type = "text";
+  input.maxLength = 120;
+  input.placeholder = "＋ Nueva playlist…";
+  input.setAttribute("aria-label", "Nueva playlist");
+  form.append(input);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) return;
+    closeMenu();
+    api
+      .createPlaylist(name)
+      .then((p) => addRowsTo(p.id, rows))
+      .catch(fail);
+  });
+  menu.append(form);
+
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  const left = Math.min(Math.max(8, r.right - w), window.innerWidth - w - 8);
+  const below = r.bottom + 4 + h <= window.innerHeight - 8;
+  menu.style.left = `${left}px`;
+  menu.style.top = `${below ? r.bottom + 4 : Math.max(8, r.top - h - 4)}px`;
+  menuEl = menu;
+  (locals.length ? (menu.querySelector(".menu__item") as HTMLElement) : input).focus();
+}
+
+els.dAdd.addEventListener("click", () => openAddMenu(els.dAdd, detailTracks));
+
+/** Vuelve a pedir las pistas del detalle (tras editar) y mantiene la cola al día. */
+async function reloadDetail(focusIndex?: number) {
+  if (!detailPlaylist) return;
+  const id = detailPlaylist.id;
+  const rows = await api.playlistTracks(id);
+  if (detailPlaylist?.id !== id) return; // el usuario cambió de vista mientras tanto
+  detailTracks = rows;
+  const p = playlists.find((x) => x.id === id);
+  if (p) {
+    detailPlaylist = p;
+    els.stats.textContent = `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`;
+  }
+  renderTracks();
+  markCurrent();
+  if (player.queueContext?.key === detailKey) player.replaceQueue(rows);
+  if (focusIndex != null) els.tracks.querySelector<HTMLElement>(`.trk[data-index="${focusIndex}"]`)?.focus();
+}
+
+async function moveTrack(from: number, to: number, keepFocus: boolean) {
+  if (!detailPlaylist || to < 0 || to >= detailTracks.length || from === to) return;
+  try {
+    await api.movePlaylistTrack(detailPlaylist.id, from, to);
+    await reloadDetail(keepFocus ? to : undefined);
+  } catch (err) {
+    toast(errMessage(err));
+  }
+}
+
+async function removeFromPlaylist(index: number) {
+  if (!detailPlaylist) return;
+  try {
+    await api.removePlaylistTrack(detailPlaylist.id, index);
+    await refresh();
+    await reloadDetail(Math.min(index, detailTracks.length - 2));
+  } catch (err) {
+    toast(errMessage(err));
+  }
+}
+
+// Renombrar en el sitio.
+els.dRename.addEventListener("click", () => {
+  const pl = detailPlaylist;
+  if (!pl) return;
+  const input = el("input", "detail__rename");
+  input.type = "text";
+  input.maxLength = 120;
+  input.value = pl.name;
+  input.setAttribute("aria-label", "Nombre de la playlist");
+  els.title.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save: boolean) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    els.title.textContent = pl.name;
+    if (!save || !name || name === pl.name) return;
+    try {
+      const updated = await api.renamePlaylist(pl.id, name);
+      els.title.textContent = updated.name;
+      if (detailCtx) detailCtx.name = updated.name;
+      await refresh();
+      detailPlaylist = playlists.find((x) => x.id === pl.id) ?? updated;
+    } catch (err) {
+      toast(errMessage(err));
+    }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") void finish(true);
+    if (e.key === "Escape") void finish(false);
+  });
+  input.addEventListener("blur", () => void finish(true));
+});
+
+// Eliminar: dos pasos, sin diálogo del sistema.
+let deleteTimer = 0;
+function resetDelete() {
+  clearTimeout(deleteTimer);
+  els.dDelete.textContent = "Eliminar";
+  els.dDelete.dataset.armed = "";
+}
+els.dDelete.addEventListener("click", async () => {
+  const pl = detailPlaylist;
+  if (!pl) return;
+  if (!els.dDelete.dataset.armed) {
+    els.dDelete.textContent = "¿Seguro? Pulsa otra vez";
+    els.dDelete.dataset.armed = "1";
+    deleteTimer = window.setTimeout(resetDelete, 3500);
+    return;
+  }
+  resetDelete();
+  try {
+    await api.deletePlaylist(pl.id);
+    if (player.queueContext?.key === detailKey) {
+      // La cola sigue sonando como "huérfana": no hay nada que sincronizar.
+      player.replaceQueue([]);
+    }
+    detailKey = null;
+    detailPlaylist = null;
+    await refresh();
+    showView("library");
+    toast(`«${pl.name}» eliminada`, "ok");
+  } catch (err) {
+    toast(errMessage(err));
+  }
+});
+
+// Nueva playlist desde Biblioteca.
+els.newPlBtn.addEventListener("click", () => {
+  els.newPlForm.hidden = !els.newPlForm.hidden;
+  if (!els.newPlForm.hidden) els.newPlName.focus();
+});
+els.newPlForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = els.newPlName.value.trim();
+  if (!name) return;
+  try {
+    const p = await api.createPlaylist(name);
+    els.newPlName.value = "";
+    els.newPlForm.hidden = true;
+    await refresh();
+    await selectPlaylist(p.id);
+  } catch (err) {
+    toast(errMessage(err));
+  }
+});
 
 // ---------- Búsqueda ----------
 type SearchTab = "all" | "tracks" | "albums" | "artists" | "playlists";
@@ -368,12 +606,16 @@ function renderResults() {
       failedTracks.clear();
       void player.playQueue(rows, Number(li.dataset.index), ctx);
     };
-    ol.addEventListener("dblclick", (e) => play((e.target as HTMLElement).closest(".trk")));
-    ol.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") play((e.target as HTMLElement).closest(".trk"));
-    });
     ol.addEventListener("click", (e) => {
-      if (matchMedia("(pointer: coarse)").matches) play((e.target as HTMLElement).closest(".trk"));
+      const t = e.target as HTMLElement;
+      const li = t.closest<HTMLElement>(".trk");
+      if (!li) return;
+      const act = t.closest<HTMLElement>("[data-act]");
+      if (act?.dataset.act === "add") return openAddMenu(act, [rows[Number(li.dataset.index)]]);
+      play(li);
+    });
+    ol.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.target as HTMLElement).classList.contains("trk")) play(e.target as HTMLElement);
     });
     section("Canciones", ol);
   }
@@ -410,23 +652,29 @@ els.searchTabs.addEventListener("click", (e) => {
 });
 
 function renderTracks() {
-  els.tracks.replaceChildren(...detailTracks.map((t, i) => trackRow(t, i)));
+  const editable = isLocal(detailPlaylist);
+  els.tracks.classList.toggle("is-editable", editable);
+  els.tracks.replaceChildren(...detailTracks.map((t, i) => trackRow(t, i, editable)));
 }
 
 /** Fila de pista, compartida por el detalle y los resultados de búsqueda. */
-function trackRow(t: TrackRow, i: number): HTMLElement {
+function trackRow(t: TrackRow, i: number, editable = false): HTMLElement {
   const li = el("li", "trk");
   li.tabIndex = 0;
   li.dataset.index = String(i);
   if (t.videoId) li.dataset.video = t.videoId;
   li.classList.toggle("is-failed", failedTracks.has(t.id));
+  if (editable) {
+    li.draggable = true;
+    li.classList.add("is-editable");
+  }
 
   const n = el("span", "trk__n", String(i + 1));
   const cover = el("img", "trk__cover");
   cover.alt = "";
   cover.loading = "lazy";
   cover.decoding = "async";
-  if (t.coverUrl) cover.src = t.coverUrl;
+  if (t.coverUrl) cover.src = coverSrc(t.coverUrl);
 
   const main = el("div", "trk__main");
   const title = el("div", "trk__title", t.title);
@@ -437,7 +685,23 @@ function trackRow(t: TrackRow, i: number): HTMLElement {
     title.append(flag);
   }
   main.append(title, el("div", "trk__artist", t.artists));
-  li.append(n, cover, main, el("span", "trk__dur", mmss(t.durationMs / 1000)));
+
+  const acts = el("span", "trk__acts");
+  const add = el("button", "trk__act", "＋");
+  add.type = "button";
+  add.title = "Añadir a una playlist";
+  add.setAttribute("aria-label", "Añadir a una playlist");
+  add.dataset.act = "add";
+  acts.append(add);
+  if (editable) {
+    const rm = el("button", "trk__act trk__act--rm", "✕");
+    rm.type = "button";
+    rm.title = "Quitar de la playlist";
+    rm.setAttribute("aria-label", "Quitar de la playlist");
+    rm.dataset.act = "remove";
+    acts.append(rm);
+  }
+  li.append(n, cover, main, el("span", "trk__dur", mmss(t.durationMs / 1000)), acts);
   return li;
 }
 
@@ -470,25 +734,69 @@ function playFromSelected(index: number) {
   void player.playQueue(detailTracks, index, detailCtx);
 }
 
-els.tracks.addEventListener("dblclick", (e) => {
-  const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
-  if (li) playFromSelected(Number(li.dataset.index));
+// Un clic reproduce; los botones de la fila tienen su propia acción.
+els.tracks.addEventListener("click", (e) => {
+  const t = e.target as HTMLElement;
+  const li = t.closest<HTMLElement>(".trk");
+  if (!li) return;
+  const i = Number(li.dataset.index);
+  const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
+  if (act === "add") return openAddMenu(t.closest("[data-act]") as HTMLElement, [detailTracks[i]]);
+  if (act === "remove") return void removeFromPlaylist(i);
+  playFromSelected(i);
 });
 els.tracks.addEventListener("keydown", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
-  if (!li) return;
-  if (e.key === "Enter") playFromSelected(Number(li.dataset.index));
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+  if (!li || !(e.target as HTMLElement).classList.contains("trk")) return;
+  const i = Number(li.dataset.index);
+  if (e.key === "Enter") playFromSelected(i);
+  else if (e.altKey && isLocal(detailPlaylist) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    void moveTrack(i, e.key === "ArrowDown" ? i + 1 : i - 1, true);
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const sib = e.key === "ArrowDown" ? li.nextElementSibling : li.previousElementSibling;
     (sib as HTMLElement | null)?.focus();
+  } else if (e.key === "Delete" && isLocal(detailPlaylist)) {
+    void removeFromPlaylist(i);
   }
 });
-// En táctil un toque basta.
-els.tracks.addEventListener("click", (e) => {
-  if (!matchMedia("(pointer: coarse)").matches) return;
+
+// Reordenar arrastrando (solo playlists propias).
+let dragFrom = -1;
+const clearDrop = () =>
+  els.tracks.querySelectorAll(".drop-before, .drop-after, .is-dragging").forEach((n) => n.classList.remove("drop-before", "drop-after", "is-dragging"));
+els.tracks.addEventListener("dragstart", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
-  if (li) playFromSelected(Number(li.dataset.index));
+  if (!li || !isLocal(detailPlaylist)) return;
+  dragFrom = Number(li.dataset.index);
+  e.dataTransfer?.setData("text/plain", String(dragFrom));
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  li.classList.add("is-dragging");
+});
+els.tracks.addEventListener("dragover", (e) => {
+  const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
+  if (!li || dragFrom < 0) return;
+  e.preventDefault();
+  const r = li.getBoundingClientRect();
+  const after = e.clientY > r.top + r.height / 2;
+  els.tracks.querySelectorAll(".drop-before, .drop-after").forEach((n) => n.classList.remove("drop-before", "drop-after"));
+  li.classList.add(after ? "drop-after" : "drop-before");
+});
+els.tracks.addEventListener("drop", (e) => {
+  const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
+  if (!li || dragFrom < 0) return;
+  e.preventDefault();
+  const r = li.getBoundingClientRect();
+  const slot = Number(li.dataset.index) + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+  const from = dragFrom;
+  dragFrom = -1;
+  clearDrop();
+  void moveTrack(from, slot > from ? slot - 1 : slot, false);
+});
+els.tracks.addEventListener("dragend", () => {
+  dragFrom = -1;
+  clearDrop();
 });
 els.playAll.addEventListener("click", () => playFromSelected(0));
 
@@ -524,6 +832,7 @@ player.on("trackChange", ({ track, context }) => {
   els.barCodec.textContent = "BUSCANDO…";
   setBarCover(track?.coverUrl ?? context?.coverUrl ?? null);
   document.title = track ? `${track.title} · ${track.artists}` : "Muiska";
+  $("titlebar-title").textContent = track ? `${track.title} · ${track.artists}` : "MUISKA";
   markCurrent();
   // Mantener visible la pista actual si se está viendo su lista.
   if (view === "detail" && context?.key === detailKey) {
@@ -532,7 +841,7 @@ player.on("trackChange", ({ track, context }) => {
 });
 
 function setBarCover(url: string | null) {
-  const next = url ?? "";
+  const next = coverSrc(url);
   if (els.barCover.getAttribute("src") === next) return;
   els.barCover.src = next;
   tintFromCover(url);
@@ -543,7 +852,7 @@ player.on("streamInfo", (s) => {
     setBarCover(s.coverUrl);
     // Actualiza la miniatura de la fila sin re-renderizar la lista.
     document.querySelectorAll<HTMLImageElement>(".trk.is-current .trk__cover").forEach((img) => {
-      if (img.getAttribute("src") !== s.coverUrl) img.src = s.coverUrl!;
+      if (img.getAttribute("src") !== coverSrc(s.coverUrl)) img.src = coverSrc(s.coverUrl);
     });
   }
   const kbps = s.bitrate ? `${Math.round(s.bitrate / 1000)} KBPS` : "";
@@ -652,3 +961,21 @@ document.addEventListener("keydown", (e) => {
 refresh()
   .then(() => showView(playlists.length ? "home" : "search"))
   .catch((err) => setStatus(errMessage(err), "error"));
+
+// ---------- Barra de título propia (solo escritorio) ----------
+if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) {
+  const win = getCurrentWindow();
+  const bar = $("titlebar");
+  bar.hidden = false;
+  document.documentElement.classList.add("has-titlebar");
+  $("wc-min").addEventListener("click", () => void win.minimize());
+  $("wc-max").addEventListener("click", () => void win.toggleMaximize());
+  $("wc-close").addEventListener("click", () => void win.close());
+  const syncMax = () =>
+    win
+      .isMaximized()
+      .then((m) => document.documentElement.classList.toggle("is-maximized", m))
+      .catch(() => {});
+  void syncMax();
+  window.addEventListener("resize", () => void syncMax());
+}

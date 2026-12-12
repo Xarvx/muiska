@@ -1,5 +1,6 @@
 pub mod audio_proxy;
 pub mod commands;
+pub mod cover_proxy;
 pub mod db;
 pub mod error;
 pub mod media;
@@ -42,6 +43,7 @@ impl AppState {
 pub fn run() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol(audio_proxy::SCHEME, audio_proxy::handle)
+        .register_asynchronous_uri_scheme_protocol(cover_proxy::SCHEME, cover_proxy::handle)
         .setup(|app| {
             // $APPDATA/studio.kxtudios.muiska/ en Windows, ~/.local/share/… en Linux.
             let dir = app.path().app_data_dir()?;
@@ -63,6 +65,13 @@ pub fn run() {
             commands::search_ytm,
             commands::open_collection,
             commands::prepare_video,
+            commands::create_playlist,
+            commands::rename_playlist,
+            commands::delete_playlist,
+            commands::add_yt_tracks,
+            commands::add_library_tracks,
+            commands::remove_playlist_track,
+            commands::move_playlist_track,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");
