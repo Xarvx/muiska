@@ -34,6 +34,10 @@ const els = {
   homeCards: $("home-cards"),
   homeEmpty: $("home-empty"),
   homeRecent: $("home-recent-block"),
+  homeQuick: $("home-quick"),
+  homeQuickBlock: $("home-quick-block"),
+  homeHistory: $("home-history"),
+  homeHistoryBlock: $("home-history-block"),
   libraryCards: $("library-cards"),
   profileStats: $("profile-stats"),
   nav: $("nav"),
@@ -137,7 +141,11 @@ let view: ViewName = "home";
 let backTo: ViewName = "home";
 
 function showView(next: ViewName) {
-  if (next === "detail" && view !== "detail") backTo = view;
+  if (next === "detail" && view !== "detail") {
+    backTo = view;
+    // Una entrada de historial: el botón «atrás» de Android vuelve de la vista de detalle.
+    history.pushState({ muiska: "detail" }, "");
+  }
   view = next;
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = v.dataset.view !== next));
   const navView = next === "detail" ? backTo : next;
@@ -159,7 +167,10 @@ els.nav.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>(".nav__item");
   if (b) showView(b.dataset.view as ViewName);
 });
-els.back.addEventListener("click", () => showView(backTo));
+els.back.addEventListener("click", () => {
+  if (history.state?.muiska === "detail") history.back();
+  else showView(backTo);
+});
 
 // ---------- Biblioteca ----------
 function renderPlaylists() {
@@ -175,6 +186,7 @@ function renderPlaylists() {
       img.alt = "";
       img.loading = "lazy";
       if (p.coverUrl) img.src = coverSrc(p.coverUrl);
+      img.classList.toggle("cover--liked", isLikedPl(p) && !p.coverUrl);
 
       const info = el("div");
       info.style.minWidth = "0";
@@ -196,9 +208,10 @@ function renderPlaylists() {
 
   const mk = (p: PlaylistSummary) =>
     card({
-      title: plName(p),
+      title: isLikedPl(p) && !p.coverUrl ? p.name : plName(p),
       sub: `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`,
       cover: p.coverUrl,
+      liked: isLikedPl(p),
       onOpen: () => void selectPlaylist(p.id),
       menu: (at) => playlistMenu(p, at),
     });
@@ -206,6 +219,89 @@ function renderPlaylists() {
   els.libraryCards.replaceChildren(...playlists.map(mk));
   els.homeEmpty.hidden = playlists.length > 0;
   els.homeRecent.hidden = playlists.length === 0;
+  renderQuick();
+  renderHistory();
+}
+
+// ---------- Inicio: accesos rápidos e historial ----------
+const QUICK_MAX = 8;
+function renderQuick() {
+  const items = playlists.slice(0, QUICK_MAX);
+  els.homeQuickBlock.hidden = items.length === 0;
+  const playing = player.queueContext?.key;
+  els.homeQuick.replaceChildren(
+    ...items.map((p) => {
+      const b = el("button", "quick__tile" + (playing === `pl:${p.id}` ? " is-playing" : ""));
+      b.type = "button";
+      const img = el("img", "quick__cover");
+      img.alt = "";
+      img.loading = "lazy";
+      if (p.coverUrl) img.src = coverSrc(p.coverUrl);
+      img.classList.toggle("cover--liked", isLikedPl(p) && !p.coverUrl);
+      b.append(img, el("span", "quick__name", isLikedPl(p) && !p.coverUrl ? p.name : plName(p)));
+      b.addEventListener("click", () => void selectPlaylist(p.id));
+      attachMenu(b, (at) => playlistMenu(p, at));
+      return b;
+    }),
+  );
+}
+
+interface RecentCtx {
+  key: string;
+  name: string;
+  coverUrl: string | null;
+}
+const RECENT_KEY = "muiska.recent";
+const RECENT_MAX = 12;
+const RECENT_KIND: Record<string, string> = { pl: "PLAYLIST", album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA" };
+/** Solo orígenes que se pueden volver a abrir (no búsquedas ni colas sueltas). */
+const reopenable = (key: string) => /^(pl|album|playlist|artist):./.test(key);
+
+function loadRecent(): RecentCtx[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((r) => r && typeof r.key === "string" && reopenable(r.key)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberContext(ctx: { key: string; name: string; coverUrl: string | null } | null) {
+  if (!ctx || !reopenable(ctx.key)) return;
+  const list = loadRecent().filter((r) => r.key !== ctx.key);
+  list.unshift({ key: ctx.key, name: ctx.name, coverUrl: ctx.coverUrl });
+  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+  renderHistory();
+}
+
+function openRecent(r: RecentCtx) {
+  const [kind, ...rest] = r.key.split(":");
+  const id = rest.join(":");
+  if (kind === "pl") {
+    if (playlists.some((p) => p.id === Number(id))) void selectPlaylist(Number(id));
+    else toast("Esa playlist ya no existe");
+  } else {
+    void openCollection(kind as CollectionKind, id);
+  }
+}
+
+function renderHistory() {
+  // Las playlists propias que ya no existen desaparecen del historial.
+  const list = loadRecent().filter((r) => !r.key.startsWith("pl:") || playlists.some((p) => `pl:${p.id}` === r.key));
+  els.homeHistoryBlock.hidden = list.length === 0;
+  els.homeHistory.replaceChildren(
+    ...list.map((r) => {
+      const pl = r.key.startsWith("pl:") ? playlists.find((p) => `pl:${p.id}` === r.key) : undefined;
+      return card({
+        title: pl ? plName(pl) : r.name,
+        sub: RECENT_KIND[r.key.split(":")[0]] ?? "",
+        cover: pl?.coverUrl ?? r.coverUrl,
+        round: r.key.startsWith("artist:"),
+        onOpen: () => openRecent(r),
+        menu: pl ? (at) => playlistMenu(pl, at) : undefined,
+      });
+    }),
+  );
 }
 
 function renderProfile() {
@@ -232,6 +328,8 @@ interface CardOpts {
   sub?: string;
   cover: string | null;
   round?: boolean;
+  /** «Me gusta» sin carátula: portada propia. */
+  liked?: boolean;
   onOpen: () => void;
   menu?: (at: MenuAnchor) => MenuItem[];
 }
@@ -245,6 +343,7 @@ function card(o: CardOpts): HTMLElement {
   img.loading = "lazy";
   img.decoding = "async";
   if (o.cover) img.src = coverSrc(o.cover);
+  else if (o.liked) img.classList.add("cover--liked");
   open.append(img, el("div", "card__title", o.title));
   if (o.sub) open.append(el("div", "card__sub meta", o.sub));
   open.addEventListener("click", o.onOpen);
@@ -297,6 +396,7 @@ function openDetail(d: DetailData) {
   els.dDelete.hidden = !detailPlaylist || isLikedPl(detailPlaylist);
   resetDelete();
   els.cover.src = coverSrc(d.cover);
+  els.cover.classList.toggle("cover--liked", !d.cover && isLikedPl(d.playlist ?? null));
   els.owner.textContent = d.kicker;
   els.title.textContent = d.title;
   statsBase = d.stats;
@@ -1033,7 +1133,14 @@ els.form.addEventListener("submit", async (e) => {
 });
 
 // ---------- Barra de reproducción ----------
+let lastCtxKey: string | null = null;
 player.on("trackChange", ({ track, context }) => {
+  $("np-ctx").textContent = context?.name ?? "Cola";
+  if (context && context.key !== lastCtxKey) {
+    lastCtxKey = context.key;
+    rememberContext(context);
+    renderQuick();
+  }
   els.barTitle.textContent = track?.title ?? "";
   els.barArtist.textContent = track?.artists ?? "";
   els.barCodec.textContent = "BUSCANDO…";
@@ -1390,3 +1497,81 @@ void listen<{ playlistId: number; done: number; total: number; finished: boolean
   coverRefreshTimer = window.setTimeout(() => void patchCovers(), finished ? 0 : 400);
   if (finished) void refresh(); // la portada de la playlist puede haber cambiado
 });
+
+// ---------- Vista «Reproduciendo» (móvil) ----------
+// Tocar el mini-reproductor la abre; se cierra con la flecha, deslizando hacia abajo,
+// Escape o el botón «atrás» del sistema (cada apertura deja una entrada de historial).
+const MOBILE_QUERY = "(max-width: 760px)";
+const npOpen = () => els.bar.classList.contains("is-expanded");
+
+function openNowPlaying() {
+  if (npOpen() || !player.current || !matchMedia(MOBILE_QUERY).matches) return;
+  els.bar.classList.add("is-expanded");
+  els.bar.setAttribute("aria-modal", "true");
+  history.pushState({ muiska: "np" }, "");
+  ($("np-close") as HTMLButtonElement).focus({ preventScroll: true });
+}
+
+function closeNowPlaying(fromHistory = false) {
+  if (!npOpen()) return;
+  els.bar.classList.remove("is-expanded");
+  els.bar.removeAttribute("aria-modal");
+  els.bar.style.transform = "";
+  if (!fromHistory && history.state?.muiska === "np") {
+    ignoreNextPop = true;
+    history.back();
+  }
+}
+
+let ignoreNextPop = false;
+window.addEventListener("popstate", () => {
+  if (ignoreNextPop) {
+    ignoreNextPop = false;
+    return;
+  }
+  if (npOpen()) return closeNowPlaying(true);
+  if (!els.queue.hidden && matchMedia(MOBILE_QUERY).matches) return toggleQueue();
+  if (view === "detail") showView(backTo);
+});
+
+$("bar-now").addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest("button")) return;
+  openNowPlaying();
+});
+$("np-close").addEventListener("click", () => closeNowPlaying());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && npOpen() && !document.querySelector(".menu")) closeNowPlaying();
+});
+matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
+  if (!m.matches) closeNowPlaying();
+});
+
+// Deslizar hacia abajo desde la carátula o la cabecera cierra la vista.
+{
+  let startY = 0;
+  let dy = 0;
+  let dragging = false;
+  els.bar.addEventListener("touchstart", (e) => {
+    if (!npOpen()) return;
+    const t = e.target as HTMLElement;
+    if (!t.closest(".np__top, .bar__cover, .bar__text")) return;
+    dragging = true;
+    startY = e.touches[0].clientY;
+    dy = 0;
+    els.bar.style.transition = "none";
+  }, { passive: true });
+  els.bar.addEventListener("touchmove", (e) => {
+    if (!dragging) return;
+    dy = Math.max(0, e.touches[0].clientY - startY);
+    els.bar.style.transform = `translateY(${dy}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    els.bar.style.transition = "transform var(--t-med) var(--ease)";
+    if (dy > 110) closeNowPlaying();
+    else els.bar.style.transform = "";
+  };
+  els.bar.addEventListener("touchend", end);
+  els.bar.addEventListener("touchcancel", end);
+}
