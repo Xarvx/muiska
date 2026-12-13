@@ -296,7 +296,9 @@ export class Player {
       this.emit("streamInfo", prepared);
       this.audio.src = streamUrl(prepared.videoId);
       await this.audio.play();
+      // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
       this.prefetch(index + 1);
+      window.setTimeout(() => gen === this.generation && this.prefetch(index + 2), 2500);
     } catch (e) {
       if (gen !== this.generation) return;
       // play() rechazado por una carga abortada al cambiar de pista: ignorar.

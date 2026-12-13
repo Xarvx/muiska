@@ -51,16 +51,22 @@ pub struct Resolved {
 }
 
 impl YtDlp {
-    /// Busca el binario: junto al ejecutable (sidecar empaquetado), variable
-    /// `MUISKA_YTDLP`, `src-tauri/binaries/` (solo en desarrollo) o el PATH.
+    /// Busca el binario, de más a menos preferido:
+    /// 1. `MUISKA_YTDLP` (ruta explícita);
+    /// 2. carpeta "onedir" `yt-dlp/` junto al ejecutable, o `binaries/yt-dlp-dir/` en desarrollo
+    ///    (arranca en ~1 s; el `.exe` de un solo archivo tarda ~25 s en descomprimirse);
+    /// 3. ejecutable suelto junto al ejecutable o en `binaries/`;
+    /// 4. el PATH.
     pub fn locate(cache_dir: Option<PathBuf>) -> Self {
-        let beside_exe = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join(EXE)))
-            .filter(|p| p.is_file());
-        let from_env = std::env::var_os("MUISKA_YTDLP").map(PathBuf::from).filter(|p| p.is_file());
-        let dev = dev_binary().filter(|p| p.is_file());
-        let bin = beside_exe.or(from_env).or(dev).unwrap_or_else(|| PathBuf::from(EXE));
+        let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+        let from_env = std::env::var_os("MUISKA_YTDLP").map(PathBuf::from);
+        let candidates = from_env
+            .into_iter()
+            .chain(exe_dir.iter().map(|d| d.join("yt-dlp").join(EXE)))
+            .chain(dev_dir().map(|d| d.join(EXE)))
+            .chain(exe_dir.iter().map(|d| d.join(EXE)))
+            .chain(dev_binary());
+        let bin = candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(EXE));
         Self { bin, cache_dir }
     }
 
@@ -162,6 +168,16 @@ fn parse_info(video_id: &str, json: &[u8]) -> AppResult<Resolved> {
 fn url_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {
     let query = url.split_once('?')?.1;
     query.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+}
+
+#[cfg(debug_assertions)]
+fn dev_dir() -> Option<PathBuf> {
+    Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join("yt-dlp-dir"))
+}
+
+#[cfg(not(debug_assertions))]
+fn dev_dir() -> Option<PathBuf> {
+    None
 }
 
 #[cfg(debug_assertions)]

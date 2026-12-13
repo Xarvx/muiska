@@ -5,10 +5,14 @@
 //   node scripts/fetch-yt-dlp.mjs            → binario para el host actual
 //   node scripts/fetch-yt-dlp.mjs <triple>   → p. ej. x86_64-unknown-linux-gnu
 //
-// El binario queda en src-tauri/binaries/yt-dlp-<triple>[.exe] (ignorado por git).
+// En Windows se usa la variante "onedir" (yt-dlp_win.zip): el .exe de un solo archivo
+// se descomprime en cada arranque y tarda ~25 s; la carpeta arranca en ~1 s.
+//   Windows → src-tauri/binaries/yt-dlp-dir/yt-dlp.exe (+ _internal/)  (recurso de Tauri, ver tauri.windows.conf.json)
+//   resto   → src-tauri/binaries/yt-dlp-<triple>
+// Todo ignorado por git.
 import { createHash } from "node:crypto";
-import { execSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync, execSync } from "node:child_process";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,9 +20,9 @@ const RELEASE = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 
 // Nombre del asset de yt-dlp para cada target de Rust.
 const ASSETS = {
-  "x86_64-pc-windows-msvc": "yt-dlp.exe",
-  "x86_64-pc-windows-gnu": "yt-dlp.exe",
-  "aarch64-pc-windows-msvc": "yt-dlp_arm64.exe",
+  "x86_64-pc-windows-msvc": "yt-dlp_win.zip",
+  "x86_64-pc-windows-gnu": "yt-dlp_win.zip",
+  "aarch64-pc-windows-msvc": "yt-dlp_win_arm64.zip",
   "x86_64-unknown-linux-gnu": "yt-dlp_linux",
   "aarch64-unknown-linux-gnu": "yt-dlp_linux_aarch64",
   "x86_64-apple-darwin": "yt-dlp_macos",
@@ -60,9 +64,26 @@ if (actual !== expected) {
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const ext = triple.includes("windows") ? ".exe" : "";
-const out = join(root, "src-tauri", "binaries", `yt-dlp-${triple}${ext}`);
-mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, bin);
-if (!ext) chmodSync(out, 0o755);
-console.log(`OK ${(bin.length / 1048576).toFixed(1)} MiB · sha256 ${actual.slice(0, 16)}… → ${out}`);
+const binDir = join(root, "src-tauri", "binaries");
+mkdirSync(binDir, { recursive: true });
+
+if (asset.endsWith(".zip")) {
+  const dir = join(binDir, "yt-dlp-dir");
+  const zip = join(binDir, `${asset}`);
+  writeFileSync(zip, bin);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  // bsdtar de Windows 10+ sabe leer zip. Ruta explícita: el `tar` de Git Bash (GNU)
+  // interpreta "X:" como un host remoto.
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+  execFileSync(tar, ["-xf", zip, "-C", dir], { stdio: "inherit" });
+  rmSync(zip, { force: true });
+  // Una instalación antigua de un solo archivo se elimina: es la lenta.
+  rmSync(join(binDir, `yt-dlp-${triple}.exe`), { force: true });
+  console.log(`OK ${(bin.length / 1048576).toFixed(1)} MiB · sha256 ${actual.slice(0, 16)}… → ${dir}`);
+} else {
+  const out = join(binDir, `yt-dlp-${triple}`);
+  writeFileSync(out, bin);
+  chmodSync(out, 0o755);
+  console.log(`OK ${(bin.length / 1048576).toFixed(1)} MiB · sha256 ${actual.slice(0, 16)}… → ${out}`);
+}
