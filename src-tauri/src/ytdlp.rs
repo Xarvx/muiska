@@ -22,8 +22,12 @@ const TIMEOUT: Duration = Duration::from_secs(45);
 const FORMAT: &str = "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio";
 
 pub struct YtDlp {
-    bin: PathBuf,
+    /// Puede cambiar en caliente cuando el actualizador instala una versión nueva.
+    bin: std::sync::RwLock<PathBuf>,
     cache_dir: Option<PathBuf>,
+    /// Carpeta de copias gestionadas por el actualizador (`$APPDATA/…/yt-dlp/`).
+    pub(crate) managed_root: Option<PathBuf>,
+    pub(crate) updating: tokio::sync::Mutex<()>,
 }
 
 /// Subconjunto del JSON de `yt-dlp -J`.
@@ -61,20 +65,37 @@ impl YtDlp {
     /// 3. ejecutable suelto junto al ejecutable o en `binaries/`;
     /// 4. el PATH.
     pub fn locate(cache_dir: Option<PathBuf>) -> Self {
+        Self::locate_with(cache_dir, None)
+    }
+
+    /// Como [`locate`](Self::locate), pero antes que nada prueba la copia que haya instalado
+    /// el actualizador en `managed_root` (ver [`crate::ytdlp_update`]).
+    pub fn locate_with(cache_dir: Option<PathBuf>, managed_root: Option<PathBuf>) -> Self {
+        let managed = managed_root.as_deref().and_then(crate::ytdlp_update::managed_binary);
         let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
         let from_env = std::env::var_os("MUISKA_YTDLP").map(PathBuf::from);
         let candidates = from_env
             .into_iter()
+            .chain(managed)
             .chain(exe_dir.iter().map(|d| d.join("yt-dlp").join(EXE)))
             .chain(dev_dir().map(|d| d.join(EXE)))
             .chain(exe_dir.iter().map(|d| d.join(EXE)))
             .chain(dev_binary());
         let bin = candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(EXE));
-        Self { bin, cache_dir }
+        Self { bin: std::sync::RwLock::new(bin), cache_dir, managed_root, updating: Default::default() }
     }
 
-    pub fn binary(&self) -> &Path {
-        &self.bin
+    pub fn binary(&self) -> PathBuf {
+        self.bin.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn set_binary(&self, bin: PathBuf) {
+        *self.bin.write().unwrap_or_else(|e| e.into_inner()) = bin;
+    }
+
+    /// `yt-dlp --version` (p. ej. "2025.12.08").
+    pub async fn version(&self) -> AppResult<String> {
+        version_of(&self.binary()).await
     }
 
     /// Busca en YouTube con yt-dlp (respaldo de rustypipe). ~3 s por consulta.
@@ -82,7 +103,7 @@ impl YtDlp {
         if cfg!(target_os = "android") || cfg!(target_os = "ios") {
             return Err(AppError::Unsupported("yt-dlp no está disponible en móvil.".into()));
         }
-        let mut cmd = tokio::process::Command::new(&self.bin);
+        let mut cmd = tokio::process::Command::new(self.binary());
         cmd.args(["-J", "--flat-playlist", "--no-warnings", "--no-progress", "--ignore-config", "--no-cache-dir"])
             .arg(format!("ytsearch{limit}:{query}"))
             .stdin(std::process::Stdio::null())
@@ -110,7 +131,7 @@ impl YtDlp {
                 "La reproducción en Android todavía no está disponible.".into(),
             ));
         }
-        let mut cmd = tokio::process::Command::new(&self.bin);
+        let mut cmd = tokio::process::Command::new(self.binary());
         cmd.args(["-J", "--no-playlist", "--no-warnings", "--no-progress", "--ignore-config", "-f", FORMAT]);
         match &self.cache_dir {
             Some(dir) => cmd.arg("--cache-dir").arg(dir),
@@ -229,6 +250,24 @@ fn parse_info(video_id: &str, json: &[u8]) -> AppResult<Resolved> {
         headers,
     };
     Ok(Resolved { stream, thumbnail })
+}
+
+/// Versión de un binario concreto de yt-dlp.
+pub(crate) async fn version_of(bin: &Path) -> AppResult<String> {
+    let mut cmd = tokio::process::Command::new(bin);
+    cmd.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = tokio::time::timeout(Duration::from_secs(30), cmd.output())
+        .await
+        .map_err(|_| AppError::YouTube("yt-dlp --version no respondió".into()))??;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success() || v.is_empty() {
+        return Err(AppError::YouTube("yt-dlp no devolvió su versión".into()));
+    }
+    Ok(v)
 }
 
 fn url_param<'a>(url: &'a str, key: &str) -> Option<&'a str> {

@@ -134,3 +134,33 @@ async fn ytdlp_search_fallback_finds_a_match() {
     println!("{} — {:?} ({score:.2}) {}", best.title, best.artists, best.video_id);
     assert!(score >= 0.5);
 }
+
+#[tokio::test]
+#[ignore = "requiere red (descarga ~23 MiB)"]
+async fn ytdlp_updater_installs_latest_over_broken_copy() {
+    let root = std::env::temp_dir().join(format!("muiska-ytdlp-upd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let exe = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+    std::fs::create_dir_all(root.join("2000.01.01")).unwrap();
+    std::fs::write(root.join("2000.01.01").join(exe), b"no soy un ejecutable").unwrap();
+    std::fs::write(root.join("current"), "2000.01.01").unwrap();
+
+    let ytdlp = YtDlp::locate_with(None, Some(root.clone()));
+    assert!(ytdlp.binary().starts_with(&root), "debe preferir la copia gestionada");
+    let http = spotify::http_client().unwrap();
+    let t = std::time::Instant::now();
+    let out = muiska_lib::ytdlp_update::update(&http, &ytdlp, true).await.unwrap().unwrap();
+    println!("actualizado: {:?} → {} en {:.1}s", out.previous, out.latest, t.elapsed().as_secs_f32());
+    assert!(out.updated);
+    assert_eq!(ytdlp.version().await.unwrap(), out.latest);
+    assert_eq!(std::fs::read_to_string(root.join("current")).unwrap(), out.latest);
+
+    // Segunda vez: ya está al día; y sin `force` no vuelve a consultar.
+    let again = muiska_lib::ytdlp_update::update(&http, &ytdlp, true).await.unwrap().unwrap();
+    assert!(!again.updated);
+    assert!(muiska_lib::ytdlp_update::update(&http, &ytdlp, false).await.unwrap().is_none());
+
+    muiska_lib::ytdlp_update::cleanup(&root);
+    assert!(!root.join("2000.01.01").exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}

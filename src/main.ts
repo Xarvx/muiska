@@ -149,7 +149,10 @@ function showView(next: ViewName) {
   });
   document.getElementById("stage")?.scrollTo({ top: 0 });
   if (next === "search") els.searchInput.focus();
-  if (next === "profile") renderProfile();
+  if (next === "profile") {
+    renderProfile();
+    void loadEngine();
+  }
 }
 
 els.nav.addEventListener("click", (e) => {
@@ -1267,6 +1270,49 @@ attachMenu(els.bar, () => [
   { label: `Repetir: ${REPEAT_LABEL[player.repeat]} → siguiente modo`, run: () => player.cycleRepeat() },
   { label: els.queue.hidden ? "Mostrar cola" : "Ocultar cola", hint: "Q", run: () => toggleQueue() },
 ]);
+
+// ---------- Motor de audio (yt-dlp) ----------
+const SOURCE_LABEL = { managed: "actualizado por Muiska", bundled: "incluido con la app", missing: "no encontrado" };
+async function loadEngine() {
+  try {
+    const st = await api.ytdlpStatus();
+    if (!st.supported && st.source === "missing") return; // Android: no aplica
+    $("engine-block").hidden = false;
+    const dl = $("engine-stats");
+    dl.replaceChildren();
+    const row = (k: string, v: string) => {
+      const dt = document.createElement("dt");
+      dt.textContent = k;
+      const dd = document.createElement("dd");
+      dd.textContent = v;
+      dl.append(dt, dd);
+    };
+    row("yt-dlp", st.version ?? "—");
+    row("Origen", SOURCE_LABEL[st.source]);
+    row("Comprobado", st.lastCheck ? new Date(st.lastCheck * 1000).toLocaleString() : "nunca");
+    ($("engine-update") as HTMLButtonElement).hidden = !st.supported;
+  } catch {
+    /* sin motor no hay nada que mostrar */
+  }
+}
+$("engine-update").addEventListener("click", async () => {
+  const btn = $("engine-update") as HTMLButtonElement;
+  const status = $("engine-status");
+  btn.disabled = true;
+  status.dataset.tone = "";
+  status.textContent = "Buscando…";
+  try {
+    const r = await api.ytdlpUpdate();
+    status.dataset.tone = "ok";
+    status.textContent = !r ? "" : r.updated ? `Actualizado a ${r.latest}` : `Ya tienes la última (${r.latest})`;
+  } catch (err) {
+    status.dataset.tone = "error";
+    status.textContent = errMessage(err);
+  } finally {
+    btn.disabled = false;
+    void loadEngine();
+  }
+});
 
 // ---------- Respaldo ----------
 const backupStatus = (text: string, tone: "ok" | "error" | "" = "") => {

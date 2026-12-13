@@ -174,3 +174,15 @@ pub async fn set_match(state: State<'_, AppState>, track_id: i64, track: crate::
     }
     Ok(())
 }
+
+/// Versión de yt-dlp en uso y de dónde sale (instalador o actualizada por la app).
+#[tauri::command]
+pub async fn ytdlp_status(state: State<'_, AppState>) -> AppResult<crate::ytdlp_update::Status> {
+    Ok(crate::ytdlp_update::status(&state.ytdlp).await)
+}
+
+/// Busca e instala ya la última versión de yt-dlp.
+#[tauri::command]
+pub async fn ytdlp_update(state: State<'_, AppState>) -> AppResult<Option<crate::ytdlp_update::Outcome>> {
+    crate::ytdlp_update::update(&state.http, &state.ytdlp, true).await
+}

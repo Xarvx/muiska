@@ -46,6 +46,17 @@ export interface YtTrack {
   durationMs: number;
   coverUrl: string | null;
 }
+export interface YtDlpStatus {
+  version: string | null;
+  source: "managed" | "bundled" | "missing";
+  lastCheck: number | null;
+  supported: boolean;
+}
+export interface YtDlpOutcome {
+  previous: string | null;
+  latest: string;
+  updated: boolean;
+}
 export type NewTrack = Pick<YtTrack, "videoId" | "title" | "artists" | "album" | "durationMs" | "coverUrl">;
 
 export interface YtAlbum {
@@ -101,6 +112,8 @@ export const api = {
   setMatch: (trackId: number, track: YtTrack) => invoke<void>("set_match", { trackId, track }),
   warmAudio: (videoId: string) => invoke<void>("warm_audio", { videoId }),
   startCoverFill: (playlistId: number) => invoke<void>("start_cover_fill", { playlistId }),
+  ytdlpStatus: () => invoke<YtDlpStatus>("ytdlp_status"),
+  ytdlpUpdate: () => invoke<YtDlpOutcome | null>("ytdlp_update"),
   exportBackup: () => invoke<string>("export_backup"),
   importBackup: (json: string) => invoke<{ playlists: number; tracks: number }>("import_backup", { json }),
   ensureLiked: () => invoke<PlaylistSummary>("ensure_liked_playlist"),

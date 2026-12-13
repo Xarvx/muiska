@@ -1,6 +1,7 @@
 pub mod audio_proxy;
 pub mod commands;
 pub mod covers;
+pub mod ytdlp_update;
 pub mod cover_proxy;
 pub mod db;
 pub mod error;
@@ -57,9 +58,24 @@ pub fn run() {
             let db = tauri::async_runtime::block_on(db::open(&dir.join("muiska.db")))?;
             let http = spotify::http_client()?;
             let ytm = ytm::YtMusic::new(Some(&dir.join("rustypipe")))?;
-            let ytdlp = ytdlp::YtDlp::locate(Some(dir.join("yt-dlp-cache")));
+            let managed = dir.join("yt-dlp");
+            ytdlp_update::cleanup(&managed);
+            let ytdlp = ytdlp::YtDlp::locate_with(Some(dir.join("yt-dlp-cache")), Some(managed));
             eprintln!("[muiska] yt-dlp: {}", ytdlp.binary().display());
             app.manage(AppState::new(db, http, ytm, ytdlp));
+
+            // Comprobación diaria de yt-dlp, con retraso para no competir con la primera pista.
+            #[cfg(desktop)]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let state = handle.state::<AppState>();
+                    if let Err(e) = ytdlp_update::update(&state.http, &state.ytdlp, false).await {
+                        eprintln!("[yt-dlp] no se pudo comprobar la actualización: {e}");
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -80,6 +96,8 @@ pub fn run() {
             commands::ensure_liked_playlist,
             commands::start_cover_fill,
             commands::warm_audio,
+            commands::ytdlp_status,
+            commands::ytdlp_update,
             commands::match_alternatives,
             commands::set_match,
             commands::export_backup,
