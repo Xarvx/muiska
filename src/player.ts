@@ -335,9 +335,12 @@ export class Player {
   }
 
   /** Busca y cachea la siguiente pista en segundo plano. */
+  /** Precarga de las siguientes pistas (Ajustes → Reproducción). */
+  prefetchEnabled = true;
+
   private prefetch(index: number) {
     const t = this.queue[index];
-    if (!t) return;
+    if (!t || !this.prefetchEnabled) return;
     prepare(t)
       .then((p) => {
         t.videoId = p.videoId;

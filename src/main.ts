@@ -9,6 +9,7 @@ import {
   type Collection,
   type CollectionKind,
   type NewTrack,
+  type Play,
   type PlaylistSummary,
   type SearchResults,
   type TrackRow,
@@ -21,6 +22,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
+import { motionMs, onSettings, setSetting, settings, type Settings } from "./settings";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -39,7 +41,6 @@ const els = {
   homeHistory: $("home-history"),
   homeHistoryBlock: $("home-history-block"),
   libraryCards: $("library-cards"),
-  profileStats: $("profile-stats"),
   nav: $("nav"),
   searchForm: $<HTMLFormElement>("search-form"),
   searchInput: $<HTMLInputElement>("search-input"),
@@ -135,7 +136,7 @@ function toast(text: string, tone: "ok" | "error" = "error") {
 }
 
 // ---------- Navegación ----------
-type ViewName = "home" | "search" | "library" | "profile" | "detail";
+type ViewName = "home" | "search" | "library" | "profile" | "settings" | "detail";
 let view: ViewName = "home";
 /** Vista a la que vuelve el botón "Volver" del detalle. */
 let backTo: ViewName = "home";
@@ -157,8 +158,9 @@ function showView(next: ViewName) {
   });
   document.getElementById("stage")?.scrollTo({ top: 0 });
   if (next === "search") els.searchInput.focus();
-  if (next === "profile") {
-    renderProfile();
+  if (next === "profile") void renderProfile();
+  if (next === "settings") {
+    syncSettingsUi();
     void loadEngine();
   }
 }
@@ -304,24 +306,245 @@ function renderHistory() {
   );
 }
 
-function renderProfile() {
-  const tracks = playlists.reduce((n, p) => n + p.trackCount, 0);
-  const ms = playlists.reduce((n, p) => n + p.durationMs, 0);
-  const rows: [string, string][] = [
-    ["Playlists", String(playlists.length)],
-    ["Pistas", String(tracks)],
-    ["Duración", hhmm(ms)],
-  ];
-  els.profileStats.replaceChildren(
-    ...rows.flatMap(([k, v]) => {
-      const wrap = el("div", "stat");
-      const dt = el("dt", "meta", k);
-      const dd = el("dd", "stat__v", v);
-      wrap.append(dt, dd);
-      return [wrap];
+// ---------- Perfil ----------
+const PROFILE_NAME = "muiska.profile.name";
+const PROFILE_AVATAR = "muiska.profile.avatar";
+const MONTH = 30 * 86400;
+
+function profileName() {
+  return (localStorage.getItem(PROFILE_NAME) ?? "").trim() || "Tú";
+}
+
+function renderIdentity() {
+  const name = profileName();
+  $("profile-name").textContent = name;
+  $("profile-initial").textContent = name.slice(0, 1).toUpperCase();
+  const avatar = localStorage.getItem(PROFILE_AVATAR);
+  const img = $<HTMLImageElement>("profile-avatar-img");
+  img.hidden = !avatar;
+  if (avatar) img.src = avatar;
+}
+
+/** Fila de una escucha: toca para reproducir la lista entera desde ahí. */
+function playToRow(p: Play, i: number): TrackRow | null {
+  if (p.trackId && p.trackId > 0) {
+    return {
+      id: p.trackId,
+      position: i,
+      spotifyUri: "",
+      title: p.title,
+      artists: p.artists,
+      album: p.album,
+      durationMs: p.durationMs,
+      explicit: false,
+      coverUrl: p.coverUrl,
+      videoId: p.videoId,
+      matchScore: null,
+    };
+  }
+  if (!p.videoId) return null;
+  return toTrackRow(
+    { videoId: p.videoId, title: p.title, artists: p.artists, album: p.album, durationMs: p.durationMs, coverUrl: p.coverUrl },
+    i,
+  );
+}
+
+function renderPlayRows(list: HTMLElement, plays: (Play & { plays?: number })[], key: string, name: string) {
+  const rows = plays.map(playToRow);
+  const playable = rows.filter((r): r is TrackRow => r !== null);
+  list.replaceChildren(
+    ...plays.map((p, i) => {
+      const row = rows[i];
+      const li = el("li", "prow");
+      li.tabIndex = 0;
+      const img = el("img", "prow__cover");
+      img.alt = "";
+      img.loading = "lazy";
+      if (p.coverUrl) img.src = coverSrc(p.coverUrl);
+      const text = el("div", "prow__text");
+      text.append(el("div", "prow__title", p.title), el("div", "prow__artist", p.artists));
+      const side = el(
+        "span",
+        "meta prow__side",
+        p.plays != null ? `${p.plays}×` : timeAgo(p.playedAt),
+      );
+      li.append(el("span", "meta prow__n", String(i + 1)), img, text, side);
+      if (row) {
+        const play = () => {
+          const idx = playable.indexOf(row);
+          void player.playQueue(playable, Math.max(0, idx), { key, coverUrl: null, name });
+        };
+        li.addEventListener("click", play);
+        li.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") play();
+        });
+        attachMenu(li, (at) => trackMenu(row, at, { play }));
+      } else {
+        li.classList.add("is-disabled");
+      }
+      return li;
     }),
   );
 }
+
+function timeAgo(sec: number) {
+  const d = Math.max(0, Date.now() / 1000 - sec);
+  if (d < 3600) return `${Math.max(1, Math.round(d / 60))} MIN`;
+  if (d < 86400) return `${Math.round(d / 3600)} H`;
+  return `${Math.round(d / 86400)} D`;
+}
+
+let profileGen = 0;
+async function renderProfile() {
+  renderIdentity();
+  const gen = ++profileGen;
+  const tracks = playlists.reduce((n, p) => n + p.trackCount, 0);
+  const base = `${playlists.length} PLAYLISTS · ${tracks} PISTAS`;
+  $("profile-line").textContent = base;
+
+  const pls = $("profile-playlists");
+  pls.replaceChildren(
+    ...playlists.map((p) =>
+      card({
+        title: isLikedPl(p) && !p.coverUrl ? p.name : plName(p),
+        sub: `${p.trackCount} PISTAS`,
+        cover: p.coverUrl,
+        liked: isLikedPl(p),
+        onOpen: () => void selectPlaylist(p.id),
+        menu: (at) => playlistMenu(p, at),
+      }),
+    ),
+  );
+  $("profile-playlists-block").hidden = playlists.length === 0;
+
+  let s;
+  try {
+    s = await api.profileSummary(Math.floor(Date.now() / 1000) - MONTH);
+  } catch (err) {
+    toast(errMessage(err));
+    return;
+  }
+  if (gen !== profileGen) return;
+  if (s.plays) $("profile-line").textContent = `${base} · ${hhmm(s.msPlayed)} ESCUCHADAS ESTE MES`;
+
+  $("profile-artists-block").hidden = s.topArtists.length === 0;
+  $("profile-artists").replaceChildren(
+    ...s.topArtists.map((a) =>
+      card({
+        title: a.name,
+        sub: `${a.plays} ${a.plays === 1 ? "ESCUCHA" : "ESCUCHAS"}`,
+        cover: a.coverUrl,
+        round: true,
+        onOpen: () => searchFor(a.name),
+        menu: () => [{ label: `Buscar «${a.name}»`, run: () => searchFor(a.name) }],
+      }),
+    ),
+  );
+  $("profile-tracks-block").hidden = s.topTracks.length === 0;
+  renderPlayRows($("profile-tracks"), s.topTracks, "profile:top", "Canciones del mes");
+  $("profile-recent-block").hidden = s.recent.length === 0;
+  renderPlayRows($("profile-recent"), s.recent.slice(0, 10), "profile:recent", "Escuchado recientemente");
+  $("profile-empty").hidden = s.recent.length > 0;
+}
+
+function searchFor(q: string) {
+  showView("search");
+  els.searchInput.value = q;
+  void runSearch();
+}
+
+// Nombre: se edita en el sitio (Enter guarda, Escape cancela).
+$("profile-name").addEventListener("click", () => {
+  const btn = $("profile-name");
+  const input = el("input", "profile__name-input");
+  input.value = profileName() === "Tú" && !localStorage.getItem(PROFILE_NAME) ? "" : profileName();
+  input.placeholder = "Tu nombre";
+  input.maxLength = 40;
+  btn.hidden = true;
+  btn.after(input);
+  input.focus();
+  let done = false;
+  const finish = (save: boolean) => {
+    if (done) return;
+    done = true;
+    if (save) {
+      const v = input.value.trim();
+      if (v) localStorage.setItem(PROFILE_NAME, v);
+      else localStorage.removeItem(PROFILE_NAME);
+    }
+    input.remove();
+    btn.hidden = false;
+    renderIdentity();
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") finish(true);
+    if (e.key === "Escape") finish(false);
+  });
+  input.addEventListener("blur", () => finish(true));
+});
+
+// Imagen de perfil: se recorta al centro y se guarda pequeña (256 px) en local.
+$("profile-avatar").addEventListener("click", () => $<HTMLInputElement>("profile-avatar-file").click());
+// (diferido: `attachMenu` se define más abajo)
+queueMicrotask(() => attachMenu($("profile-avatar"), () => [
+  { label: "Cambiar imagen…", run: () => $<HTMLInputElement>("profile-avatar-file").click() },
+  ...(localStorage.getItem(PROFILE_AVATAR)
+    ? [{ label: "Quitar imagen", danger: true, run: () => (localStorage.removeItem(PROFILE_AVATAR), renderIdentity()) }]
+    : []),
+]));
+$<HTMLInputElement>("profile-avatar-file").addEventListener("change", async () => {
+  const input = $<HTMLInputElement>("profile-avatar-file");
+  const f = input.files?.[0];
+  input.value = "";
+  if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f);
+    const size = 256;
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const side = Math.min(bmp.width, bmp.height);
+    c.getContext("2d")!.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+    localStorage.setItem(PROFILE_AVATAR, c.toDataURL("image/jpeg", 0.86));
+    renderIdentity();
+  } catch {
+    toast("No se pudo leer esa imagen");
+  }
+});
+$("profile-settings").addEventListener("click", () => showView("settings"));
+$("head-settings").addEventListener("click", () => showView("settings"));
+
+// ---------- Ajustes ----------
+function syncSettingsUi() {
+  document.querySelectorAll<HTMLElement>("[data-setting]").forEach((n) => {
+    const key = n.dataset.setting as keyof Settings;
+    const value = settings[key];
+    if (n.classList.contains("switch")) n.setAttribute("aria-checked", String(value));
+    else
+      n.querySelectorAll<HTMLElement>("[data-value]").forEach((b) => {
+        const on = b.dataset.value === value;
+        b.setAttribute("aria-checked", String(on));
+        b.tabIndex = on ? 0 : -1;
+      });
+  });
+}
+document.querySelectorAll<HTMLElement>("[data-setting]").forEach((n) => {
+  const key = n.dataset.setting as keyof Settings;
+  n.addEventListener("click", (e) => {
+    if (n.classList.contains("switch")) {
+      setSetting(key, !settings[key] as never);
+    } else {
+      const b = (e.target as HTMLElement).closest<HTMLElement>("[data-value]");
+      if (b) setSetting(key, b.dataset.value as never);
+    }
+  });
+});
+onSettings((s, changed) => {
+  syncSettingsUi();
+  player.prefetchEnabled = s.prefetch;
+  if (changed === "tint") tintFromCover(s.tint ? (player.current?.coverUrl ?? null) : null);
+  if (changed === "nowPanel") syncNowPanel();
+});
+player.prefetchEnabled = settings.prefetch;
 
 interface CardOpts {
   title: string;
@@ -477,6 +700,9 @@ function syncHeart() {
   els.like.setAttribute("aria-pressed", String(on));
   els.like.setAttribute("aria-label", on ? "Quitar de «Me gusta»" : "Me gusta");
   els.like.disabled = !player.current;
+  const np = $("nowpanel-like");
+  np.setAttribute("aria-pressed", String(on));
+  np.setAttribute("aria-label", on ? "Quitar de «Me gusta»" : "Me gusta");
 }
 
 async function toggleLike(t: TrackRow | null) {
@@ -499,7 +725,19 @@ async function toggleLike(t: TrackRow | null) {
     toast(errMessage(err));
   }
 }
-els.like.addEventListener("click", () => void toggleLike(player.current));
+els.like.addEventListener("click", () => {
+  popLike(els.like);
+  void toggleLike(player.current);
+});
+$("nowpanel-like").addEventListener("click", (e) => {
+  popLike(e.currentTarget as HTMLElement);
+  void toggleLike(player.current);
+});
+function popLike(b: HTMLElement) {
+  b.classList.remove("pop");
+  void b.offsetWidth;
+  b.classList.add("pop");
+}
 
 // ---------- Playlists propias ----------
 const rowsToNew = (rows: TrackRow[]) => ({
@@ -1159,7 +1397,11 @@ function setBarCover(url: string | null) {
   const next = coverSrc(url);
   if (els.barCover.getAttribute("src") === next) return;
   els.barCover.src = next;
-  tintFromCover(url);
+  // Pequeña entrada de la carátula nueva (la anula el ajuste «Ninguna»).
+  els.barCover.classList.remove("swap");
+  void els.barCover.offsetWidth;
+  els.barCover.classList.add("swap");
+  tintFromCover(settings.tint ? url : null);
 }
 
 player.on("streamInfo", (s) => {
@@ -1464,7 +1706,7 @@ backupFile.addEventListener("change", async () => {
     const r = await api.importBackup(await f.text());
     await refresh();
     await loadLiked();
-    renderProfile();
+    void renderProfile();
     backupStatus(`Restauradas ${r.playlists} playlists (${r.tracks} pistas)`, "ok");
   } catch (err) {
     backupStatus(errMessage(err), "error");
@@ -1499,79 +1741,237 @@ void listen<{ playlistId: number; done: number; total: number; finished: boolean
 });
 
 // ---------- Vista «Reproduciendo» (móvil) ----------
-// Tocar el mini-reproductor la abre; se cierra con la flecha, deslizando hacia abajo,
-// Escape o el botón «atrás» del sistema (cada apertura deja una entrada de historial).
+// Un toque en cualquier parte del mini-reproductor la abre; arrastrarlo hacia arriba la
+// saca siguiendo al dedo. Se cierra con la flecha, arrastrando hacia abajo, Escape o el
+// «atrás» del sistema (cada apertura deja una entrada de historial).
 const MOBILE_QUERY = "(max-width: 760px)";
+const isMobile = () => matchMedia(MOBILE_QUERY).matches;
 const npOpen = () => els.bar.classList.contains("is-expanded");
+let ignoreNextPop = false;
 
-function openNowPlaying() {
-  if (npOpen() || !player.current || !matchMedia(MOBILE_QUERY).matches) return;
+/** Lleva la vista a `y` px (0 = abierta) con transición y avisa al terminar. */
+function slideBar(y: number, done?: () => void) {
+  const ms = motionMs("med");
+  els.bar.style.transition = ms ? `transform ${ms}ms var(--ease)` : "none";
+  els.bar.style.transform = `translateY(${y}px)`;
+  let finished = false;
+  const fin = () => {
+    if (finished) return;
+    finished = true;
+    els.bar.removeEventListener("transitionend", fin);
+    done?.();
+  };
+  els.bar.addEventListener("transitionend", fin);
+  window.setTimeout(fin, ms + 60);
+}
+
+function expandFrom(top: number) {
+  els.bar.style.transition = "none";
   els.bar.classList.add("is-expanded");
+  els.bar.style.transform = `translateY(${top}px)`;
+}
+
+function settleOpen() {
+  slideBar(0, () => {
+    els.bar.style.transform = "";
+    els.bar.style.transition = "";
+  });
   els.bar.setAttribute("aria-modal", "true");
   history.pushState({ muiska: "np" }, "");
-  ($("np-close") as HTMLButtonElement).focus({ preventScroll: true });
+}
+
+function openNowPlaying() {
+  if (npOpen() || !player.current || !isMobile()) return;
+  const top = els.bar.getBoundingClientRect().top;
+  expandFrom(top);
+  void els.bar.offsetHeight; // fija el punto de partida antes de animar
+  settleOpen();
 }
 
 function closeNowPlaying(fromHistory = false) {
   if (!npOpen()) return;
-  els.bar.classList.remove("is-expanded");
   els.bar.removeAttribute("aria-modal");
-  els.bar.style.transform = "";
+  slideBar(window.innerHeight, () => {
+    els.bar.classList.remove("is-expanded");
+    els.bar.style.transform = "";
+    els.bar.style.transition = "";
+  });
   if (!fromHistory && history.state?.muiska === "np") {
     ignoreNextPop = true;
     history.back();
   }
 }
 
-let ignoreNextPop = false;
 window.addEventListener("popstate", () => {
   if (ignoreNextPop) {
     ignoreNextPop = false;
     return;
   }
   if (npOpen()) return closeNowPlaying(true);
-  if (!els.queue.hidden && matchMedia(MOBILE_QUERY).matches) return toggleQueue();
+  if (!els.queue.hidden && isMobile()) return toggleQueue();
   if (view === "detail") showView(backTo);
 });
 
-$("bar-now").addEventListener("click", (e) => {
-  if ((e.target as HTMLElement).closest("button")) return;
-  openNowPlaying();
-});
 $("np-close").addEventListener("click", () => closeNowPlaying());
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && npOpen() && !document.querySelector(".menu")) closeNowPlaying();
 });
 matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
-  if (!m.matches) closeNowPlaying();
+  if (!m.matches && npOpen()) {
+    els.bar.classList.remove("is-expanded");
+    els.bar.style.transform = "";
+  }
 });
 
-// Deslizar hacia abajo desde la carátula o la cabecera cierra la vista.
+// Gestos: toque = abrir; arrastre vertical = abrir/cerrar siguiendo al dedo.
 {
-  let startY = 0;
-  let dy = 0;
-  let dragging = false;
-  els.bar.addEventListener("touchstart", (e) => {
-    if (!npOpen()) return;
+  interface Drag {
+    id: number;
+    y0: number;
+    t0: number;
+    /** Posición de la vista al empezar (arriba del mini-reproductor al abrir; 0 al cerrar). */
+    base: number;
+    y: number;
+    moved: boolean;
+    opening: boolean;
+  }
+  let d: Drag | null = null;
+  const DEAD = 8;
+
+  els.bar.addEventListener("pointerdown", (e) => {
+    if (!isMobile() || (e.pointerType === "mouse" && e.button !== 0)) return;
     const t = e.target as HTMLElement;
-    if (!t.closest(".np__top, .bar__cover, .bar__text")) return;
-    dragging = true;
-    startY = e.touches[0].clientY;
-    dy = 0;
-    els.bar.style.transition = "none";
-  }, { passive: true });
-  els.bar.addEventListener("touchmove", (e) => {
-    if (!dragging) return;
-    dy = Math.max(0, e.touches[0].clientY - startY);
-    els.bar.style.transform = `translateY(${dy}px)`;
-  }, { passive: true });
-  const end = () => {
-    if (!dragging) return;
-    dragging = false;
-    els.bar.style.transition = "transform var(--t-med) var(--ease)";
-    if (dy > 110) closeNowPlaying();
-    else els.bar.style.transform = "";
+    if (t.closest("button, .seek__track, input, .menu")) return;
+    const opening = !npOpen();
+    if (opening && !player.current) return;
+    if (!opening && !t.closest(".np__top, .bar__cover, .bar__text")) return;
+    const base = opening ? els.bar.getBoundingClientRect().top : 0;
+    d = { id: e.pointerId, y0: e.clientY, t0: e.timeStamp, base, y: base, moved: false, opening };
+  });
+
+  els.bar.addEventListener("pointermove", (e) => {
+    if (!d || e.pointerId !== d.id) return;
+    const dy = e.clientY - d.y0;
+    if (!d.moved) {
+      if (Math.abs(dy) < DEAD) return;
+      // Al abrir solo cuenta hacia arriba; al cerrar, hacia abajo.
+      if ((d.opening && dy > 0) || (!d.opening && dy < 0)) {
+        d = null;
+        return;
+      }
+      d.moved = true;
+      try {
+        els.bar.setPointerCapture(e.pointerId);
+      } catch {
+        /* sin captura el gesto sigue funcionando mientras el dedo esté sobre la barra */
+      }
+      if (d.opening) expandFrom(d.base);
+      else els.bar.style.transition = "none";
+    }
+    d.y = d.opening ? Math.min(d.base, Math.max(0, d.base + dy)) : Math.max(0, dy);
+    els.bar.style.transform = `translateY(${d.y}px)`;
+  });
+
+  const finish = (e: PointerEvent) => {
+    if (!d || e.pointerId !== d.id) return;
+    const g = d;
+    d = null;
+    if (!g.moved) {
+      if (g.opening && e.type === "pointerup") openNowPlaying();
+      return;
+    }
+    const v = (e.clientY - g.y0) / Math.max(1, e.timeStamp - g.t0); // px/ms (negativo = arriba)
+    if (g.opening) {
+      const progress = 1 - g.y / Math.max(1, g.base);
+      if (progress > 0.3 || v < -0.45) settleOpen();
+      else
+        slideBar(g.base, () => {
+          els.bar.classList.remove("is-expanded");
+          els.bar.style.transform = "";
+          els.bar.style.transition = "";
+        });
+    } else if (g.y > 110 || v > 0.45) {
+      closeNowPlaying();
+    } else {
+      slideBar(0, () => {
+        els.bar.style.transform = "";
+        els.bar.style.transition = "";
+      });
+    }
   };
-  els.bar.addEventListener("touchend", end);
-  els.bar.addEventListener("touchcancel", end);
+  els.bar.addEventListener("pointerup", finish);
+  els.bar.addEventListener("pointercancel", finish);
 }
+
+// ---------- Historial de escuchas ----------
+// Cuenta como escucha a los 30 s (o a la mitad si la pista es corta), una vez por reproducción.
+let playLogged: TrackRow | null = null;
+player.on("trackChange", () => (playLogged = null));
+player.on("timeUpdate", ({ currentTime, duration }) => {
+  const t = player.current;
+  if (!t || playLogged === t) return;
+  const total = duration || t.durationMs / 1000;
+  const need = Math.min(30, total * 0.5);
+  if (!(need > 0) || currentTime < need) return;
+  playLogged = t;
+  void api
+    .recordPlay({
+      trackId: t.id > 0 ? t.id : null,
+      videoId: t.videoId,
+      title: t.title,
+      artists: t.artists,
+      album: t.album,
+      coverUrl: t.coverUrl,
+      durationMs: t.durationMs,
+    })
+    .then(() => {
+      if (view === "profile") void renderProfile();
+    })
+    .catch(() => {});
+});
+
+// ---------- Panel «Reproduciendo» (escritorio) ----------
+function syncNowPanel() {
+  const t = player.current;
+  const panel = $("nowpanel");
+  $("ctl-nowpanel").setAttribute("aria-pressed", String(settings.nowPanel));
+  panel.hidden = !settings.nowPanel || !t;
+  if (!t) return;
+  $("nowpanel-ctx").textContent = player.queueContext?.name ?? "Cola";
+  const cover = coverSrc(t.coverUrl ?? player.queueContext?.coverUrl ?? null);
+  const img = $<HTMLImageElement>("nowpanel-cover");
+  if (img.getAttribute("src") !== cover) {
+    img.src = cover;
+    img.classList.remove("swap");
+    void img.offsetWidth;
+    img.classList.add("swap");
+  }
+  $("nowpanel-title").textContent = t.title;
+  $("nowpanel-artist").textContent = t.artists;
+  $("nowpanel-meta").textContent = els.barCodec.textContent ?? "";
+  const q = player.queueList;
+  const next = q.slice(player.currentIndex + 1, player.currentIndex + 6);
+  $("nowpanel-list").replaceChildren(
+    ...(next.length
+      ? next.map((n, k) => {
+          const li = el("li", "q");
+          const im = el("img", "q__cover");
+          im.alt = "";
+          im.loading = "lazy";
+          if (n.coverUrl) im.src = coverSrc(n.coverUrl);
+          const text = el("div", "q__text");
+          text.append(el("div", "q__title", n.title), el("div", "q__artist", n.artists));
+          li.append(im, text);
+          li.addEventListener("click", () => void player.playIndex(player.currentIndex + 1 + k));
+          return li;
+        })
+      : [el("li", "queue__empty meta", "Nada más en cola")]),
+  );
+}
+player.on("trackChange", syncNowPanel);
+player.on("queueChange", syncNowPanel);
+player.on("streamInfo", () => queueMicrotask(syncNowPanel));
+$("ctl-nowpanel").addEventListener("click", () => setSetting("nowPanel", !settings.nowPanel));
+$("nowpanel-close").addEventListener("click", () => setSetting("nowPanel", false));
+$("nowpanel-queue").addEventListener("click", () => toggleQueue());
+syncNowPanel();

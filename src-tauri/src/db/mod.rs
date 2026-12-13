@@ -1,6 +1,7 @@
 //! Capa de persistencia SQLite.
 
 mod backup;
+mod history;
 mod local;
 mod media;
 mod playlists;
@@ -9,6 +10,7 @@ pub use media::{
     CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream,
     set_track_cover_if_missing, track_info, tracks_without_cover,
 };
+pub use history::{NewPlay, ProfileSummary, profile_summary, record_play};
 pub use backup::{Backup, ImportSummary, export as export_backup, import as import_backup};
 pub use local::{
     NewTrack, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_track,

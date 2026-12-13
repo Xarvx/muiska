@@ -96,6 +96,8 @@ pub fn run() {
             commands::ensure_liked_playlist,
             commands::start_cover_fill,
             commands::warm_audio,
+            commands::record_play,
+            commands::profile_summary,
             commands::ytdlp_status,
             commands::ytdlp_update,
             commands::match_alternatives,

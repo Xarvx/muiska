@@ -2,7 +2,7 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Muiska</title>
     <link rel="icon" type="image/png" href="/icon.png" />
@@ -30,6 +30,7 @@
         <header class="rail__head">
           <span class="brand"><img class="brand__mark" src="/icon.png" alt="" width="26" height="26" draggable="false" /><span class="wordmark">muiska</span></span>
           <span class="meta" id="lib-count">0 PL</span>
+          <button type="button" class="ctl ctl--stroke head-gear" id="head-settings" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
         </header>
 
         <nav class="nav" id="nav" aria-label="Secciones">
@@ -44,6 +45,9 @@
           </button>
           <button type="button" class="nav__item" data-view="profile">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 20c0-3.6 3.6-6 8-6s8 2.4 8 6z"/></svg><span>Perfil</span>
+          </button>
+          <button type="button" class="nav__item nav__item--stroke" data-view="settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg><span>Ajustes</span>
           </button>
         </nav>
 
@@ -60,11 +64,11 @@
             <div class="quick" id="home-quick"></div>
           </div>
           <div class="block" id="home-history-block" hidden>
-            <h2 class="block__title meta">Escuchado hace poco</h2>
+            <h2 class="section-title">Escuchado hace poco</h2>
             <div class="cards cards--row" id="home-history"></div>
           </div>
           <div class="block" id="home-recent-block">
-            <h2 class="block__title meta">Tus playlists</h2>
+            <h2 class="section-title">Tus playlists</h2>
             <div class="cards cards--row" id="home-cards"></div>
           </div>
           <div class="empty" id="home-empty" hidden>
@@ -119,16 +123,110 @@
           </div>
         </section>
 
-        <!-- Perfil (local, sin cuenta) -->
-        <section class="view" id="view-profile" data-view="profile" hidden>
-          <header class="view__head">
-            <h1 class="view__title">Perfil</h1>
-            <p class="meta">Local · sin cuenta · sin telemetría</p>
+        <!-- Perfil (local, sin cuenta): quién eres aquí y qué escuchas -->
+        <section class="view profile" id="view-profile" data-view="profile" hidden>
+          <header class="profile__hero">
+            <button type="button" class="profile__avatar" id="profile-avatar" aria-label="Cambiar imagen de perfil" title="Cambiar imagen">
+              <img id="profile-avatar-img" alt="" hidden />
+              <span class="profile__initial" id="profile-initial" aria-hidden="true"></span>
+            </button>
+            <input type="file" id="profile-avatar-file" accept="image/*" hidden />
+            <div class="profile__id">
+              <span class="meta">Perfil · solo en este dispositivo</span>
+              <button type="button" class="profile__name" id="profile-name" title="Cambiar nombre"></button>
+              <p class="meta profile__line" id="profile-line"></p>
+            </div>
+            <button type="button" class="ctl ctl--stroke profile__gear" id="profile-settings" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
           </header>
-          <dl class="stats" id="profile-stats"></dl>
+          <div class="block" id="profile-artists-block" hidden>
+            <div class="block__row"><h2 class="section-title">Artistas del mes</h2><span class="meta">Últimos 30 días</span></div>
+            <div class="cards cards--row" id="profile-artists"></div>
+          </div>
+          <div class="profile__cols">
+            <div class="block" id="profile-tracks-block" hidden>
+              <h2 class="section-title">Canciones del mes</h2>
+              <ol class="prows" id="profile-tracks"></ol>
+            </div>
+            <div class="block" id="profile-recent-block" hidden>
+              <h2 class="section-title">Escuchado recientemente</h2>
+              <ol class="prows" id="profile-recent"></ol>
+            </div>
+          </div>
+          <div class="empty profile__empty" id="profile-empty" hidden>
+            <p class="empty__big">Aún no hay escuchas.</p>
+            <p class="meta">Cada canción que suene más de 30 s aparecerá aquí: artistas y canciones del mes.</p>
+          </div>
+          <div class="block" id="profile-playlists-block" hidden>
+            <h2 class="section-title">Tus playlists</h2>
+            <div class="cards cards--row" id="profile-playlists"></div>
+          </div>
+        </section>
+
+        <!-- Ajustes -->
+        <section class="view settings" id="view-settings" data-view="settings" hidden>
+          <header class="view__head">
+            <h1 class="view__title">Ajustes</h1>
+          </header>
           <div class="block">
-            <h2 class="block__title meta">Respaldo</h2>
-            <p class="profile__note">Guarda tus playlists, «Me gusta» y coincidencias en un archivo para llevarlas a otro dispositivo.</p>
+            <h2 class="section-title">Apariencia</h2>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Animaciones</div>
+                <p class="setting__hint">Completas: entradas y transiciones suaves. Sutiles: solo cambios de estado. Ninguna: todo instantáneo.</p>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Animaciones" data-setting="motion">
+                <button type="button" role="radio" data-value="full">Completas</button>
+                <button type="button" role="radio" data-value="subtle">Sutiles</button>
+                <button type="button" role="radio" data-value="off">Ninguna</button>
+              </div>
+            </div>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Velocidad</div>
+                <p class="setting__hint">Rápida acorta todas las transiciones un tercio.</p>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Velocidad" data-setting="speed">
+                <button type="button" role="radio" data-value="normal">Normal</button>
+                <button type="button" role="radio" data-value="fast">Rápida</button>
+              </div>
+            </div>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Teñir con la carátula</div>
+                <p class="setting__hint">El color de acento sigue a la portada que suena.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Teñir con la carátula" data-setting="tint"></button>
+            </div>
+            <div class="setting setting--desktop">
+              <div class="setting__text">
+                <div class="setting__label">Panel «Reproduciendo»</div>
+                <p class="setting__hint">Carátula grande y lo siguiente en la cola, a la derecha (ventanas anchas).</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Panel Reproduciendo" data-setting="nowPanel"></button>
+            </div>
+          </div>
+          <div class="block">
+            <h2 class="section-title">Reproducción</h2>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Precargar las siguientes pistas</div>
+                <p class="setting__hint">Las dos próximas empiezan al instante. Gasta algo más de datos.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Precargar las siguientes pistas" data-setting="prefetch"></button>
+            </div>
+          </div>
+          <div class="block" id="engine-block" hidden>
+            <h2 class="section-title">Motor de audio</h2>
+            <p class="setting__hint">yt-dlp se actualiza solo una vez al día para seguir los cambios de YouTube.</p>
+            <dl class="kv" id="engine-stats"></dl>
+            <div class="profile__actions">
+              <button type="button" class="btn-ghost" id="engine-update">Buscar actualización</button>
+            </div>
+            <p class="meta" id="engine-status" role="status" aria-live="polite"></p>
+          </div>
+          <div class="block">
+            <h2 class="section-title">Respaldo</h2>
+            <p class="setting__hint">Guarda tus playlists, «Me gusta» y coincidencias en un archivo para llevarlas a otro dispositivo.</p>
             <div class="profile__actions">
               <button type="button" class="btn-ghost btn-ghost--accent" id="backup-export">Exportar respaldo</button>
               <button type="button" class="btn-ghost" id="backup-import">Importar respaldo</button>
@@ -136,14 +234,8 @@
             </div>
             <p class="meta" id="backup-status" role="status" aria-live="polite"></p>
           </div>
-          <div class="block" id="engine-block" hidden>
-            <h2 class="block__title meta">Motor de audio</h2>
-            <p class="profile__note">yt-dlp se actualiza solo una vez al día para seguir los cambios de YouTube.</p>
-            <dl class="stats" id="engine-stats"></dl>
-            <div class="profile__actions">
-              <button type="button" class="btn-ghost" id="engine-update">Buscar actualización</button>
-            </div>
-            <p class="meta" id="engine-status" role="status" aria-live="polite"></p>
+          <div class="block">
+            <p class="meta">Muiska · código abierto · sin cuentas ni telemetría</p>
           </div>
         </section>
 
@@ -173,6 +265,34 @@
           </div>
         </section>
       </main>
+
+      <!-- Escritorio: lo que suena, en grande, y lo siguiente -->
+      <aside class="nowpanel" id="nowpanel" aria-label="Reproduciendo" hidden>
+        <header class="nowpanel__head">
+          <span class="nowpanel__ctx" id="nowpanel-ctx"></span>
+          <button type="button" class="ctl ctl--stroke" id="nowpanel-close" aria-label="Ocultar panel" title="Ocultar panel">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <img class="nowpanel__cover" id="nowpanel-cover" alt="" />
+        <div class="nowpanel__info">
+          <div class="nowpanel__text">
+            <div class="nowpanel__title" id="nowpanel-title"></div>
+            <div class="nowpanel__artist" id="nowpanel-artist"></div>
+          </div>
+          <button class="like" id="nowpanel-like" type="button" aria-label="Me gusta" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
+          </button>
+        </div>
+        <p class="meta nowpanel__meta" id="nowpanel-meta"></p>
+        <section class="nowpanel__next">
+          <div class="nowpanel__nexthead">
+            <h3 class="meta">A continuación</h3>
+            <button type="button" class="nowpanel__link meta" id="nowpanel-queue">Abrir cola</button>
+          </div>
+          <ol class="nowpanel__list" id="nowpanel-list"></ol>
+        </section>
+      </aside>
 
       <aside class="queue" id="queue" aria-label="Cola de reproducción" hidden>
         <header class="queue__head">
@@ -241,6 +361,9 @@
 
         <div class="bar__side">
           <span class="meta bar__codec" id="bar-codec"></span>
+          <button class="ctl ctl--stroke ctl--mode ctl--desk" id="ctl-nowpanel" type="button" aria-label="Panel Reproduciendo" aria-pressed="false" title="Panel «Reproduciendo»">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM14 5v14"/></svg>
+          </button>
           <button class="ctl ctl--stroke ctl--mode" id="ctl-queue" type="button" aria-label="Cola de reproducción" aria-pressed="false" title="Cola (Q)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h6M15 14v7l6-3.5z"/></svg>
           </button>

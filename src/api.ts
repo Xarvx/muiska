@@ -57,6 +57,25 @@ export interface YtDlpOutcome {
   latest: string;
   updated: boolean;
 }
+export interface Play {
+  trackId: number | null;
+  videoId: string | null;
+  title: string;
+  artists: string;
+  album: string | null;
+  coverUrl: string | null;
+  durationMs: number;
+  playedAt: number;
+}
+export interface ProfileSummary {
+  since: number;
+  plays: number;
+  msPlayed: number;
+  topArtists: { name: string; plays: number; coverUrl: string | null }[];
+  topTracks: (Play & { plays: number })[];
+  recent: Play[];
+}
+export type NewPlay = Omit<Play, "playedAt">;
 export type NewTrack = Pick<YtTrack, "videoId" | "title" | "artists" | "album" | "durationMs" | "coverUrl">;
 
 export interface YtAlbum {
@@ -112,6 +131,8 @@ export const api = {
   setMatch: (trackId: number, track: YtTrack) => invoke<void>("set_match", { trackId, track }),
   warmAudio: (videoId: string) => invoke<void>("warm_audio", { videoId }),
   startCoverFill: (playlistId: number) => invoke<void>("start_cover_fill", { playlistId }),
+  recordPlay: (play: NewPlay) => invoke<void>("record_play", { play }),
+  profileSummary: (since: number) => invoke<ProfileSummary>("profile_summary", { since }),
   ytdlpStatus: () => invoke<YtDlpStatus>("ytdlp_status"),
   ytdlpUpdate: () => invoke<YtDlpOutcome | null>("ytdlp_update"),
   exportBackup: () => invoke<string>("export_backup"),

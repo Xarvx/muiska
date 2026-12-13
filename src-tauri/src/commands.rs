@@ -186,3 +186,15 @@ pub async fn ytdlp_status(state: State<'_, AppState>) -> AppResult<crate::ytdlp_
 pub async fn ytdlp_update(state: State<'_, AppState>) -> AppResult<Option<crate::ytdlp_update::Outcome>> {
     crate::ytdlp_update::update(&state.http, &state.ytdlp, true).await
 }
+
+/// Apunta una escucha en el historial local (el Perfil se construye con esto).
+#[tauri::command]
+pub async fn record_play(state: State<'_, AppState>, play: db::NewPlay) -> AppResult<()> {
+    db::record_play(&state.db, &play).await
+}
+
+/// Artistas y canciones más escuchados desde `since` (segundos UNIX) y escuchas recientes.
+#[tauri::command]
+pub async fn profile_summary(state: State<'_, AppState>, since: i64) -> AppResult<db::ProfileSummary> {
+    db::profile_summary(&state.db, since).await
+}

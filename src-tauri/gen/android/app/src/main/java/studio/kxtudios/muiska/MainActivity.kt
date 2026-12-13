@@ -3,6 +3,7 @@ package studio.kxtudios.muiska
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -30,5 +31,14 @@ class MainActivity : TauriActivity() {
       view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  // Que se sienta como app y no como página web: sin pellizcar para hacer zoom
+  // ni el rebote/brillo al llegar al final de una lista.
+  override fun onWebViewCreate(webView: WebView) {
+    webView.settings.setSupportZoom(false)
+    webView.settings.builtInZoomControls = false
+    webView.settings.displayZoomControls = false
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
   }
 }
