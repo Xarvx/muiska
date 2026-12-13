@@ -1,6 +1,8 @@
-// Motor de reproducción del escritorio: cola + <audio> + Media Session.
+// Motor de reproducción: cola + salida de audio (<audio> en escritorio, Media3 nativo en
+// Android) + Media Session.
 // Su forma (state / controls / on) es la base de la futura `window.MuiskaAPI`.
 import { api, errKind, errMessage, streamUrl, type PreparedTrack, type TrackRow } from "./api";
+import { IS_ANDROID, NativeAudio, type AudioLike } from "./native-audio";
 
 export interface QueueContext {
   /** Identifica la lista de origen: `pl:<id>`, `album:<id>`, `search`… */
@@ -47,7 +49,10 @@ function shuffled<T>(a: readonly T[]): T[] {
 }
 
 export class Player {
-  private audio = new Audio();
+  private audio: AudioLike = IS_ANDROID ? new NativeAudio() : new Audio();
+  private get nativeAudio(): NativeAudio | null {
+    return this.audio instanceof NativeAudio ? this.audio : null;
+  }
   // Tipado laxo internamente; `on`/`emit` garantizan la correspondencia evento↔payload.
   private handlers = new Map<keyof PlayerEvents, Set<(payload: never) => void>>();
   /** Orden activo (barajado si `shuffle`). */
@@ -96,6 +101,19 @@ export class Player {
       if ((code === 2 || code === 4) && this.retriedGen !== this.generation) {
         this.retriedGen = this.generation;
         const at = this.audio.currentTime;
+        const nat = this.nativeAudio;
+        if (nat) {
+          // Android: la URL caducó o la revocaron (403) → pedir otra y seguir donde iba.
+          const gen = this.generation;
+          const videoId = track.videoId;
+          if (!videoId) return this.fail(track, "El audio no se pudo reproducir", "media");
+          this.setLoading(true);
+          api
+            .refreshStream(videoId)
+            .then((p) => gen === this.generation && p.streamUrl && nat.reload(p.streamUrl, at))
+            .catch((e) => gen === this.generation && this.fail(track, errMessage(e), errKind(e)));
+          return;
+        }
         const src = this.audio.src.split("?")[0];
         this.audio.src = `${src}?retry=${Date.now()}`;
         this.audio.currentTime = at;
@@ -105,7 +123,9 @@ export class Player {
       this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
     });
 
-    this.setupMediaSession();
+    const nat = this.nativeAudio;
+    if (nat) nat.onRemote = (a) => void (a === "next" ? this.next() : this.prev());
+    else this.setupMediaSession();
   }
 
   // ---------- Estado ----------
@@ -303,7 +323,13 @@ export class Player {
       if (prepared.coverUrl) track.coverUrl = prepared.coverUrl;
       this.updateMediaMetadata(track);
       this.emit("streamInfo", prepared);
-      this.audio.src = streamUrl(prepared.videoId);
+      if (this.nativeAudio) {
+        if (!prepared.streamUrl) throw new Error("Sin URL de audio");
+        this.audio.src = prepared.streamUrl;
+        this.updateMediaMetadata(track);
+      } else {
+        this.audio.src = streamUrl(prepared.videoId);
+      }
       await this.audio.play();
       // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
       this.prefetch(index + 1);
@@ -415,8 +441,13 @@ export class Player {
   }
 
   private updateMediaMetadata(t: TrackRow) {
-    if (!("mediaSession" in navigator)) return;
     const art = t.coverUrl ?? this.context?.coverUrl;
+    const nat = this.nativeAudio;
+    if (nat) {
+      nat.setMeta({ title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art ?? null });
+      return;
+    }
+    if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
       artist: t.artists,

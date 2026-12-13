@@ -192,10 +192,31 @@
             </div>
             <div class="setting">
               <div class="setting__text">
-                <div class="setting__label">Teñir con la carátula</div>
-                <p class="setting__hint">El color de acento sigue a la portada que suena.</p>
+                <div class="setting__label">Tema</div>
+                <p class="setting__hint">Sistema sigue el modo claro u oscuro del dispositivo.</p>
               </div>
-              <button type="button" class="switch" role="switch" aria-label="Teñir con la carátula" data-setting="tint"></button>
+              <div class="seg" role="radiogroup" aria-label="Tema" data-setting="scheme">
+                <button type="button" role="radio" data-value="system">Sistema</button>
+                <button type="button" role="radio" data-value="dark">Oscuro</button>
+                <button type="button" role="radio" data-value="light">Claro</button>
+              </div>
+            </div>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Color</div>
+                <p class="setting__hint">De la canción: el acento toma el color de la carátula que suena (morado si no suena nada). Fijo: el que elijas. Siempre se ajusta para leerse bien.</p>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Color de acento" data-setting="accent">
+                <button type="button" role="radio" data-value="cover">De la canción</button>
+                <button type="button" role="radio" data-value="custom">Fijo</button>
+              </div>
+            </div>
+            <div class="setting setting--swatches" id="accent-row">
+              <div class="swatches" role="radiogroup" aria-label="Color fijo" id="accent-swatches"></div>
+              <label class="swatch swatch--custom" title="Otro color">
+                <input type="color" id="accent-custom" aria-label="Otro color" />
+                <span class="meta">Otro</span>
+              </label>
             </div>
             <div class="setting setting--desktop">
               <div class="setting__text">

@@ -1,10 +1,9 @@
 import { coverSrc } from "./api";
 
-// Extrae un color dominante de la carátula y lo ajusta para que cumpla
-// contraste WCAG AA (≥ 4.5:1) sobre el fondo de la app.
+// Utilidades de color: extracción del color dominante de una carátula y ajuste de
+// contraste WCAG AA (≥ 4.5:1) contra el fondo del esquema activo.
 
-const BG: RGB = [13, 14, 18]; // --bg-primary
-type RGB = [number, number, number];
+export type RGB = [number, number, number];
 
 const luminance = ([r, g, b]: RGB) => {
   const lin = (c: number) => {
@@ -14,7 +13,7 @@ const luminance = ([r, g, b]: RGB) => {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 };
 
-const contrast = (a: RGB, b: RGB) => {
+export const contrast = (a: RGB, b: RGB) => {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (l1 + 0.05) / (l2 + 0.05);
 };
@@ -75,41 +74,40 @@ function dominant(img: HTMLImageElement): RGB | null {
   return [top.r / top.w, top.g / top.w, top.b / top.w];
 }
 
-/** Aclara el color hasta cumplir AA contra el fondo; limita la saturación. */
-function legible(rgb: RGB): RGB {
+/** Color dominante de una carátula (null si no tiene color claro o no carga). */
+export function coverColor(url: string): Promise<RGB | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.onload = () => resolve(dominant(img));
+    img.onerror = () => resolve(null);
+    img.src = coverSrc(url);
+  });
+}
+
+/**
+ * Ajusta el color para que cumpla AA sobre `bg`: en fondo oscuro lo aclara, en fondo
+ * claro lo oscurece. Limita la saturación para que no grite.
+ */
+export function legibleOn(rgb: RGB, bg: RGB): RGB {
+  const darkBg = luminance(bg) < 0.3;
   let [h, s, l] = rgbToHsl(rgb);
-  s = Math.min(s, 0.75);
-  l = Math.max(l, 0.5);
+  s = Math.min(s, darkBg ? 0.75 : 0.6);
+  l = darkBg ? Math.max(l, 0.5) : Math.min(l, 0.45);
   let out = hslToRgb(h, s, l);
-  while (contrast(out, BG) < 4.5 && l < 0.95) {
-    l += 0.03;
+  while (contrast(out, bg) < 4.5 && l > 0.03 && l < 0.97) {
+    l += darkBg ? 0.03 : -0.03;
     out = hslToRgb(h, s, l);
   }
   return out.map(Math.round) as RGB;
 }
 
-const hex = (rgb: RGB) => "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("");
+export const toHex = (rgb: RGB) => "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
 
-/** Aplica `--accent` a partir de la portada; si falla, restaura el acento del tema. */
-export function tintFromCover(url: string | null) {
-  const root = document.documentElement.style;
-  const reset = () => {
-    root.removeProperty("--accent");
-    root.removeProperty("--accent-ink");
-  };
-  if (!url) return reset();
-
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  img.decoding = "async";
-  img.onload = () => {
-    const c = dominant(img);
-    if (!c) return reset();
-    const accent = legible(c);
-    root.setProperty("--accent", hex(accent));
-    // Tinta sobre el acento: el fondo oscuro siempre contrasta tras `legible`.
-    root.setProperty("--accent-ink", hex(BG));
-  };
-  img.onerror = reset;
-  img.src = coverSrc(url);
+export function parseHex(hex: string): RGB | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }

@@ -4,15 +4,19 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
+  // El «atrás» lo decide la app (cerrar vista → Inicio → salir), no el historial del WebView.
+  override val handleBackNavigation: Boolean = false
+
   override fun onCreate(savedInstanceState: Bundle?) {
-    // La UI siempre es oscura: iconos claros sobre barras transparentes
-    // (el fondo de la ventana, #0D0E12, queda detrás).
+    // Barras transparentes sobre el fondo de la ventana. Arranca en oscuro; la UI lo
+    // cambia al tema activo con el comando `bars` de MuiskaPlugin.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -40,5 +44,18 @@ class MainActivity : TauriActivity() {
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
+
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        webView.evaluateJavascript("(window.__muiskaBack && window.__muiskaBack()) === true") { handled ->
+          if (handled != "true") {
+            // En Inicio: comportamiento normal del sistema (salir de la app).
+            isEnabled = false
+            onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+          }
+        }
+      }
+    })
   }
 }

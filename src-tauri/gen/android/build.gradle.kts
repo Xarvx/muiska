@@ -13,6 +13,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor se publica en JitPack.
+        maven("https://jitpack.io")
     }
 }
 

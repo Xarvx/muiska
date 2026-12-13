@@ -2,13 +2,22 @@
 
 export type Motion = "full" | "subtle" | "off";
 export type Speed = "normal" | "fast";
+export type Scheme = "system" | "dark" | "light";
+/** cover: el acento sigue a la carátula (morado base sin canción) · custom: color fijo elegido. */
+export type AccentMode = "cover" | "custom";
+
+/** Acento base de Muiska: morado azulado. */
+export const BASE_ACCENT = "#8a7df2";
 
 export interface Settings {
   /** full: transiciones + entradas animadas · subtle: solo transiciones de estado · off: nada. */
   motion: Motion;
   speed: Speed;
-  /** Teñir acentos con el color de la carátula. */
-  tint: boolean;
+  /** Esquema de color: el del sistema, oscuro o claro. */
+  scheme: Scheme;
+  accent: AccentMode;
+  /** Color elegido por el usuario (modo `custom`), en #rrggbb. */
+  accentColor: string;
   /** Dejar listas las siguientes pistas (gasta algo más de datos). */
   prefetch: boolean;
   /** Escritorio: panel lateral «Reproduciendo». */
@@ -17,7 +26,7 @@ export interface Settings {
 
 const KEY = "muiska.settings";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", tint: true, prefetch: true, nowPanel: true };
+const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true };
 
 function load(): Settings {
   try {
@@ -25,7 +34,13 @@ function load(): Settings {
     const s = { ...DEFAULTS, ...(raw && typeof raw === "object" ? raw : {}) };
     if (!["full", "subtle", "off"].includes(s.motion)) s.motion = DEFAULTS.motion;
     if (!["normal", "fast"].includes(s.speed)) s.speed = DEFAULTS.speed;
-    for (const k of ["tint", "prefetch", "nowPanel"] as const) s[k] = Boolean(s[k]);
+    if (!["system", "dark", "light"].includes(s.scheme)) s.scheme = DEFAULTS.scheme;
+    // Ajuste antiguo: «teñir con la carátula» desactivado = color fijo (el base).
+    if (raw && raw.tint === false && raw.accent === undefined) s.accent = "custom";
+    delete (s as { tint?: unknown }).tint;
+    if (!["cover", "custom"].includes(s.accent)) s.accent = DEFAULTS.accent;
+    if (typeof s.accentColor !== "string" || !/^#[0-9a-f]{6}$/i.test(s.accentColor)) s.accentColor = BASE_ACCENT;
+    for (const k of ["prefetch", "nowPanel"] as const) s[k] = Boolean(s[k]);
     return s;
   } catch {
     return { ...DEFAULTS };

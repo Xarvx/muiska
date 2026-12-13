@@ -143,7 +143,35 @@ pub fn start_cover_fill(app: tauri::AppHandle, playlist_id: i64) {
 /// Descarga de antemano el primer trozo de audio (pista precargada). Los fallos se ignoran.
 #[tauri::command]
 pub async fn warm_audio(state: State<'_, AppState>, video_id: String) -> AppResult<()> {
+    if cfg!(target_os = "android") {
+        // El reproductor nativo descarga por su cuenta: basta con tener la URL resuelta.
+        media::ensure_stream(&state, &video_id, false).await?;
+        return Ok(());
+    }
     crate::audio_proxy::warm(&state, &video_id).await
+}
+
+/// Android: orden al reproductor nativo (cargar, pausar, buscar, volumen…).
+#[tauri::command]
+pub async fn native_call(cmd: String, args: Option<serde_json::Value>) -> AppResult<serde_json::Value> {
+    crate::native::call_from_ui(&cmd, args.unwrap_or(serde_json::Value::Object(Default::default()))).await
+}
+
+/// URL de audio nueva (ignora la caché): la anterior dio 403 o caducó a mitad de pista.
+#[tauri::command]
+pub async fn refresh_stream(state: State<'_, AppState>, video_id: String) -> AppResult<media::PreparedTrack> {
+    let (s, _) = media::ensure_stream(&state, &video_id, true).await?;
+    Ok(media::PreparedTrack {
+        track_id: 0,
+        video_id: video_id.clone(),
+        score: None,
+        codec: s.codec.clone(),
+        bitrate: s.bitrate,
+        mime: s.mime.clone(),
+        cover_url: None,
+        stream_url: Some(s.url.clone()),
+        stream_ua: s.user_agent.clone(),
+    })
 }
 
 /// Versiones de YouTube Music que podrían ser la pista `track_id` (para elegir a mano).

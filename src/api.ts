@@ -36,6 +36,9 @@ export interface PreparedTrack {
   bitrate: number | null;
   mime: string | null;
   coverUrl: string | null;
+  /** Solo Android: URL directa para el reproductor nativo. */
+  streamUrl?: string;
+  streamUa?: string;
 }
 
 export interface YtTrack {
@@ -130,6 +133,8 @@ export const api = {
   matchAlternatives: (trackId: number) => invoke<YtTrack[]>("match_alternatives", { trackId }),
   setMatch: (trackId: number, track: YtTrack) => invoke<void>("set_match", { trackId, track }),
   warmAudio: (videoId: string) => invoke<void>("warm_audio", { videoId }),
+  /** URL de audio nueva para `videoId` (la anterior falló). */
+  refreshStream: (videoId: string) => invoke<PreparedTrack>("refresh_stream", { videoId }),
   startCoverFill: (playlistId: number) => invoke<void>("start_cover_fill", { playlistId }),
   recordPlay: (play: NewPlay) => invoke<void>("record_play", { play }),
   profileSummary: (since: number) => invoke<ProfileSummary>("profile_summary", { since }),
@@ -159,7 +164,10 @@ export const streamUrl = (videoId: string) => convertFileSrc(videoId, "stream");
 
 /** Carátula servida por el proxy local (`cover://`): caché en disco y reintentos. */
 export const coverSrc = (url: string | null | undefined): string =>
-  url && url.startsWith("https://") ? convertFileSrc(url, "cover") : (url ?? "");
+  url && url.startsWith("https://") ? convertFileSrc(url, "cover") : url || BLANK_IMG;
+
+/** GIF transparente: un <img> sin portada no debe mostrar el icono de imagen rota. */
+export const BLANK_IMG = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
 export const errMessage = (e: unknown): string =>
   typeof e === "object" && e && "message" in e ? (e as AppError).message : String(e);

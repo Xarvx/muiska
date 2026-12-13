@@ -17,7 +17,8 @@ import {
   type YtArtist,
   type YtPlaylist,
 } from "./api";
-import { tintFromCover } from "./accent";
+import { onTheme, previewAccent, setCover, themeState } from "./theme";
+import { IS_ANDROID, native } from "./native-audio";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
@@ -142,11 +143,7 @@ let view: ViewName = "home";
 let backTo: ViewName = "home";
 
 function showView(next: ViewName) {
-  if (next === "detail" && view !== "detail") {
-    backTo = view;
-    // Una entrada de historial: el botón «atrás» de Android vuelve de la vista de detalle.
-    history.pushState({ muiska: "detail" }, "");
-  }
+  if (next === "detail" && view !== "detail") backTo = view;
   view = next;
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = v.dataset.view !== next));
   const navView = next === "detail" ? backTo : next;
@@ -170,8 +167,7 @@ els.nav.addEventListener("click", (e) => {
   if (b) showView(b.dataset.view as ViewName);
 });
 els.back.addEventListener("click", () => {
-  if (history.state?.muiska === "detail") history.back();
-  else showView(backTo);
+  showView(backTo);
 });
 
 // ---------- Biblioteca ----------
@@ -541,10 +537,50 @@ document.querySelectorAll<HTMLElement>("[data-setting]").forEach((n) => {
 onSettings((s, changed) => {
   syncSettingsUi();
   player.prefetchEnabled = s.prefetch;
-  if (changed === "tint") tintFromCover(s.tint ? (player.current?.coverUrl ?? null) : null);
   if (changed === "nowPanel") syncNowPanel();
 });
 player.prefetchEnabled = settings.prefetch;
+
+// Color fijo: muestras ya ajustadas a contraste en el esquema activo.
+const ACCENT_PRESETS = ["#8a7df2", "#5b8def", "#3fb8a8", "#7cbf55", "#e2b347", "#ef8a5a", "#e2678f", "#b57cf0"];
+function syncAccentUi() {
+  $("accent-row").hidden = settings.accent !== "custom";
+  const chosen = settings.accentColor.toLowerCase();
+  const wrap = $("accent-swatches");
+  wrap.replaceChildren(
+    ...ACCENT_PRESETS.map((c) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "swatch";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-label", c);
+      b.setAttribute("aria-checked", String(c === chosen));
+      b.style.setProperty("--sw", previewAccent(c));
+      b.addEventListener("click", () => setSetting("accentColor", c));
+      return b;
+    }),
+  );
+  const custom = $<HTMLInputElement>("accent-custom");
+  custom.value = chosen;
+  custom.parentElement!.classList.toggle("is-on", !ACCENT_PRESETS.includes(chosen));
+}
+$<HTMLInputElement>("accent-custom").addEventListener("change", (e) => setSetting("accentColor", (e.target as HTMLInputElement).value));
+onSettings(syncAccentUi);
+onTheme(syncAccentUi);
+// Android: iconos de la barra de estado/navegación legibles sobre el fondo del tema.
+if (IS_ANDROID) {
+  let lastLight: boolean | null = null;
+  const syncBars = () => {
+    const light = themeState().scheme === "light";
+    if (light === lastLight) return;
+    lastLight = light;
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--bg-primary").trim();
+    void native("bars", { light, bg }).catch(() => {});
+  };
+  onTheme(syncBars);
+  syncBars();
+}
+syncAccentUi();
 
 interface CardOpts {
   title: string;
@@ -1401,7 +1437,7 @@ function setBarCover(url: string | null) {
   els.barCover.classList.remove("swap");
   void els.barCover.offsetWidth;
   els.barCover.classList.add("swap");
-  tintFromCover(settings.tint ? url : null);
+  setCover(url);
 }
 
 player.on("streamInfo", (s) => {
@@ -1747,7 +1783,6 @@ void listen<{ playlistId: number; done: number; total: number; finished: boolean
 const MOBILE_QUERY = "(max-width: 760px)";
 const isMobile = () => matchMedia(MOBILE_QUERY).matches;
 const npOpen = () => els.bar.classList.contains("is-expanded");
-let ignoreNextPop = false;
 
 /** Lleva la vista a `y` px (0 = abierta) con transición y avisa al terminar. */
 function slideBar(y: number, done?: () => void) {
@@ -1777,7 +1812,6 @@ function settleOpen() {
     els.bar.style.transition = "";
   });
   els.bar.setAttribute("aria-modal", "true");
-  history.pushState({ muiska: "np" }, "");
 }
 
 function openNowPlaying() {
@@ -1788,7 +1822,7 @@ function openNowPlaying() {
   settleOpen();
 }
 
-function closeNowPlaying(fromHistory = false) {
+function closeNowPlaying() {
   if (!npOpen()) return;
   els.bar.removeAttribute("aria-modal");
   slideBar(window.innerHeight, () => {
@@ -1796,20 +1830,45 @@ function closeNowPlaying(fromHistory = false) {
     els.bar.style.transform = "";
     els.bar.style.transition = "";
   });
-  if (!fromHistory && history.state?.muiska === "np") {
-    ignoreNextPop = true;
-    history.back();
-  }
 }
 
-window.addEventListener("popstate", () => {
-  if (ignoreNextPop) {
-    ignoreNextPop = false;
-    return;
+/**
+ * «Atrás» (botón/gesto de Android, botón lateral del ratón, Alt+←): cierra lo que esté
+ * encima; desde una sección vuelve a Inicio y solo en Inicio devuelve `false`, para que
+ * Android salga de la app. MainActivity.kt llama a `window.__muiskaBack()`.
+ */
+function handleBack(): boolean {
+  if (document.querySelector(".menu")) {
+    closeMenu();
+    return true;
   }
-  if (npOpen()) return closeNowPlaying(true);
-  if (!els.queue.hidden && isMobile()) return toggleQueue();
-  if (view === "detail") showView(backTo);
+  if (npOpen()) {
+    closeNowPlaying();
+    return true;
+  }
+  if (!els.queue.hidden) {
+    toggleQueue();
+    return true;
+  }
+  if (view === "detail") {
+    showView(backTo);
+    return true;
+  }
+  if (view !== "home") {
+    showView("home");
+    return true;
+  }
+  return false;
+}
+(window as unknown as { __muiskaBack: () => boolean }).__muiskaBack = handleBack;
+window.addEventListener("mouseup", (e) => {
+  if (e.button === 3) {
+    e.preventDefault();
+    handleBack();
+  }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.altKey && e.key === "ArrowLeft" && !(e.target as HTMLElement).closest("input, textarea")) handleBack();
 });
 
 $("np-close").addEventListener("click", () => closeNowPlaying());

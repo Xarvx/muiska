@@ -1,0 +1,161 @@
+package studio.kxtudios.muiska
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import org.json.JSONObject
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
+
+/** Cabeceras que googlevideo espera según el cliente de YouTube que firmó la URL. */
+object StreamHeaders {
+  fun userAgentFor(url: String): String = try {
+    when {
+      // NewPipeExtractor 0.27 obtiene el audio con los clientes visionOS y web.
+      YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> YoutubeParsingHelper.getVisionOsUserAgent(null)
+      else -> Http.DESKTOP_UA
+    }
+  } catch (_: Throwable) {
+    Http.DESKTOP_UA
+  }
+
+  fun isWeb(url: String): Boolean = try {
+    YoutubeParsingHelper.isWebStreamingUrl(url)
+  } catch (_: Throwable) {
+    false
+  }
+}
+
+/**
+ * Reproductor único de la app (ExoPlayer). Vive mientras viva el proceso: lo usan el
+ * plugin (órdenes desde la UI) y `PlaybackService` (notificación, pantalla de bloqueo,
+ * auriculares). Todo se toca desde el hilo principal.
+ */
+object NativePlayer {
+  private val main = Handler(Looper.getMainLooper())
+  private var exo: ExoPlayer? = null
+
+  /** Destino de los eventos hacia la UI (lo fija el plugin). */
+  var sink: ((JSONObject) -> Unit)? = null
+
+  fun runOnMain(block: () -> Unit) {
+    if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+  }
+
+  fun get(context: Context): ExoPlayer {
+    exo?.let { return it }
+    val app = context.applicationContext
+    // UA y origen según la URL: un único factory sirve para todas las pistas.
+    val http = OkHttpDataSource.Factory(
+      Http.client.newBuilder().addInterceptor { chain ->
+        val req = chain.request()
+        val url = req.url.toString()
+        val b = req.newBuilder().header("User-Agent", StreamHeaders.userAgentFor(url))
+        if (StreamHeaders.isWeb(url)) {
+          b.header("Origin", "https://www.youtube.com").header("Referer", "https://www.youtube.com/")
+        }
+        chain.proceed(b.build())
+      }.build()
+    )
+    val player = ExoPlayer.Builder(app)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+      .setAudioAttributes(
+        AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+        /* handleAudioFocus = */ true,
+      )
+      .setHandleAudioBecomingNoisy(true) // pausa al desconectar los auriculares
+      .setWakeMode(C.WAKE_MODE_NETWORK)
+      .build()
+    player.addListener(object : Player.Listener {
+      override fun onIsPlayingChanged(isPlaying: Boolean) {
+        emitState()
+        if (isPlaying) tick() else main.removeCallbacks(ticker)
+      }
+      override fun onPlaybackStateChanged(state: Int) = emitState()
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = emitState()
+      override fun onPlayerError(error: PlaybackException) {
+        var cause: Throwable? = error
+        var http = 0
+        while (cause != null) {
+          if (cause is HttpDataSource.InvalidResponseCodeException) {
+            http = cause.responseCode
+            break
+          }
+          cause = cause.cause
+        }
+        sink?.invoke(JSONObject().put("type", "error").put("http", http).put("message", error.errorCodeName))
+      }
+    })
+    exo = player
+    return player
+  }
+
+  private val ticker = object : Runnable {
+    override fun run() {
+      emitState()
+      if (exo?.isPlaying == true) main.postDelayed(this, 500)
+    }
+  }
+
+  private fun tick() {
+    main.removeCallbacks(ticker)
+    main.postDelayed(ticker, 500)
+  }
+
+  fun emitState() {
+    val p = exo ?: return
+    val dur = p.duration
+    sink?.invoke(
+      JSONObject()
+        .put("type", "state")
+        .put("playing", p.isPlaying)
+        .put("playWhenReady", p.playWhenReady)
+        .put("buffering", p.playbackState == Player.STATE_BUFFERING)
+        .put("ended", p.playbackState == Player.STATE_ENDED)
+        .put("positionMs", p.currentPosition)
+        .put("durationMs", if (dur == C.TIME_UNSET) -1 else dur)
+        .put("bufferedMs", p.bufferedPosition)
+    )
+  }
+
+  /** Siguiente/anterior pedidos desde la notificación o los auriculares: los decide la cola de la UI. */
+  fun remote(action: String) {
+    sink?.invoke(JSONObject().put("type", "remote").put("action", action))
+  }
+
+  fun metadata(title: String?, artist: String?, album: String?, artwork: String?): MediaMetadata =
+    MediaMetadata.Builder()
+      .setTitle(title)
+      .setArtist(artist)
+      .setAlbumTitle(album)
+      .apply { if (!artwork.isNullOrBlank()) setArtworkUri(Uri.parse(artwork)) }
+      .build()
+
+  fun load(context: Context, url: String, meta: MediaMetadata, startMs: Long, play: Boolean) {
+    // El servicio da la notificación y mantiene vivo el proceso con la pantalla apagada.
+    context.startService(Intent(context, PlaybackService::class.java))
+    val p = get(context)
+    p.setMediaItem(MediaItem.Builder().setUri(url).setMediaMetadata(meta).build(), startMs)
+    p.prepare()
+    p.playWhenReady = play
+  }
+
+  fun updateMetadata(meta: MediaMetadata) {
+    val p = exo ?: return
+    val item = p.currentMediaItem ?: return
+    p.replaceMediaItem(0, item.buildUpon().setMediaMetadata(meta).build())
+  }
+
+  fun player(): ExoPlayer? = exo
+}

@@ -17,6 +17,21 @@ pub struct PreparedTrack {
     pub bitrate: Option<i64>,
     pub mime: Option<String>,
     pub cover_url: Option<String>,
+    /// Solo Android: URL de audio y User-Agent para el reproductor nativo (Media3), que
+    /// no pasa por el proxy `stream://` del WebView.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_ua: Option<String>,
+}
+
+/// En Android el WebView no reproduce: el reproductor nativo recibe la URL directa.
+fn native_stream(s: &CachedStream) -> (Option<String>, Option<String>) {
+    if cfg!(target_os = "android") {
+        (Some(s.url.clone()), s.user_agent.clone())
+    } else {
+        (None, None)
+    }
 }
 
 /// Devuelve la coincidencia guardada o la busca en YouTube Music y la guarda.
@@ -52,6 +67,9 @@ pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> App
             return Ok((s, None));
         }
     }
+    #[cfg(target_os = "android")]
+    let r = crate::native::resolve(video_id).await?;
+    #[cfg(not(target_os = "android"))]
     let r = state.ytdlp.resolve(video_id).await?;
     db::save_stream(&state.db, &r.stream).await?;
     Ok((r.stream, r.thumbnail))
@@ -84,10 +102,12 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
         track_id,
         video_id: m.video_id,
         score: m.score,
-        codec: s.codec,
+        codec: s.codec.clone(),
         bitrate: s.bitrate,
-        mime: s.mime,
+        mime: s.mime.clone(),
         cover_url,
+        stream_url: native_stream(&s).0,
+        stream_ua: native_stream(&s).1,
     })
 }
 
@@ -101,9 +121,11 @@ pub async fn prepare_video(state: &AppState, video_id: &str, cover_url: Option<S
         track_id: 0,
         video_id: video_id.to_owned(),
         score: None,
-        codec: s.codec,
+        codec: s.codec.clone(),
         bitrate: s.bitrate,
-        mime: s.mime,
+        mime: s.mime.clone(),
         cover_url,
+        stream_url: native_stream(&s).0,
+        stream_ua: native_stream(&s).1,
     })
 }

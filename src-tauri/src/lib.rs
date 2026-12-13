@@ -6,6 +6,7 @@ pub mod cover_proxy;
 pub mod db;
 pub mod error;
 pub mod media;
+pub mod native;
 pub mod spotify;
 pub mod ytdlp;
 pub mod ytm;
@@ -48,6 +49,7 @@ impl AppState {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(native::plugin())
         .register_asynchronous_uri_scheme_protocol(audio_proxy::SCHEME, audio_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(cover_proxy::SCHEME, cover_proxy::handle)
         .setup(|app| {
@@ -96,6 +98,8 @@ pub fn run() {
             commands::ensure_liked_playlist,
             commands::start_cover_fill,
             commands::warm_audio,
+            commands::native_call,
+            commands::refresh_stream,
             commands::record_play,
             commands::profile_summary,
             commands::ytdlp_status,
