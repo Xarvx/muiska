@@ -121,7 +121,7 @@ pub async fn save_playlist(pool: &SqlitePool, pl: &SpotifyPlaylist) -> AppResult
 }
 
 pub async fn list_playlists(pool: &SqlitePool) -> AppResult<Vec<PlaylistSummary>> {
-    let rows = sqlx::query_as(AssertSqlSafe(format!("{SUMMARY_SELECT} GROUP BY p.id ORDER BY p.updated_at DESC")))
+    let rows = sqlx::query_as(AssertSqlSafe(format!("{SUMMARY_SELECT} GROUP BY p.id ORDER BY (p.source_id = 'liked') DESC, p.updated_at DESC")))
         .fetch_all(pool)
         .await?;
     Ok(rows)

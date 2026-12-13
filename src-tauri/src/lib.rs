@@ -72,6 +72,9 @@ pub fn run() {
             commands::add_library_tracks,
             commands::remove_playlist_track,
             commands::move_playlist_track,
+            commands::ensure_liked_playlist,
+            commands::export_backup,
+            commands::import_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");

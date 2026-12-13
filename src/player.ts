@@ -16,7 +16,11 @@ export interface PlayerEvents {
   streamInfo: PreparedTrack;
   trackFailed: { track: TrackRow; message: string; kind: string };
   error: { message: string };
+  queueChange: { queue: readonly TrackRow[]; index: number };
+  modeChange: { shuffle: boolean; repeat: RepeatMode };
 }
+
+export type RepeatMode = "off" | "all" | "one";
 
 type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
 
@@ -25,12 +29,28 @@ const prepare = (t: TrackRow) =>
   t.id < 0 && t.videoId ? api.prepareVideo(t.videoId, t.coverUrl) : api.prepareTrack(t.id);
 
 const VOLUME_KEY = "muiska.volume";
+const SHUFFLE_KEY = "muiska.shuffle";
+const REPEAT_KEY = "muiska.repeat";
+
+function shuffled<T>(a: readonly T[]): T[] {
+  const r = [...a];
+  for (let i = r.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [r[i], r[j]] = [r[j], r[i]];
+  }
+  return r;
+}
 
 export class Player {
   private audio = new Audio();
   // Tipado laxo internamente; `on`/`emit` garantizan la correspondencia evento↔payload.
   private handlers = new Map<keyof PlayerEvents, Set<(payload: never) => void>>();
+  /** Orden activo (barajado si `shuffle`). */
   private queue: TrackRow[] = [];
+  /** Orden original de la lista de origen más lo añadido a mano. */
+  private base: TrackRow[] = [];
+  private shuffleOn = localStorage.getItem(SHUFFLE_KEY) === "1";
+  private repeatMode: RepeatMode = (localStorage.getItem(REPEAT_KEY) as RepeatMode) || "off";
   private index = -1;
   private context: QueueContext | null = null;
   /** Evita que una preparación lenta pise a una pista elegida después. */
@@ -57,7 +77,7 @@ export class Player {
       this.setLoading(false);
     });
     this.audio.addEventListener("waiting", () => this.setLoading(true));
-    this.audio.addEventListener("ended", () => void this.next());
+    this.audio.addEventListener("ended", () => void this.onEnded());
     this.audio.addEventListener("error", () => {
       const track = this.current;
       if (!track || !this.audio.src) return;
@@ -85,6 +105,15 @@ export class Player {
   }
   get currentIndex() {
     return this.index;
+  }
+  get queueList(): readonly TrackRow[] {
+    return this.queue;
+  }
+  get shuffle() {
+    return this.shuffleOn;
+  }
+  get repeat() {
+    return this.repeatMode;
   }
   get queueContext() {
     return this.context;
@@ -135,25 +164,114 @@ export class Player {
   // ---------- Controles ----------
   /** Reemplaza la cola y empieza en `index`. */
   async playQueue(tracks: TrackRow[], index: number, context: QueueContext) {
-    this.queue = tracks;
+    this.base = [...tracks];
     this.context = context;
-    await this.playIndex(index);
+    const first = tracks[index];
+    this.queue = this.shuffleOn && first ? [first, ...shuffled(tracks.filter((_, i) => i !== index))] : [...tracks];
+    await this.playIndex(this.shuffleOn && first ? 0 : index);
   }
 
   /** Sustituye la cola (la playlist se editó) sin interrumpir la pista que suena. */
   replaceQueue(tracks: TrackRow[]) {
     const cur = this.current;
-    this.queue = tracks;
-    if (!cur) return;
-    const i = tracks.findIndex((t) => t.id === cur.id);
-    if (i >= 0) {
-      this.index = i;
+    this.base = [...tracks];
+    const inList = cur ? tracks.findIndex((t) => t.id === cur.id) : -1;
+    if (this.shuffleOn && cur && inList >= 0) {
+      this.queue = [tracks[inList], ...shuffled(tracks.filter((_, i) => i !== inList))];
+      this.index = 0;
       this.ghost = null;
     } else {
-      this.ghostAt = Math.min(this.index >= 0 ? this.index : this.ghostAt, tracks.length);
-      this.ghost = cur;
-      this.index = -1;
+      this.queue = this.shuffleOn ? shuffled(tracks) : [...tracks];
+      if (cur) {
+        const i = this.queue.findIndex((t) => t.id === cur.id);
+        if (i >= 0) {
+          this.index = i;
+          this.ghost = null;
+        } else {
+          this.ghostAt = Math.min(this.index >= 0 ? this.index : this.ghostAt, this.queue.length);
+          this.ghost = cur;
+          this.index = -1;
+        }
+      }
     }
+    this.emitQueue();
+  }
+
+  setShuffle(on: boolean) {
+    if (on === this.shuffleOn) return;
+    this.shuffleOn = on;
+    localStorage.setItem(SHUFFLE_KEY, on ? "1" : "0");
+    const cur = this.current;
+    if (on) {
+      const rest = this.queue.filter((t) => t !== cur);
+      if (cur && this.index >= 0) {
+        this.queue = [cur, ...shuffled(rest)];
+        this.index = 0;
+      } else {
+        this.queue = shuffled(rest);
+      }
+    } else {
+      // Vuelve al orden de origen (más lo añadido a mano que siga en la cola).
+      const extra = this.queue.filter((t) => !this.base.includes(t));
+      this.queue = [...this.base, ...extra];
+      if (cur && this.index >= 0) this.index = Math.max(0, this.queue.indexOf(cur));
+    }
+    this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
+    this.emitQueue();
+  }
+
+  /** off → all → one → off */
+  cycleRepeat(): RepeatMode {
+    this.repeatMode = this.repeatMode === "off" ? "all" : this.repeatMode === "all" ? "one" : "off";
+    localStorage.setItem(REPEAT_KEY, this.repeatMode);
+    this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
+    return this.repeatMode;
+  }
+
+  /** Inserta justo después de la pista actual. Si no suena nada, empieza a reproducirla. */
+  async playNext(track: TrackRow) {
+    if (!this.current) {
+      await this.playQueue([track], 0, { key: "adhoc", coverUrl: track.coverUrl, name: "Cola" });
+      return;
+    }
+    const at = this.index >= 0 ? this.index + 1 : this.ghostAt;
+    this.queue.splice(at, 0, track);
+    const bi = this.base.indexOf(this.queue[this.index] ?? track);
+    this.base.splice(bi >= 0 ? bi + 1 : this.base.length, 0, track);
+    this.emitQueue();
+  }
+
+  /** Añade al final de la cola. */
+  async enqueue(track: TrackRow) {
+    if (!this.current) {
+      await this.playQueue([track], 0, { key: "adhoc", coverUrl: track.coverUrl, name: "Cola" });
+      return;
+    }
+    this.queue.push(track);
+    this.base.push(track);
+    this.emitQueue();
+  }
+
+  removeFromQueue(i: number) {
+    if (i < 0 || i >= this.queue.length || i === this.index) return;
+    const [t] = this.queue.splice(i, 1);
+    this.base = this.base.filter((x) => x !== t);
+    if (i < this.index) this.index--;
+    else if (this.index < 0 && i < this.ghostAt) this.ghostAt--;
+    this.emitQueue();
+  }
+
+  private emitQueue() {
+    this.emit("queueChange", { queue: this.queue, index: this.index });
+  }
+
+  private async onEnded() {
+    if (this.repeatMode === "one") {
+      this.seek(0);
+      void this.audio.play().catch(() => {});
+      return;
+    }
+    await this.next();
   }
 
   async playIndex(index: number) {
@@ -165,6 +283,7 @@ export class Player {
     this.audio.pause();
     this.setLoading(true);
     this.emit("trackChange", { track, index, context: this.context });
+    this.emitQueue();
     this.updateMediaMetadata(track);
 
     try {
@@ -241,6 +360,7 @@ export class Player {
       return;
     }
     if (this.index < this.queue.length - 1) await this.playIndex(this.index + 1);
+    else if (this.repeatMode === "all" && this.queue.length) await this.playIndex(0);
     else {
       this.audio.pause();
       this.emitState();

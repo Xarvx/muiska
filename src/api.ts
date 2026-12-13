@@ -97,6 +97,9 @@ export const api = {
   prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),
   prepareVideo: (videoId: string, coverUrl: string | null) =>
     invoke<PreparedTrack>("prepare_video", { videoId, coverUrl }),
+  exportBackup: () => invoke<string>("export_backup"),
+  importBackup: (json: string) => invoke<{ playlists: number; tracks: number }>("import_backup", { json }),
+  ensureLiked: () => invoke<PlaylistSummary>("ensure_liked_playlist"),
   createPlaylist: (name: string) => invoke<PlaylistSummary>("create_playlist", { name }),
   renamePlaylist: (playlistId: number, name: string) =>
     invoke<PlaylistSummary>("rename_playlist", { playlistId, name }),

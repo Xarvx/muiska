@@ -111,3 +111,25 @@ pub async fn remove_playlist_track(
 pub async fn move_playlist_track(state: State<'_, AppState>, playlist_id: i64, from: i64, to: i64) -> AppResult<()> {
     db::move_track(&state.db, playlist_id, from, to).await
 }
+
+/// Playlist especial «Me gusta» (se crea la primera vez).
+#[tauri::command]
+pub async fn ensure_liked_playlist(state: State<'_, AppState>) -> AppResult<PlaylistSummary> {
+    db::ensure_liked(&state.db).await
+}
+
+// ---------- Respaldo ----------
+
+/// Devuelve el respaldo como texto JSON; el frontend lo guarda donde el usuario elija.
+#[tauri::command]
+pub async fn export_backup(state: State<'_, AppState>) -> AppResult<String> {
+    let b = db::export_backup(&state.db).await?;
+    serde_json::to_string_pretty(&b).map_err(|e| crate::error::AppError::Other(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn import_backup(state: State<'_, AppState>, json: String) -> AppResult<db::ImportSummary> {
+    let b: db::Backup = serde_json::from_str(&json)
+        .map_err(|_| crate::error::AppError::Other("El archivo no es un respaldo válido de Muiska".into()))?;
+    db::import_backup(&state.db, &b).await
+}

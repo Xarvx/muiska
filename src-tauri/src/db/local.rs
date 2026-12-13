@@ -42,6 +42,9 @@ async fn summary(pool: &SqlitePool, id: i64) -> AppResult<PlaylistSummary> {
         .await?)
 }
 
+/// `source_id` de la playlist especial «Me gusta» (no se renombra ni se borra).
+pub const LIKED_ID: &str = "liked";
+
 async fn ensure_local(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<()> {
     let src: Option<(String,)> = sqlx::query_as("SELECT source FROM playlists WHERE id = ?1")
         .bind(id)
@@ -93,10 +96,37 @@ pub async fn create_playlist(pool: &SqlitePool, name: &str) -> AppResult<Playlis
     summary(pool, id).await
 }
 
+/// Devuelve la playlist «Me gusta», creándola la primera vez.
+pub async fn ensure_liked(pool: &SqlitePool) -> AppResult<PlaylistSummary> {
+    let ts = now();
+    let (id,): (i64,) = sqlx::query_as(
+        "INSERT INTO playlists (source, source_id, name, imported_at, updated_at)
+         VALUES ('local', ?1, 'Me gusta', ?2, ?2)
+         ON CONFLICT (source, source_id) DO UPDATE SET source = source
+         RETURNING id",
+    )
+    .bind(LIKED_ID)
+    .bind(ts)
+    .fetch_one(pool)
+    .await?;
+    summary(pool, id).await
+}
+
+async fn is_liked(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<bool> {
+    let r: Option<(String,)> = sqlx::query_as("SELECT source_id FROM playlists WHERE id = ?1")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(r.is_some_and(|(s,)| s == LIKED_ID))
+}
+
 pub async fn rename_playlist(pool: &SqlitePool, id: i64, name: &str) -> AppResult<PlaylistSummary> {
     let name = clean_name(name)?;
     let mut tx = pool.begin().await?;
     ensure_local(&mut tx, id).await?;
+    if is_liked(&mut tx, id).await? {
+        return Err(AppError::Other("«Me gusta» no se puede renombrar".into()));
+    }
     sqlx::query("UPDATE playlists SET name = ?2, updated_at = ?3 WHERE id = ?1")
         .bind(id)
         .bind(&name)
@@ -111,6 +141,9 @@ pub async fn rename_playlist(pool: &SqlitePool, id: i64, name: &str) -> AppResul
 /// por si otra playlist las usa; se limpian las huérfanas.
 pub async fn delete_playlist(pool: &SqlitePool, id: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
+    if is_liked(&mut tx, id).await? {
+        return Err(AppError::Other("«Me gusta» no se puede eliminar".into()));
+    }
     sqlx::query("DELETE FROM playlists WHERE id = ?1").bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM tracks WHERE id NOT IN (SELECT track_id FROM playlist_tracks)").execute(&mut *tx).await?;
     tx.commit().await?;
@@ -262,6 +295,18 @@ mod tests {
         delete_playlist(&pool, pl2.id).await.unwrap();
         let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tracks").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 0, "no quedan pistas huérfanas");
+    }
+
+    #[tokio::test]
+    async fn liked_playlist_is_unique_and_protected() {
+        let pool = open_in_memory().await.unwrap();
+        let a = ensure_liked(&pool).await.unwrap();
+        let b = ensure_liked(&pool).await.unwrap();
+        assert_eq!((a.id, a.name.as_str(), a.source_id.as_str()), (b.id, "Me gusta", "liked"));
+        assert!(rename_playlist(&pool, a.id, "otro").await.is_err());
+        assert!(delete_playlist(&pool, a.id).await.is_err());
+        let s = add_new_tracks(&pool, a.id, &[nt("aaaaaaaaaaa")]).await.unwrap();
+        assert_eq!(s.track_count, 1);
     }
 
     #[tokio::test]
