@@ -39,26 +39,18 @@ impl YtMusic {
 
     /// Busca la pista y devuelve la mejor coincidencia, si supera el umbral.
     /// Primero en "canciones" (audio oficial); si no convence, en "videos".
-    pub async fn find_match(&self, track_id: i64, w: &Wanted<'_>) -> AppResult<Option<YtMatch>> {
+    /// Si rustypipe falla (p. ej. YouTube cambió algo), `fallback` busca con yt-dlp.
+    pub async fn find_match(&self, track_id: i64, w: &Wanted<'_>, fallback: &crate::ytdlp::YtDlp) -> AppResult<Option<YtMatch>> {
         let q = matching::search_query(w);
-        let query = self.rp.query();
-
-        let songs = query.music_search_tracks(&q).await.map_err(yt_err)?;
-        let mut candidates: Vec<Candidate> = songs
-            .items
-            .items
-            .into_iter()
-            .take(CANDIDATES_PER_SEARCH)
-            .map(to_candidate)
-            .collect();
-
-        let good_enough = matching::best(w, &candidates).is_some_and(|(_, s)| s >= 0.8);
-        if !good_enough {
-            if let Ok(videos) = query.music_search_videos(&q).await {
-                candidates.extend(videos.items.items.into_iter().take(CANDIDATES_PER_SEARCH).map(to_candidate));
+        let candidates = match self.candidates(&q, w).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("[ytm] rustypipe falló ({e}); busco con yt-dlp");
+                let mut c = fallback.search(&q, 8).await?;
+                matching::split_uploader_title(w, &mut c);
+                c
             }
-        }
-
+        };
         Ok(matching::best(w, &candidates).map(|(c, score)| YtMatch {
             track_id,
             video_id: c.video_id.clone(),
@@ -69,6 +61,20 @@ impl YtMusic {
             manual: false,
             cover_url: c.cover_url.clone(),
         }))
+    }
+
+    async fn candidates(&self, q: &str, w: &Wanted<'_>) -> AppResult<Vec<Candidate>> {
+        let query = self.rp.query();
+        let songs = query.music_search_tracks(q).await.map_err(yt_err)?;
+        let mut candidates: Vec<Candidate> =
+            songs.items.items.into_iter().take(CANDIDATES_PER_SEARCH).map(to_candidate).collect();
+        let good_enough = matching::best(w, &candidates).is_some_and(|(_, s)| s >= 0.8);
+        if !good_enough {
+            if let Ok(videos) = query.music_search_videos(q).await {
+                candidates.extend(videos.items.items.into_iter().take(CANDIDATES_PER_SEARCH).map(to_candidate));
+            }
+        }
+        Ok(candidates)
     }
 }
 

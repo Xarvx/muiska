@@ -150,3 +150,15 @@ pub async fn set_track_cover_if_missing(pool: &SqlitePool, track_id: i64, url: &
         .await?;
     Ok(())
 }
+
+/// Pistas de la playlist que aún no tienen carátula, en orden.
+pub async fn tracks_without_cover(pool: &SqlitePool, playlist_id: i64) -> AppResult<Vec<i64>> {
+    let rows: Vec<(i64,)> = sqlx::query_as(
+        "SELECT t.id FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1 AND t.cover_url IS NULL ORDER BY pt.position",
+    )
+    .bind(playlist_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}

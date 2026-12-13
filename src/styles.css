@@ -524,14 +524,7 @@ svg { display: block; fill: currentColor; }
   box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 22%, transparent);
   -webkit-user-select: none; user-select: none;
 }
-.titlebar__mark {
-  display: grid; place-items: center;
-  width: 18px; height: 18px;
-  background: var(--accent); color: var(--accent-ink);
-  border-radius: 2px;
-  font: 700 11px var(--font-mono);
-  transition: background var(--t-med) var(--ease);
-}
+.titlebar__mark { width: 20px; height: 20px; object-fit: contain; pointer-events: auto; }
 .titlebar__title {
   flex: 1; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

@@ -2,7 +2,9 @@
 //!
 //! rustypipe ya no desofusca las firmas de YouTube, así que delegamos la
 //! extracción en yt-dlp, que se actualiza en cuanto YouTube cambia algo.
-//! La búsqueda sigue en rustypipe (no necesita desofuscar).
+//! La búsqueda y el catálogo (álbumes, artistas) siguen en rustypipe porque responde en
+//! <1 s, pero la búsqueda de coincidencias tiene aquí un respaldo (`search`): si rustypipe
+//! se rompe por un cambio de YouTube, reproducir pistas importadas no deja de funcionar.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +14,7 @@ use serde::Deserialize;
 
 use crate::db::CachedStream;
 use crate::error::{AppError, AppResult};
+use crate::ytm::matching::Candidate;
 
 const EXE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -74,6 +77,30 @@ impl YtDlp {
         &self.bin
     }
 
+    /// Busca en YouTube con yt-dlp (respaldo de rustypipe). ~3 s por consulta.
+    pub async fn search(&self, query: &str, limit: usize) -> AppResult<Vec<Candidate>> {
+        if cfg!(target_os = "android") || cfg!(target_os = "ios") {
+            return Err(AppError::Unsupported("yt-dlp no está disponible en móvil.".into()));
+        }
+        let mut cmd = tokio::process::Command::new(&self.bin);
+        cmd.args(["-J", "--flat-playlist", "--no-warnings", "--no-progress", "--ignore-config", "--no-cache-dir"])
+            .arg(format!("ytsearch{limit}:{query}"))
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x0800_0000);
+        }
+        let out = tokio::time::timeout(TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| AppError::YouTube("yt-dlp tardó demasiado buscando".into()))??;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(AppError::YouTube(format!("búsqueda con yt-dlp falló: {}", err.lines().last().unwrap_or("").trim())));
+        }
+        parse_search(&out.stdout)
+    }
+
     /// Ejecuta yt-dlp y devuelve la mejor URL de solo audio para `video_id`.
     pub async fn resolve(&self, video_id: &str) -> AppResult<Resolved> {
         if cfg!(target_os = "android") || cfg!(target_os = "ios") {
@@ -117,6 +144,45 @@ impl YtDlp {
 
         parse_info(video_id, &out.stdout)
     }
+}
+
+#[derive(Deserialize)]
+struct SearchInfo {
+    #[serde(default)]
+    entries: Vec<SearchEntry>,
+}
+
+#[derive(Deserialize)]
+struct SearchEntry {
+    id: String,
+    title: Option<String>,
+    channel: Option<String>,
+    uploader: Option<String>,
+    duration: Option<f64>,
+}
+
+fn parse_search(json: &[u8]) -> AppResult<Vec<Candidate>> {
+    let info: SearchInfo =
+        serde_json::from_slice(json).map_err(|e| AppError::YouTube(format!("JSON de búsqueda inesperado: {e}")))?;
+    Ok(info
+        .entries
+        .into_iter()
+        .filter(|e| e.id.len() == 11)
+        .map(|e| {
+            // Los canales de artista llevan " - Topic": es audio generado por YouTube (equivale a "canción").
+            let channel = e.channel.or(e.uploader).unwrap_or_default();
+            let is_song = channel.ends_with(" - Topic");
+            let artist = channel.trim_end_matches(" - Topic").to_owned();
+            Candidate {
+                cover_url: Some(format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", e.id)),
+                video_id: e.id,
+                title: e.title.unwrap_or_default(),
+                artists: if artist.is_empty() { vec![] } else { vec![artist] },
+                duration_ms: e.duration.map(|d| (d * 1000.0) as u64),
+                is_song,
+            }
+        })
+        .collect())
 }
 
 fn parse_info(video_id: &str, json: &[u8]) -> AppResult<Resolved> {
@@ -195,6 +261,20 @@ fn dev_binary() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_flat_search() {
+        let json = br#"{"entries":[
+            {"id":"abcdefghijk","title":"Song","channel":"Band - Topic","duration":200.5},
+            {"id":"short","title":"x"},
+            {"id":"lmnopqrstuv","title":"Clip","uploader":"VEVO","duration":null}]}"#;
+        let c = parse_search(json).unwrap();
+        assert_eq!(c.len(), 2);
+        assert!(c[0].is_song);
+        assert_eq!(c[0].artists, vec!["Band"]);
+        assert_eq!(c[0].duration_ms, Some(200_500));
+        assert!(!c[1].is_song);
+    }
 
     #[test]
     fn parses_ytdlp_json() {

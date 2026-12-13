@@ -1,5 +1,6 @@
 pub mod audio_proxy;
 pub mod commands;
+pub mod covers;
 pub mod cover_proxy;
 pub mod db;
 pub mod error;
@@ -22,11 +23,15 @@ pub struct AppState {
     pub ytdlp: ytdlp::YtDlp,
     /// Un candado por video_id: evita resolver la misma URL varias veces en paralelo.
     resolve_locks: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Estado del relleno de carátulas en segundo plano.
+    pub covers: covers::Jobs,
+    /// Primeros trozos de audio de las pistas precargadas.
+    pub audio_warm: audio_proxy::Warm,
 }
 
 impl AppState {
     pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp) -> Self {
-        Self { db, http, ytm, ytdlp, resolve_locks: Default::default() }
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default() }
     }
 
     pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -73,6 +78,10 @@ pub fn run() {
             commands::remove_playlist_track,
             commands::move_playlist_track,
             commands::ensure_liked_playlist,
+            commands::start_cover_fill,
+            commands::warm_audio,
+            commands::match_alternatives,
+            commands::set_match,
             commands::export_backup,
             commands::import_backup,
         ])

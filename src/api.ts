@@ -97,6 +97,10 @@ export const api = {
   prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),
   prepareVideo: (videoId: string, coverUrl: string | null) =>
     invoke<PreparedTrack>("prepare_video", { videoId, coverUrl }),
+  matchAlternatives: (trackId: number) => invoke<YtTrack[]>("match_alternatives", { trackId }),
+  setMatch: (trackId: number, track: YtTrack) => invoke<void>("set_match", { trackId, track }),
+  warmAudio: (videoId: string) => invoke<void>("warm_audio", { videoId }),
+  startCoverFill: (playlistId: number) => invoke<void>("start_cover_fill", { playlistId }),
   exportBackup: () => invoke<string>("export_backup"),
   importBackup: (json: string) => invoke<{ playlists: number; tracks: number }>("import_backup", { json }),
   ensureLiked: () => invoke<PlaylistSummary>("ensure_liked_playlist"),

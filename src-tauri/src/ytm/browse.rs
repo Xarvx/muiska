@@ -7,7 +7,7 @@ use serde::Serialize;
 use super::{YtMusic, upscale_thumbnail, yt_err};
 use crate::error::{AppError, AppResult};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtTrack {
     pub video_id: String,

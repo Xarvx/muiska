@@ -17,8 +17,9 @@ import {
   type YtPlaylist,
 } from "./api";
 import { tintFromCover } from "./accent";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { openMenu, type MenuAnchor, type MenuItem } from "./menu";
+import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -90,6 +91,7 @@ let detailTracks: TrackRow[] = [];
 let detailCtx: QueueContext | null = null;
 /** Playlist de la biblioteca que muestra el detalle (null si es álbum/artista de YTM). */
 let detailPlaylist: PlaylistSummary | null = null;
+let statsBase = "";
 const isLocal = (p: PlaylistSummary | null) => p?.source === "local";
 const isLikedPl = (p: PlaylistSummary | null) => p?.sourceId === "liked";
 /** Nombre mostrado: «Me gusta» lleva un corazón. */
@@ -267,6 +269,8 @@ async function selectPlaylist(id: number) {
     albums: [],
     playlist: p,
   });
+  // Las listas importadas no traen carátula por pista: se completan en segundo plano.
+  if (rows.some((r) => !r.coverUrl)) void api.startCoverFill(p.id).catch(() => {});
 }
 
 interface DetailData {
@@ -292,6 +296,7 @@ function openDetail(d: DetailData) {
   els.cover.src = coverSrc(d.cover);
   els.owner.textContent = d.kicker;
   els.title.textContent = d.title;
+  statsBase = d.stats;
   els.stats.textContent = d.stats;
   els.albumsBlock.hidden = d.albums.length === 0;
   els.albums.replaceChildren(...d.albums.map(albumCard));
@@ -459,10 +464,43 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
     { separator: true },
     { label: "Añadir a una playlist…", run: () => openMenu(addItems([t]), at) },
   ];
+  if (t.id > 0) {
+    items.push({ label: "Elegir otra versión…", run: () => void pickVersion(t, at) });
+  }
   if (o.removeIndex != null) {
     items.push({ separator: true }, { label: "Quitar de la playlist", danger: true, run: () => void removeFromPlaylist(o.removeIndex!) });
   }
   return items;
+}
+
+/// Corrección manual: si la versión de YouTube Music no es la buena, se elige otra de la búsqueda.
+async function pickVersion(t: TrackRow, at: MenuAnchor) {
+  openMenu([{ title: true, label: "Buscando versiones…" }], at);
+  try {
+    const alts = await api.matchAlternatives(t.id);
+    if (!alts.length) return openMenu([{ title: true, label: "Sin resultados" }], at);
+    const items: MenuItem[] = [{ title: true, label: `Versión de «${t.title}»` }];
+    for (const a of alts.slice(0, 10)) {
+      const current = a.videoId === t.videoId;
+      items.push({
+        label: `${current ? "✓ " : ""}${a.title} — ${a.artists}`,
+        hint: mmss(a.durationMs / 1000),
+        run: () =>
+          void api
+            .setMatch(t.id, a)
+            .then(() => {
+              t.videoId = a.videoId;
+              if (a.coverUrl && !t.coverUrl) t.coverUrl = a.coverUrl;
+              toast("Versión elegida; suena la próxima vez que la reproduzcas", "ok");
+            })
+            .catch((err) => toast(errMessage(err))),
+      });
+    }
+    openMenu(items, at);
+  } catch (err) {
+    closeMenu();
+    toast(errMessage(err));
+  }
 }
 
 async function playPlaylist(p: PlaylistSummary) {
@@ -593,7 +631,8 @@ async function reloadDetail(focusIndex?: number) {
   const p = playlists.find((x) => x.id === id);
   if (p) {
     detailPlaylist = p;
-    els.stats.textContent = `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`;
+    statsBase = `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`;
+    els.stats.textContent = statsBase;
   }
   renderTracks();
   markCurrent();
@@ -1277,4 +1316,31 @@ backupFile.addEventListener("change", async () => {
   } catch (err) {
     backupStatus(errMessage(err), "error");
   }
+});
+
+// ---------- Carátulas en segundo plano ----------
+let coverRefreshTimer = 0;
+async function patchCovers() {
+  const pl = detailPlaylist;
+  if (!pl) return;
+  const rows = await api.playlistTracks(pl.id);
+  if (detailPlaylist?.id !== pl.id) return;
+  rows.forEach((r, i) => {
+    const cur = detailTracks[i];
+    if (!cur || cur.id !== r.id || !r.coverUrl || cur.coverUrl) return;
+    cur.coverUrl = r.coverUrl;
+    const img = els.tracks.querySelector<HTMLImageElement>(`.trk[data-index="${i}"] .trk__cover`);
+    if (img) img.src = coverSrc(r.coverUrl);
+  });
+}
+void listen<{ playlistId: number; done: number; total: number; finished: boolean }>("covers-progress", (e) => {
+  const { playlistId, done, total, finished } = e.payload;
+  if (detailPlaylist?.id !== playlistId) {
+    if (finished) void refresh();
+    return;
+  }
+  els.stats.textContent = finished ? statsBase : `${statsBase} · CARÁTULAS ${done}/${total}`;
+  clearTimeout(coverRefreshTimer);
+  coverRefreshTimer = window.setTimeout(() => void patchCovers(), finished ? 0 : 400);
+  if (finished) void refresh(); // la portada de la playlist puede haber cambiado
 });

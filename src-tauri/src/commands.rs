@@ -133,3 +133,44 @@ pub async fn import_backup(state: State<'_, AppState>, json: String) -> AppResul
         .map_err(|_| crate::error::AppError::Other("El archivo no es un respaldo válido de Muiska".into()))?;
     db::import_backup(&state.db, &b).await
 }
+
+/// Rellena en segundo plano las carátulas que falten en la playlist (emite `covers-progress`).
+#[tauri::command]
+pub fn start_cover_fill(app: tauri::AppHandle, playlist_id: i64) {
+    crate::covers::start(&app, playlist_id);
+}
+
+/// Descarga de antemano el primer trozo de audio (pista precargada). Los fallos se ignoran.
+#[tauri::command]
+pub async fn warm_audio(state: State<'_, AppState>, video_id: String) -> AppResult<()> {
+    crate::audio_proxy::warm(&state, &video_id).await
+}
+
+/// Versiones de YouTube Music que podrían ser la pista `track_id` (para elegir a mano).
+#[tauri::command]
+pub async fn match_alternatives(state: State<'_, AppState>, track_id: i64) -> AppResult<Vec<crate::ytm::browse::YtTrack>> {
+    let info = db::track_info(&state.db, track_id).await?;
+    let wanted = crate::ytm::matching::Wanted { title: &info.title, artists: &info.artists, duration_ms: info.duration_ms.max(0) as u64 };
+    let q = crate::ytm::matching::search_query(&wanted);
+    Ok(state.ytm.search_all(&q).await?.tracks)
+}
+
+/// Fija a mano la versión de YouTube Music de una pista (no se vuelve a re-emparejar sola).
+#[tauri::command]
+pub async fn set_match(state: State<'_, AppState>, track_id: i64, track: crate::ytm::browse::YtTrack) -> AppResult<()> {
+    let m = db::YtMatch {
+        track_id,
+        video_id: track.video_id,
+        matched_title: Some(track.title),
+        matched_artist: Some(track.artists),
+        duration_ms: Some(track.duration_ms),
+        score: Some(1.0),
+        manual: true,
+        cover_url: track.cover_url.clone(),
+    };
+    db::save_match(&state.db, &m).await?;
+    if let Some(url) = track.cover_url {
+        db::set_track_cover_if_missing(&state.db, track_id, &url).await?;
+    }
+    Ok(())
+}

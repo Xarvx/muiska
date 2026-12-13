@@ -28,7 +28,7 @@ pub async fn ensure_match(state: &AppState, track_id: i64) -> AppResult<YtMatch>
     let wanted = Wanted { title: &info.title, artists: &info.artists, duration_ms: info.duration_ms.max(0) as u64 };
     let m = state
         .ytm
-        .find_match(track_id, &wanted)
+        .find_match(track_id, &wanted, &state.ytdlp)
         .await?
         .ok_or_else(|| AppError::NoMatch(format!("{} — {}", info.title, info.artists)))?;
     db::save_match(&state.db, &m).await?;

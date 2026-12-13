@@ -83,6 +83,21 @@ pub fn best<'c>(w: &Wanted<'_>, candidates: &'c [Candidate]) -> Option<(&'c Cand
         })
 }
 
+/// En YouTube "normal" los títulos suelen ser "Artista - Canción (Official Audio)" y el canal es
+/// otro (VEVO, un subidor): si el título empieza por un artista buscado, se separa para que la
+/// puntuación compare solo la canción y se acredita al artista.
+pub fn split_uploader_title(w: &Wanted<'_>, cands: &mut [Candidate]) {
+    let wanted = split_artists_raw(w.artists);
+    for c in cands {
+        let Some((head, tail)) = c.title.split_once(" - ") else { continue };
+        let head = head.trim();
+        if wanted.iter().any(|a| a.eq_ignore_ascii_case(head)) {
+            c.artists = vec![head.to_owned()];
+            c.title = tail.trim().to_owned();
+        }
+    }
+}
+
 /// Construye la consulta de búsqueda: título limpio + artista principal.
 pub fn search_query(w: &Wanted<'_>) -> String {
     let title = strip_noise(w.title);

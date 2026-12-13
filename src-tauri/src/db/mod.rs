@@ -7,7 +7,7 @@ mod playlists;
 
 pub use media::{
     CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream,
-    set_track_cover_if_missing, track_info,
+    set_track_cover_if_missing, track_info, tracks_without_cover,
 };
 pub use backup::{Backup, ImportSummary, export as export_backup, import as import_backup};
 pub use local::{

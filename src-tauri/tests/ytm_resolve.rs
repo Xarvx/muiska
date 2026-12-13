@@ -4,7 +4,7 @@
 use muiska_lib::spotify;
 use muiska_lib::ytdlp::YtDlp;
 use muiska_lib::ytm::YtMusic;
-use muiska_lib::ytm::matching::Wanted;
+use muiska_lib::ytm::matching::{self, Wanted};
 
 #[tokio::test]
 #[ignore = "requiere red"]
@@ -22,7 +22,7 @@ async fn finds_and_streams_known_tracks() {
 
     for (i, (title, artists, duration_ms)) in cases.into_iter().enumerate() {
         let w = Wanted { title, artists, duration_ms };
-        let m = ytm.find_match(i as i64, &w).await.unwrap().expect("debería encontrar coincidencia");
+        let m = ytm.find_match(i as i64, &w, &ytdlp).await.unwrap().expect("debería encontrar coincidencia");
         println!(
             "{title} → {} «{}» {:?} score={:.2}",
             m.video_id,
@@ -70,11 +70,12 @@ async fn matches_users_playlist_sample() {
     let http = spotify::http_client().unwrap();
     let pl = spotify::fetch_playlist(&http, &url).await.unwrap();
     let ytm = YtMusic::new(None).unwrap();
+    let ytdlp = YtDlp::locate(None);
 
     let mut found = 0;
     for (i, t) in pl.tracks.iter().take(take).enumerate() {
         let w = Wanted { title: &t.title, artists: &t.artists, duration_ms: t.duration_ms };
-        match ytm.find_match(i as i64, &w).await.unwrap() {
+        match ytm.find_match(i as i64, &w, &ytdlp).await.unwrap() {
             Some(m) => {
                 found += 1;
                 println!(
@@ -116,4 +117,20 @@ async fn search_and_open_collections() {
 
     let pl = ytm.open_playlist(&r.playlists[0].id).await.unwrap();
     assert!(!pl.tracks.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requiere red"]
+async fn ytdlp_search_fallback_finds_a_match() {
+    let ytdlp = YtDlp::locate(None);
+    let artists = "Daft Punk";
+    let w = Wanted { title: "Get Lucky", artists, duration_ms: 369_000 };
+    let q = matching::search_query(&w);
+    let mut c = ytdlp.search(&q, 8).await.expect("búsqueda con yt-dlp");
+    matching::split_uploader_title(&w, &mut c);
+    assert!(!c.is_empty());
+    for x in &c { println!("  cand: {} | {:?} | song={} | {:?}", x.title, x.artists, x.is_song, x.duration_ms); }
+    let (best, score) = matching::best(&w, &c).expect("alguna coincidencia");
+    println!("{} — {:?} ({score:.2}) {}", best.title, best.artists, best.video_id);
+    assert!(score >= 0.5);
 }

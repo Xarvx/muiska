@@ -5,12 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Muiska</title>
+    <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
     <div class="app">
       <header class="titlebar" id="titlebar" data-tauri-drag-region hidden>
-        <span class="titlebar__mark" data-tauri-drag-region>M</span>
+        <img class="titlebar__mark" src="/icon.png" alt="" width="20" height="20" draggable="false" data-tauri-drag-region />
         <span class="titlebar__title meta" id="titlebar-title" data-tauri-drag-region>MUISKA</span>
         <div class="wc" role="group" aria-label="Ventana">
           <button type="button" class="wc__btn" id="wc-min" aria-label="Minimizar">

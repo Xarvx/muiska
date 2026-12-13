@@ -28,7 +28,12 @@ type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
 const prepare = (t: TrackRow) =>
   t.id < 0 && t.videoId ? api.prepareVideo(t.videoId, t.coverUrl) : api.prepareTrack(t.id);
 
-const VOLUME_KEY = "muiska.volume";
+/// v2: el valor guardado es la posición del control (0..1), no la ganancia lineal.
+const VOLUME_KEY = "muiska.volume.v2";
+const DEFAULT_VOLUME = 0.5;
+/** La amplitud lineal de <audio> no se parece a cómo oímos: con una curva cuadrática
+ *  el tramo bajo del control tiene pasos finos y el máximo sigue siendo 1. */
+const gain = (level: number) => level * level;
 const SHUFFLE_KEY = "muiska.shuffle";
 const REPEAT_KEY = "muiska.repeat";
 
@@ -50,6 +55,8 @@ export class Player {
   /** Orden original de la lista de origen más lo añadido a mano. */
   private base: TrackRow[] = [];
   private shuffleOn = localStorage.getItem(SHUFFLE_KEY) === "1";
+  /** Posición del control de volumen (0..1). */
+  private level = DEFAULT_VOLUME;
   private repeatMode: RepeatMode = (localStorage.getItem(REPEAT_KEY) as RepeatMode) || "off";
   private index = -1;
   private context: QueueContext | null = null;
@@ -65,7 +72,9 @@ export class Player {
 
   constructor() {
     this.audio.preload = "auto";
-    this.audio.volume = Number(localStorage.getItem(VOLUME_KEY) ?? 0.8);
+    const saved = Number(localStorage.getItem(VOLUME_KEY));
+    this.level = localStorage.getItem(VOLUME_KEY) !== null && Number.isFinite(saved) ? Math.min(1, Math.max(0, saved)) : DEFAULT_VOLUME;
+    this.audio.volume = gain(this.level);
 
     this.audio.addEventListener("timeupdate", () => this.emitTime());
     this.audio.addEventListener("progress", () => this.emitTime());
@@ -122,7 +131,7 @@ export class Player {
     return !this.audio.paused;
   }
   get volume() {
-    return this.audio.volume;
+    return this.level;
   }
 
   // ---------- Eventos ----------
@@ -334,6 +343,8 @@ export class Player {
         t.videoId = p.videoId;
         t.matchScore = p.score;
         if (p.coverUrl) t.coverUrl = p.coverUrl;
+        // Deja descargado el primer trozo: al llegar a esta pista suena al instante.
+        return api.warmAudio(p.videoId);
       })
       .catch(() => {
         /* se reintentará al llegar a ella */
@@ -384,8 +395,9 @@ export class Player {
     this.emitTime();
   }
   setVolume(v: number) {
-    this.audio.volume = Math.min(1, Math.max(0, v));
-    localStorage.setItem(VOLUME_KEY, String(this.audio.volume));
+    this.level = Math.min(1, Math.max(0, v));
+    this.audio.volume = gain(this.level);
+    localStorage.setItem(VOLUME_KEY, String(this.level));
   }
 
   // ---------- Integración con el SO ----------
