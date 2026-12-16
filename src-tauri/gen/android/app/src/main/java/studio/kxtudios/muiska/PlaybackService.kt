@@ -30,10 +30,20 @@ class PlaybackService : MediaSessionService() {
 
       override fun isCommandAvailable(command: Int): Boolean = command in extra || super.isCommandAvailable(command)
 
-      override fun seekToNext() = NativePlayer.remote("next")
-      override fun seekToNextMediaItem() = NativePlayer.remote("next")
-      override fun seekToPrevious() = NativePlayer.remote("prev")
-      override fun seekToPreviousMediaItem() = NativePlayer.remote("prev")
+      // Si la siguiente ya está en la lista, se pasa aquí mismo (funciona aunque la UI esté
+      // congelada); si no, decide la cola de la UI.
+      override fun seekToNext() = next()
+      override fun seekToNextMediaItem() = next()
+      override fun seekToPrevious() = prev()
+      override fun seekToPreviousMediaItem() = prev()
+
+      private fun next() {
+        if (wrappedPlayer.hasNextMediaItem()) wrappedPlayer.seekToNextMediaItem() else NativePlayer.remote("next")
+      }
+
+      private fun prev() {
+        if (wrappedPlayer.currentPosition > 3000) wrappedPlayer.seekTo(0) else NativePlayer.remote("prev")
+      }
     }
     val open = PendingIntent.getActivity(
       this,

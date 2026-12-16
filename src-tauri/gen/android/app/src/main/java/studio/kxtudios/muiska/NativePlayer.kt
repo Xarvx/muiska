@@ -84,6 +84,19 @@ object NativePlayer {
       }
       override fun onPlaybackStateChanged(state: Int) = emitState()
       override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = emitState()
+      // La siguiente pista ya estaba en la lista: ExoPlayer pasa a ella sin esperar a la UI
+      // (que puede estar congelada en segundo plano) y luego se lo cuenta.
+      override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+        if (item == null) return
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) return
+        sink?.invoke(JSONObject().put("type", "advanced").put("token", item.mediaId))
+        // Las anteriores ya no hacen falta: la lista queda en «actual (+ siguiente)».
+        main.post {
+          val p = exo ?: return@post
+          if (p.currentMediaItemIndex > 0) p.removeMediaItems(0, p.currentMediaItemIndex)
+        }
+      }
+
       override fun onPlayerError(error: PlaybackException) {
         var cause: Throwable? = error
         var http = 0
@@ -146,15 +159,29 @@ object NativePlayer {
     // El servicio da la notificación y mantiene vivo el proceso con la pantalla apagada.
     context.startService(Intent(context, PlaybackService::class.java))
     val p = get(context)
-    p.setMediaItem(MediaItem.Builder().setUri(url).setMediaMetadata(meta).build(), startMs)
+    p.setMediaItem(MediaItem.Builder().setMediaId("current").setUri(url).setMediaMetadata(meta).build(), startMs)
     p.prepare()
     p.playWhenReady = play
+  }
+
+  /**
+   * Deja preparada la siguiente pista (o ninguna) detrás de la actual. Con `repeatOne`
+   * la actual se repite sola.
+   */
+  fun setNext(token: String?, url: String?, meta: MediaMetadata?, repeatOne: Boolean) {
+    val p = exo ?: return
+    val cur = p.currentMediaItemIndex
+    if (p.mediaItemCount > cur + 1) p.removeMediaItems(cur + 1, p.mediaItemCount)
+    if (token != null && url != null && meta != null && p.mediaItemCount > 0) {
+      p.addMediaItem(MediaItem.Builder().setMediaId(token).setUri(url).setMediaMetadata(meta).build())
+    }
+    p.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
   }
 
   fun updateMetadata(meta: MediaMetadata) {
     val p = exo ?: return
     val item = p.currentMediaItem ?: return
-    p.replaceMediaItem(0, item.buildUpon().setMediaMetadata(meta).build())
+    p.replaceMediaItem(p.currentMediaItemIndex, item.buildUpon().setMediaMetadata(meta).build())
   }
 
   fun player(): ExoPlayer? = exo

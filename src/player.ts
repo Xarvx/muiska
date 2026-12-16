@@ -124,7 +124,10 @@ export class Player {
     });
 
     const nat = this.nativeAudio;
-    if (nat) nat.onRemote = (a) => void (a === "next" ? this.next() : this.prev());
+    if (nat) {
+      nat.onRemote = (a) => void (a === "next" ? this.next() : this.prev());
+      nat.onAdvance = (token) => this.adoptNativeAdvance(token);
+    }
     else this.setupMediaSession();
   }
 
@@ -254,6 +257,7 @@ export class Player {
     this.repeatMode = this.repeatMode === "off" ? "all" : this.repeatMode === "all" ? "one" : "off";
     localStorage.setItem(REPEAT_KEY, this.repeatMode);
     this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
+    this.syncNativeNext();
     return this.repeatMode;
   }
 
@@ -292,6 +296,66 @@ export class Player {
 
   private emitQueue() {
     this.emit("queueChange", { queue: this.queue, index: this.index });
+    if (!this.loading) this.syncNativeNext();
+  }
+
+  // ---------- Android: siguiente pista en el reproductor nativo ----------
+  /** Lo que se dejó preparado en ExoPlayer detrás de la pista actual. */
+  private nativeNext: { token: string; index: number; track: TrackRow; prepared: PreparedTrack } | null = null;
+  private nextReq = 0;
+
+  /** Índice que sonará al acabar la actual, o -1. */
+  private upcomingIndex(): number {
+    if (this.repeatMode === "one" || this.index < 0) return -1;
+    if (this.index < this.queue.length - 1) return this.index + 1;
+    return this.repeatMode === "all" && this.queue.length > 1 ? 0 : -1;
+  }
+
+  private syncNativeNext() {
+    const nat = this.nativeAudio;
+    if (!nat || !this.current) return;
+    const req = ++this.nextReq;
+    const i = this.upcomingIndex();
+    const t = this.queue[i];
+    if (!t) {
+      this.nativeNext = null;
+      void nat.setNext(null, this.repeatMode === "one");
+      return;
+    }
+    const gen = this.generation;
+    prepare(t)
+      .then((p) => {
+        if (req !== this.nextReq || gen !== this.generation || this.queue[i] !== t || !p.streamUrl) return;
+        t.videoId = p.videoId;
+        t.matchScore = p.score;
+        if (p.coverUrl) t.coverUrl = p.coverUrl;
+        const token = `${gen}:${i}:${t.id}`;
+        this.nativeNext = { token, index: i, track: t, prepared: p };
+        const art = t.coverUrl ?? this.context?.coverUrl ?? null;
+        void nat.setNext(
+          { token, url: p.streamUrl, meta: { title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art } },
+          false,
+        );
+      })
+      .catch(() => {
+        /* sin siguiente preparada: la UI la cargará al acabar la actual */
+      });
+  }
+
+  /** ExoPlayer ya está tocando la siguiente: ponerse al día sin volver a cargarla. */
+  private adoptNativeAdvance(token: string) {
+    const n = this.nativeNext;
+    this.nativeNext = null;
+    if (!n || n.token !== token) return;
+    this.ghost = null;
+    ++this.generation;
+    this.index = this.queue[n.index] === n.track ? n.index : Math.max(0, this.queue.indexOf(n.track));
+    this.consecutiveFailures = 0;
+    this.emit("trackChange", { track: n.track, index: this.index, context: this.context });
+    this.emit("streamInfo", n.prepared);
+    this.emitQueue();
+    this.emitState();
+    this.prefetch(this.index + 1);
   }
 
   private async onEnded() {
@@ -309,6 +373,7 @@ export class Player {
     this.ghost = null;
     const gen = ++this.generation;
     this.index = index;
+    this.nativeNext = null;
     this.audio.pause();
     this.setLoading(true);
     this.emit("trackChange", { track, index, context: this.context });
@@ -331,6 +396,10 @@ export class Player {
         this.audio.src = streamUrl(prepared.videoId);
       }
       await this.audio.play();
+      if (gen === this.generation) {
+        this.setLoading(false);
+        this.syncNativeNext();
+      }
       // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
       this.prefetch(index + 1);
       window.setTimeout(() => gen === this.generation && this.prefetch(index + 2), 2500);

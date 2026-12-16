@@ -40,7 +40,8 @@ interface StateEvent {
 type NativeEvent =
   | StateEvent
   | { type: "error"; http: number; message: string }
-  | { type: "remote"; action: "next" | "prev" };
+  | { type: "remote"; action: "next" | "prev" }
+  | { type: "advanced"; token: string };
 
 export const native = (cmd: string, args: Record<string, unknown> = {}) => invoke("native_call", { cmd, args });
 
@@ -51,6 +52,9 @@ export class NativeAudio extends EventTarget implements AudioLike {
   error: { code: number } | null = null;
   /** «Siguiente»/«anterior» desde la notificación o los auriculares. */
   onRemote: ((action: "next" | "prev") => void) | null = null;
+  /** ExoPlayer pasó por su cuenta a la siguiente pista ya preparada (`token` de `setNext`). */
+  onAdvance: ((token: string) => void) | null = null;
+  private nextUrl: string | null = null;
 
   private url = "";
   private meta: TrackMeta = { title: "", artist: "", album: "", artwork: null };
@@ -74,6 +78,15 @@ export class NativeAudio extends EventTarget implements AudioLike {
 
   private onNative(e: NativeEvent) {
     if (e.type === "remote") return this.onRemote?.(e.action);
+    if (e.type === "advanced") {
+      if (this.nextUrl) this.url = this.nextUrl;
+      this.nextUrl = null;
+      this.pos = 0;
+      this.dur = NaN;
+      this.ended = false;
+      this.error = null;
+      return this.onAdvance?.(e.token);
+    }
     if (e.type === "error") {
       this.lastHttp = e.http;
       // 2 = red (incluye 403 de googlevideo), 4 = formato/fuente.
@@ -120,6 +133,16 @@ export class NativeAudio extends EventTarget implements AudioLike {
     this.pendingLoad = true;
   }
   private pendingLoad = false;
+
+  /**
+   * Deja la siguiente pista en la lista del reproductor nativo (o ninguna): así avanza
+   * sola aunque Android congele el WebView en segundo plano.
+   */
+  setNext(next: { token: string; url: string; meta: TrackMeta } | null, repeatOne: boolean) {
+    this.nextUrl = next?.url ?? null;
+    const args = next ? { token: next.token, url: next.url, ...next.meta, repeatOne } : { repeatOne };
+    return native("next", args).catch(() => {});
+  }
 
   /** Datos para la notificación / pantalla de bloqueo. */
   setMeta(meta: TrackMeta) {

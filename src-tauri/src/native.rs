@@ -11,7 +11,7 @@ use crate::error::{AppError, AppResult};
 use crate::ytdlp::Resolved;
 
 /// Comandos del plugin que el frontend puede usar (el resto se rechaza).
-const ALLOWED: &[&str] = &["load", "play", "pause", "seek", "volume", "stop", "bars", "metadata"];
+const ALLOWED: &[&str] = &["load", "next", "play", "pause", "seek", "volume", "stop", "bars", "metadata"];
 
 #[cfg(target_os = "android")]
 mod imp {

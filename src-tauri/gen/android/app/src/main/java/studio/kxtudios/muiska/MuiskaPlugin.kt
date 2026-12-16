@@ -55,6 +55,19 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** Siguiente pista ya resuelta (o ninguna) para que ExoPlayer avance solo. */
+  @Command
+  fun next(invoke: Invoke) {
+    val token = invoke.str("token")
+    val url = invoke.str("url")
+    val meta = if (url != null) NativePlayer.metadata(invoke.str("title"), invoke.str("artist"), invoke.str("album"), invoke.str("artwork")) else null
+    val repeatOne = invoke.getArgs().optBoolean("repeatOne", false)
+    NativePlayer.runOnMain {
+      NativePlayer.setNext(token, url, meta, repeatOne)
+      invoke.resolve()
+    }
+  }
+
   @Command
   fun metadata(invoke: Invoke) {
     val meta = NativePlayer.metadata(invoke.str("title"), invoke.str("artist"), invoke.str("album"), invoke.str("artwork"))
