@@ -40,9 +40,16 @@ impl YtMusic {
     /// Busca la pista y devuelve la mejor coincidencia, si supera el umbral.
     /// Primero en "canciones" (audio oficial); si no convence, en "videos".
     /// Si rustypipe falla (p. ej. YouTube cambió algo), `fallback` busca con yt-dlp.
-    pub async fn find_match(&self, track_id: i64, w: &Wanted<'_>, fallback: &crate::ytdlp::YtDlp) -> AppResult<Option<YtMatch>> {
+    /// `exclude`: videos que ya se sabe que no sirven (p. ej. borrados).
+    pub async fn find_match(
+        &self,
+        track_id: i64,
+        w: &Wanted<'_>,
+        fallback: &crate::ytdlp::YtDlp,
+        exclude: &[String],
+    ) -> AppResult<Option<YtMatch>> {
         let q = matching::search_query(w);
-        let candidates = match self.candidates(&q, w).await {
+        let mut candidates = match self.candidates(&q, w).await {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("[ytm] rustypipe falló ({e}); busco con yt-dlp");
@@ -51,6 +58,7 @@ impl YtMusic {
                 c
             }
         };
+        candidates.retain(|c| !exclude.contains(&c.video_id));
         Ok(matching::best(w, &candidates).map(|(c, score)| YtMatch {
             track_id,
             video_id: c.video_id.clone(),

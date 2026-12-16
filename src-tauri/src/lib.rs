@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod media;
 pub mod native;
+pub mod backup_io;
 pub mod spotify;
 pub mod ytdlp;
 pub mod ytm;
@@ -66,6 +67,13 @@ pub fn run() {
             eprintln!("[muiska] yt-dlp: {}", ytdlp.binary().display());
             app.manage(AppState::new(db, http, ytm, ytdlp));
 
+            // Caché de carátulas con tope (las menos usadas se borran primero).
+            let covers = dir.join("covers");
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                let _ = tokio::task::spawn_blocking(move || cover_proxy::prune(&covers, cover_proxy::CACHE_LIMIT)).await;
+            });
+
             // Comprobación diaria de yt-dlp, con retraso para no competir con la primera pista.
             #[cfg(desktop)]
             {
@@ -83,6 +91,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::import_spotify_playlist,
             commands::list_playlists,
+            commands::resync_playlist,
             commands::get_playlist_tracks,
             commands::prepare_track,
             commands::search_ytm,
@@ -106,8 +115,8 @@ pub fn run() {
             commands::ytdlp_update,
             commands::match_alternatives,
             commands::set_match,
-            commands::export_backup,
-            commands::import_backup,
+            commands::save_backup,
+            commands::open_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");

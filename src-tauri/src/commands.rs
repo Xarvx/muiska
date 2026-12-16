@@ -15,6 +15,33 @@ pub async fn import_spotify_playlist(state: State<'_, AppState>, url: String) ->
     db::save_playlist(&state.db, &playlist).await
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResyncResult {
+    pub playlist: PlaylistSummary,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// Vuelve a leer una playlist importada de Spotify. Las coincidencias con YouTube Music de
+/// las pistas que siguen se conservan (van por pista, no por playlist).
+#[tauri::command]
+pub async fn resync_playlist(state: State<'_, AppState>, playlist_id: i64) -> AppResult<ResyncResult> {
+    let (source, source_id) = db::playlist_source(&state.db, playlist_id).await?;
+    if source != "spotify" {
+        return Err(crate::error::AppError::Other("Solo se pueden sincronizar las playlists importadas de Spotify".into()));
+    }
+    let before: std::collections::HashSet<String> = db::playlist_uris(&state.db, playlist_id).await?.into_iter().collect();
+    let fetched = spotify::fetch_playlist(&state.http, &format!("spotify:playlist:{source_id}")).await?;
+    let playlist = db::save_playlist(&state.db, &fetched).await?;
+    let after: std::collections::HashSet<String> = db::playlist_uris(&state.db, playlist.id).await?.into_iter().collect();
+    Ok(ResyncResult {
+        added: after.difference(&before).count(),
+        removed: before.difference(&after).count(),
+        playlist,
+    })
+}
+
 #[tauri::command]
 pub async fn list_playlists(state: State<'_, AppState>) -> AppResult<Vec<PlaylistSummary>> {
     db::list_playlists(&state.db).await
@@ -120,18 +147,31 @@ pub async fn ensure_liked_playlist(state: State<'_, AppState>) -> AppResult<Play
 
 // ---------- Respaldo ----------
 
-/// Devuelve el respaldo como texto JSON; el frontend lo guarda donde el usuario elija.
+/// Guarda un respaldo (biblioteca, historial y los ajustes `app` de la UI) donde el usuario
+/// elija con el diálogo del sistema. Devuelve el nombre del archivo, o `None` si canceló.
 #[tauri::command]
-pub async fn export_backup(state: State<'_, AppState>) -> AppResult<String> {
-    let b = db::export_backup(&state.db).await?;
-    serde_json::to_string_pretty(&b).map_err(|e| crate::error::AppError::Other(e.to_string()))
+pub async fn save_backup(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    app: Option<std::collections::BTreeMap<String, String>>,
+) -> AppResult<Option<String>> {
+    let b = db::export_backup(&state.db, app).await?;
+    let json = serde_json::to_string_pretty(&b).map_err(|e| crate::error::AppError::Other(e.to_string()))?;
+    let name = format!("muiska-respaldo-{}.json", crate::backup_io::today());
+    crate::backup_io::save(&window, &name, json).await
 }
 
+/// Abre un respaldo con el diálogo del sistema y lo restaura. `None` si el usuario canceló.
+/// El resultado trae los ajustes de la UI (`app`) para que el frontend los vuelva a escribir.
 #[tauri::command]
-pub async fn import_backup(state: State<'_, AppState>, json: String) -> AppResult<db::ImportSummary> {
+pub async fn open_backup(window: tauri::WebviewWindow, state: State<'_, AppState>) -> AppResult<Option<db::ImportSummary>> {
+    let Some(json) = crate::backup_io::open(&window).await? else { return Ok(None) };
     let b: db::Backup = serde_json::from_str(&json)
         .map_err(|_| crate::error::AppError::Other("El archivo no es un respaldo válido de Muiska".into()))?;
-    db::import_backup(&state.db, &b).await
+    let app = db::clean_backup_app(b.app.clone())?;
+    let mut sum = db::import_backup(&state.db, &b).await?;
+    sum.app = app;
+    Ok(Some(sum))
 }
 
 /// Rellena en segundo plano las carátulas que falten en la playlist (emite `covers-progress`).

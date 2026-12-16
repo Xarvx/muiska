@@ -1,8 +1,13 @@
 package studio.kxtudios.muiska
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.webkit.WebView
+import androidx.activity.result.ActivityResult
 import androidx.core.view.WindowCompat
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -30,12 +35,96 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
 
   private fun Invoke.str(key: String): String? = getArgs().optString(key).takeIf { getArgs().has(key) && it.isNotEmpty() }
 
+  // ---------- Respaldo: selector de documentos del sistema ----------
+  private var pendingSave: String? = null
+  private var maxOpenBytes: Long = 64L * 1024 * 1024
+
+  /** Pide dónde guardar (`name`) y escribe `content` allí. */
+  @Command
+  fun saveDocument(invoke: Invoke) {
+    val name = invoke.str("name") ?: "muiska-respaldo.json"
+    pendingSave = invoke.str("content") ?: return invoke.reject("falta content")
+    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("application/json")
+      .putExtra(Intent.EXTRA_TITLE, name)
+    startActivityForResult(invoke, intent, "onSaveDocument")
+  }
+
+  @ActivityCallback
+  fun onSaveDocument(invoke: Invoke, result: ActivityResult) {
+    val content = pendingSave
+    pendingSave = null
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null || content == null) return invoke.resolve(cancelled())
+    io.execute {
+      try {
+        activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+        invoke.resolve(JSObject().put("name", displayName(uri)))
+      } catch (e: Exception) {
+        invoke.reject("No se pudo guardar: ${e.message ?: e.javaClass.simpleName}", e)
+      }
+    }
+  }
+
+  /** Pide un archivo y devuelve su texto. */
+  @Command
+  fun openDocument(invoke: Invoke) {
+    maxOpenBytes = invoke.getArgs().optLong("maxBytes", maxOpenBytes)
+    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+      .addCategory(Intent.CATEGORY_OPENABLE)
+      .setType("*/*")
+      .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "application/octet-stream", "text/plain"))
+    startActivityForResult(invoke, intent, "onOpenDocument")
+  }
+
+  @ActivityCallback
+  fun onOpenDocument(invoke: Invoke, result: ActivityResult) {
+    val uri = result.data?.data
+    if (result.resultCode != Activity.RESULT_OK || uri == null) return invoke.resolve(cancelled())
+    io.execute {
+      try {
+        val text = activity.contentResolver.openInputStream(uri)!!.use { input ->
+          val bytes = input.readNBytesCompat(maxOpenBytes + 1)
+          if (bytes.size > maxOpenBytes) throw IllegalStateException("El archivo es demasiado grande")
+          String(bytes, Charsets.UTF_8)
+        }
+        invoke.resolve(JSObject().put("name", displayName(uri)).put("content", text))
+      } catch (e: Exception) {
+        invoke.reject(e.message ?: e.javaClass.simpleName, e)
+      }
+    }
+  }
+
+  private fun cancelled() = JSObject().put("cancelled", true)
+
+  private fun displayName(uri: Uri): String? =
+    activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+      if (c.moveToFirst()) c.getString(0) else null
+    }
+
+  private fun java.io.InputStream.readNBytesCompat(limit: Long): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    var total = 0L
+    while (total < limit) {
+      val n = read(buf, 0, minOf(buf.size.toLong(), limit - total).toInt())
+      if (n < 0) break
+      out.write(buf, 0, n)
+      total += n
+    }
+    return out.toByteArray()
+  }
+
   @Command
   fun resolve(invoke: Invoke) {
     val id = invoke.str("videoId") ?: return invoke.reject("falta videoId")
     io.execute {
       try {
         invoke.resolve(JSObject(YtResolver.resolve(id).toString()))
+      } catch (e: org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) {
+        // Borrado, privado, bloqueado por país o edad: Rust busca otra versión (`VideoGone`).
+        invoke.reject("GONE: ${e.message ?: e.javaClass.simpleName}", e)
       } catch (e: Exception) {
         invoke.reject(e.message ?: e.javaClass.simpleName, e)
       }

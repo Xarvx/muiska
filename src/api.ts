@@ -140,8 +140,13 @@ export const api = {
   profileSummary: (since: number) => invoke<ProfileSummary>("profile_summary", { since }),
   ytdlpStatus: () => invoke<YtDlpStatus>("ytdlp_status"),
   ytdlpUpdate: () => invoke<YtDlpOutcome | null>("ytdlp_update"),
-  exportBackup: () => invoke<string>("export_backup"),
-  importBackup: (json: string) => invoke<{ playlists: number; tracks: number }>("import_backup", { json }),
+  resyncPlaylist: (playlistId: number) =>
+    invoke<{ playlist: PlaylistSummary; added: number; removed: number }>("resync_playlist", { playlistId }),
+  /** Diálogo de guardar del sistema. `null` si el usuario canceló. */
+  saveBackup: (app: Record<string, string>) => invoke<string | null>("save_backup", { app }),
+  /** Diálogo de abrir del sistema + restaurar. `null` si el usuario canceló. */
+  openBackup: () =>
+    invoke<{ playlists: number; tracks: number; plays: number; app?: Record<string, string> } | null>("open_backup"),
   ensureLiked: () => invoke<PlaylistSummary>("ensure_liked_playlist"),
   createPlaylist: (name: string) => invoke<PlaylistSummary>("create_playlist", { name }),
   renamePlaylist: (playlistId: number, name: string) =>

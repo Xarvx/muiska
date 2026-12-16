@@ -19,6 +19,10 @@ pub enum AppError {
     #[error("YouTube: {0}")]
     YouTube(String),
 
+    /// El video ya no se puede reproducir (borrado, privado, bloqueado…): hay que buscar otro.
+    #[error("El video ya no está disponible: {0}")]
+    VideoGone(String),
+
     /// Función que esta plataforma todavía no soporta.
     #[error("{0}")]
     Unsupported(String),
@@ -47,6 +51,7 @@ impl AppError {
             Self::SpotifyFormat(_) => "spotifyFormat",
             Self::NoMatch(_) => "noMatch",
             Self::YouTube(_) => "youtube",
+            Self::VideoGone(_) => "videoGone",
             Self::Unsupported(_) => "unsupported",
             Self::Http(_) => "network",
             Self::Db(_) | Self::Migrate(_) => "database",

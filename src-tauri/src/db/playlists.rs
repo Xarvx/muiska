@@ -52,6 +52,27 @@ pub(super) const SUMMARY_SELECT: &str = "
 
 /// Inserta o actualiza una playlist importada y reemplaza su lista de pistas,
 /// todo en una sola transacción. Re-importar la misma URL es idempotente.
+/// `(source, source_id)` de una playlist.
+pub async fn playlist_source(pool: &SqlitePool, playlist_id: i64) -> AppResult<(String, String)> {
+    sqlx::query_as("SELECT source, source_id FROM playlists WHERE id = ?1")
+        .bind(playlist_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| crate::error::AppError::Other("La playlist ya no existe".into()))
+}
+
+/// Identificadores de las pistas de una playlist, en orden.
+pub async fn playlist_uris(pool: &SqlitePool, playlist_id: i64) -> AppResult<Vec<String>> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT t.spotify_uri FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id
+         WHERE pt.playlist_id = ?1 ORDER BY pt.position",
+    )
+    .bind(playlist_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|r| r.0).collect())
+}
+
 pub async fn save_playlist(pool: &SqlitePool, pl: &SpotifyPlaylist) -> AppResult<PlaylistSummary> {
     let ts = now();
     let mut tx = pool.begin().await?;

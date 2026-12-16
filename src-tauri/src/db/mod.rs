@@ -11,12 +11,12 @@ pub use media::{
     set_track_cover_if_missing, track_info, tracks_without_cover,
 };
 pub use history::{NewPlay, ProfileSummary, profile_summary, record_play};
-pub use backup::{Backup, ImportSummary, export as export_backup, import as import_backup};
+pub use backup::{Backup, ImportSummary, clean_app as clean_backup_app, export as export_backup, import as import_backup};
 pub use local::{
     NewTrack, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_track,
     rename_playlist, ensure_liked,
 };
-pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, save_playlist};
+pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist};
 
 use std::path::Path;
 use std::str::FromStr;

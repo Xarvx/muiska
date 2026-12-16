@@ -31,6 +31,26 @@ pub struct YtDlp {
 }
 
 /// Subconjunto del JSON de `yt-dlp -J`.
+/// Errores de yt-dlp que significan «este video ya no se puede reproducir» (y no un fallo
+/// pasajero ni el aviso anti-bots, que se arreglan solos o actualizando yt-dlp).
+pub(crate) fn is_gone_message(line: &str) -> bool {
+    let l = line.to_lowercase();
+    if l.contains("not a bot") {
+        return false;
+    }
+    [
+        "video unavailable",
+        "private video",
+        "has been removed",
+        "no longer available",
+        "account associated with this video has been terminated",
+        "is not available in your country",
+        "copyright",
+    ]
+    .iter()
+    .any(|p| l.contains(p))
+}
+
 #[derive(Deserialize)]
 struct Info {
     url: Option<String>,
@@ -160,6 +180,9 @@ impl YtDlp {
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
+            if is_gone_message(line) {
+                return Err(AppError::VideoGone(format!("{video_id}: {}", line.trim())));
+            }
             return Err(AppError::YouTube(format!("{video_id}: {}", line.trim())));
         }
 
@@ -299,6 +322,16 @@ fn dev_binary() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn tells_gone_videos_from_temporary_errors() {
+        use super::is_gone_message;
+        assert!(is_gone_message("ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader"));
+        assert!(is_gone_message("ERROR: [youtube] abc: Private video. Sign in if you've been granted access"));
+        assert!(!is_gone_message("ERROR: [youtube] abc: Sign in to confirm you’re not a bot"));
+        assert!(!is_gone_message("ERROR: unable to download webpage: HTTP Error 503"));
+    }
+
     use super::*;
 
     #[test]

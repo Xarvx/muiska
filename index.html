@@ -247,11 +247,10 @@
           </div>
           <div class="block">
             <h2 class="section-title">Respaldo</h2>
-            <p class="setting__hint">Guarda tus playlists, «Me gusta» y coincidencias en un archivo para llevarlas a otro dispositivo.</p>
+            <p class="setting__hint">Guarda tus playlists, «Me gusta», historial, ajustes y perfil en un archivo para llevarlos a otro dispositivo.</p>
             <div class="profile__actions">
               <button type="button" class="btn-ghost btn-ghost--accent" id="backup-export">Exportar respaldo</button>
               <button type="button" class="btn-ghost" id="backup-import">Importar respaldo</button>
-              <input type="file" id="backup-file" accept=".json,.muiska,application/json" hidden />
             </div>
             <p class="meta" id="backup-status" role="status" aria-live="polite"></p>
           </div>
@@ -274,6 +273,7 @@
                 </button>
                 <span class="meta" id="detail-stats"></span>
                 <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>
+                <button type="button" class="btn-ghost" id="detail-sync" hidden title="Volver a leer la playlist de Spotify">↻ Sincronizar</button>
                 <button type="button" class="btn-ghost" id="detail-rename" hidden>Renombrar</button>
                 <button type="button" class="btn-ghost btn-ghost--danger" id="detail-delete" hidden>Eliminar</button>
               </div>

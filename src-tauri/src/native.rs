@@ -38,6 +38,14 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// Llama a un comando del plugin (bloquea un hilo de tokio el tiempo que tarde).
 pub async fn call<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, args: Value) -> AppResult<T> {
+    call_raw(cmd, args).await.map_err(|e| match e {
+        // `YtResolver.kt` marca con «GONE:» los videos que NewPipe da por no disponibles.
+        AppError::Other(m) if m.contains("GONE:") => AppError::VideoGone(m.replace("nativo: ", "").replace("GONE:", "").trim().to_owned()),
+        e => e,
+    })
+}
+
+async fn call_raw<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, args: Value) -> AppResult<T> {
     #[cfg(target_os = "android")]
     {
         let handle = imp::HANDLE.get().ok_or_else(|| AppError::Other("plugin nativo no iniciado".into()))?.clone();

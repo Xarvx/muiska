@@ -1,5 +1,8 @@
-//! Respaldo portable (JSON): playlists, pistas y coincidencias con YouTube Music.
+//! Respaldo portable (JSON): playlists, pistas, coincidencias con YouTube Music, historial
+//! de escuchas y (desde la versión 2) los ajustes y el perfil de la app.
 //! No incluye la caché de URLs de audio (caduca) ni carátulas en disco (se vuelven a bajar).
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
@@ -8,7 +11,11 @@ use super::now;
 use crate::error::{AppError, AppResult};
 
 const FORMAT: &str = "muiska-backup";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const MAX_HISTORY: usize = 1_000_000;
+/// Ajustes/perfil de la UI: solo claves `muiska.*`, y poco tamaño (la imagen de perfil
+/// ya va recortada a 256 px).
+const MAX_APP_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PLAYLISTS: usize = 5_000;
 const MAX_TRACKS: usize = 500_000;
 
@@ -19,6 +26,26 @@ pub struct Backup {
     pub version: u32,
     pub exported_at: i64,
     pub playlists: Vec<BackupPlaylist>,
+    /// Versión 2+. Los respaldos v1 no lo traen.
+    #[serde(default)]
+    pub history: Vec<BackupPlay>,
+    /// Versión 2+: claves de localStorage de la UI (`muiska.*` → valor).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupPlay {
+    /// Identifica la pista de la biblioteca entre bases de datos (el id local no sirve).
+    pub spotify_uri: Option<String>,
+    pub video_id: Option<String>,
+    pub title: String,
+    pub artists: String,
+    pub album: Option<String>,
+    pub cover_url: Option<String>,
+    pub duration_ms: i64,
+    pub played_at: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -31,6 +58,9 @@ pub struct BackupPlaylist {
     pub cover_url: Option<String>,
     #[serde(default)]
     pub maybe_truncated: bool,
+    /// Última sincronización/cambio (v2+). Restaurar no la pone a «ahora».
+    #[serde(default)]
+    pub updated_at: Option<i64>,
     pub tracks: Vec<BackupTrack>,
 }
 
@@ -58,17 +88,32 @@ pub struct BackupTrack {
 pub struct ImportSummary {
     pub playlists: usize,
     pub tracks: usize,
+    pub plays: usize,
+    /// Ajustes/perfil que la UI debe volver a escribir (ya filtrados).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<BTreeMap<String, String>>,
 }
 
-pub async fn export(pool: &SqlitePool) -> AppResult<Backup> {
-    let heads: Vec<(i64, String, String, String, Option<String>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT id, source, source_id, name, owner, cover_url, maybe_truncated FROM playlists ORDER BY id",
+/// Solo pasan claves `muiska.*` y un tamaño razonable.
+pub fn clean_app(app: Option<BTreeMap<String, String>>) -> AppResult<Option<BTreeMap<String, String>>> {
+    let Some(app) = app else { return Ok(None) };
+    let app: BTreeMap<String, String> = app.into_iter().filter(|(k, _)| k.starts_with("muiska.") && k.len() <= 64).collect();
+    let size: usize = app.iter().map(|(k, v)| k.len() + v.len()).sum();
+    if size > MAX_APP_BYTES {
+        return Err(AppError::Other("Los ajustes del respaldo son demasiado grandes".into()));
+    }
+    Ok(Some(app))
+}
+
+pub async fn export(pool: &SqlitePool, app: Option<BTreeMap<String, String>>) -> AppResult<Backup> {
+    let heads: Vec<(i64, String, String, String, Option<String>, Option<String>, bool, i64)> = sqlx::query_as(
+        "SELECT id, source, source_id, name, owner, cover_url, maybe_truncated, updated_at FROM playlists ORDER BY id",
     )
     .fetch_all(pool)
     .await?;
 
     let mut playlists = Vec::with_capacity(heads.len());
-    for (id, source, source_id, name, owner, cover_url, maybe_truncated) in heads {
+    for (id, source, source_id, name, owner, cover_url, maybe_truncated, updated_at) in heads {
         let tracks: Vec<BackupTrack> = sqlx::query_as(
             "SELECT t.spotify_uri, t.title, t.artists, t.album, t.duration_ms, t.explicit, t.cover_url,
                     m.video_id, m.matched_title AS match_title, m.matched_artist AS match_artist,
@@ -82,9 +127,16 @@ pub async fn export(pool: &SqlitePool) -> AppResult<Backup> {
         .bind(id)
         .fetch_all(pool)
         .await?;
-        playlists.push(BackupPlaylist { source, source_id, name, owner, cover_url, maybe_truncated, tracks });
+        playlists.push(BackupPlaylist { source, source_id, name, owner, cover_url, maybe_truncated, updated_at: Some(updated_at), tracks });
     }
-    Ok(Backup { format: FORMAT.into(), version: VERSION, exported_at: now(), playlists })
+    let history: Vec<BackupPlay> = sqlx::query_as(
+        "SELECT t.spotify_uri, h.video_id, h.title, h.artists, h.album, h.cover_url, h.duration_ms, h.played_at
+         FROM play_history h LEFT JOIN tracks t ON t.id = h.track_id
+         ORDER BY h.played_at",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(Backup { format: FORMAT.into(), version: VERSION, exported_at: now(), playlists, history, app: clean_app(app)? })
 }
 
 /// Restaura: las playlists del archivo sustituyen a las que tengan el mismo
@@ -100,7 +152,7 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
         )));
     }
     let total: usize = b.playlists.iter().map(|p| p.tracks.len()).sum();
-    if b.playlists.len() > MAX_PLAYLISTS || total > MAX_TRACKS {
+    if b.playlists.len() > MAX_PLAYLISTS || total > MAX_TRACKS || b.history.len() > MAX_HISTORY {
         return Err(AppError::Other("El respaldo es demasiado grande".into()));
     }
 
@@ -112,7 +164,7 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
         }
         let (pid,): (i64,) = sqlx::query_as(
             "INSERT INTO playlists (source, source_id, name, owner, cover_url, maybe_truncated, imported_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (source, source_id) DO UPDATE SET
                  name = excluded.name, owner = excluded.owner, cover_url = excluded.cover_url,
                  maybe_truncated = excluded.maybe_truncated, updated_at = excluded.updated_at
@@ -125,6 +177,7 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
         .bind(&p.cover_url)
         .bind(p.maybe_truncated)
         .bind(ts)
+        .bind(p.updated_at.filter(|t| *t > 0 && *t <= ts).unwrap_or(ts))
         .fetch_one(&mut *tx)
         .await?;
 
@@ -188,8 +241,33 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
             }
         }
     }
+
+    // Historial: se suma al que ya hay; una escucha idéntica (mismo momento y pista) no se duplica.
+    let mut plays = 0usize;
+    for h in &b.history {
+        if h.title.trim().is_empty() || h.played_at <= 0 {
+            continue;
+        }
+        let r = sqlx::query(
+            "INSERT INTO play_history (track_id, video_id, title, artists, album, cover_url, duration_ms, played_at)
+             SELECT (SELECT id FROM tracks WHERE spotify_uri = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8
+             WHERE NOT EXISTS (SELECT 1 FROM play_history WHERE played_at = ?8 AND title = ?3 AND artists = ?4)",
+        )
+        .bind(&h.spotify_uri)
+        .bind(&h.video_id)
+        .bind(&h.title)
+        .bind(&h.artists)
+        .bind(&h.album)
+        .bind(&h.cover_url)
+        .bind(h.duration_ms.max(0))
+        .bind(h.played_at)
+        .execute(&mut *tx)
+        .await?;
+        plays += r.rows_affected() as usize;
+    }
+
     tx.commit().await?;
-    Ok(ImportSummary { playlists: b.playlists.len(), tracks: total })
+    Ok(ImportSummary { playlists: b.playlists.len(), tracks: total, plays, app: None })
 }
 
 #[cfg(test)]
@@ -216,12 +294,32 @@ mod tests {
         let liked = ensure_liked(&a).await.unwrap();
         add_new_tracks(&a, liked.id, &[nt("bbbbbbbbbbb")]).await.unwrap();
 
-        let json = serde_json::to_string(&export(&a).await.unwrap()).unwrap();
+        crate::db::record_play(
+            &a,
+            &crate::db::NewPlay {
+                track_id: Some(rows_of(&a, pl.id).await[0]),
+                video_id: Some("aaaaaaaaaaa".into()),
+                title: "t-aaaaaaaaaaa".into(),
+                artists: "a".into(),
+                album: None,
+                cover_url: None,
+                duration_ms: 2000,
+            },
+        )
+        .await
+        .unwrap();
+        let mut app = BTreeMap::new();
+        app.insert("muiska.settings".to_string(), "{\"scheme\":\"light\"}".to_string());
+        app.insert("otra.clave".to_string(), "no viaja".to_string());
+
+        let json = serde_json::to_string(&export(&a, Some(app)).await.unwrap()).unwrap();
 
         let b = open_in_memory().await.unwrap();
         let parsed: Backup = serde_json::from_str(&json).unwrap();
+        let app = parsed.app.as_ref().unwrap();
+        assert_eq!(app.keys().collect::<Vec<_>>(), ["muiska.settings"], "solo claves muiska.*");
         let sum = import(&b, &parsed).await.unwrap();
-        assert_eq!((sum.playlists, sum.tracks), (2, 3));
+        assert_eq!((sum.playlists, sum.tracks, sum.plays), (2, 3, 1));
 
         let list = crate::db::list_playlists(&b).await.unwrap();
         assert_eq!(list.len(), 2);
@@ -231,15 +329,29 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["t-aaaaaaaaaaa", "t-bbbbbbbbbbb"]);
         assert_eq!(rows[1].video_id.as_deref(), Some("bbbbbbbbbbb"), "la coincidencia viaja en el respaldo");
 
-        // Importar dos veces es idempotente.
-        import(&b, &parsed).await.unwrap();
+        let (linked,): (Option<i64>,) = sqlx::query_as("SELECT track_id FROM play_history").fetch_one(&b).await.unwrap();
+        assert_eq!(linked, Some(rows[0].id), "la escucha se vuelve a enlazar con su pista");
+
+        // Importar dos veces es idempotente (tampoco duplica el historial).
+        assert_eq!(import(&b, &parsed).await.unwrap().plays, 0);
         assert_eq!(crate::db::list_playlists(&b).await.unwrap().len(), 2);
+    }
+
+    async fn rows_of(db: &SqlitePool, pl: i64) -> Vec<i64> {
+        get_playlist_tracks(db, pl).await.unwrap().into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn reads_version_1_files() {
+        let v1 = r#"{"format":"muiska-backup","version":1,"exportedAt":1,"playlists":[]}"#;
+        let b: Backup = serde_json::from_str(v1).unwrap();
+        assert!(b.history.is_empty() && b.app.is_none());
     }
 
     #[tokio::test]
     async fn rejects_foreign_or_newer_files() {
         let db = open_in_memory().await.unwrap();
-        let mut b = Backup { format: "otra-cosa".into(), version: 1, exported_at: 0, playlists: vec![] };
+        let mut b = Backup { format: "otra-cosa".into(), version: 1, exported_at: 0, playlists: vec![], history: vec![], app: None };
         assert!(import(&db, &b).await.is_err());
         b.format = FORMAT.into();
         b.version = 99;

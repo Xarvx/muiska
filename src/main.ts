@@ -86,6 +86,7 @@ const els = {
   dAdd: $<HTMLButtonElement>("detail-add"),
   dRename: $<HTMLButtonElement>("detail-rename"),
   dDelete: $<HTMLButtonElement>("detail-delete"),
+  dSync: $<HTMLButtonElement>("detail-sync"),
 };
 
 const player = new Player();
@@ -625,7 +626,10 @@ async function selectPlaylist(id: number) {
     kicker: p.owner ? `PLAYLIST · ${p.owner}` : "PLAYLIST",
     title: plName(p),
     cover: p.coverUrl,
-    stats: `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}` + (p.maybeTruncated ? " · LÍMITE EMBED 100" : ""),
+    stats:
+      `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}` +
+      (p.maybeTruncated ? " · LÍMITE EMBED 100" : "") +
+      (p.source === "spotify" ? ` · SINCRONIZADA ${ago(p.updatedAt)}` : ""),
     tracks: rows,
     albums: [],
     playlist: p,
@@ -653,6 +657,8 @@ function openDetail(d: DetailData) {
   els.dAdd.hidden = !!d.playlist && isLocal(d.playlist);
   els.dRename.hidden = !isLocal(detailPlaylist) || isLikedPl(detailPlaylist);
   els.dDelete.hidden = !detailPlaylist || isLikedPl(detailPlaylist);
+  els.dSync.hidden = detailPlaylist?.source !== "spotify";
+  els.dSync.disabled = false;
   resetDelete();
   els.cover.src = coverSrc(d.cover);
   els.cover.classList.toggle("cover--liked", !d.cover && isLikedPl(d.playlist ?? null));
@@ -970,6 +976,7 @@ function sectionMenu(): MenuItem[] {
   } else if (view === "detail" && detailTracks.length) {
     here.push({ label: "Reproducir todo", run: () => playFromSelected(0) });
     if (!isLocal(detailPlaylist)) here.push({ label: "Guardar en una playlist…", run: () => openAddMenu(els.dAdd, detailTracks) });
+    if (detailPlaylist?.source === "spotify") here.push({ label: "Sincronizar con Spotify", run: () => els.dSync.click() });
   }
   return [...here, ...nav].filter((it, i) => !(it.separator && i === 0));
 }
@@ -997,6 +1004,35 @@ document.addEventListener("click", (e) => {
 }, true);
 
 els.dAdd.addEventListener("click", () => openAddMenu(els.dAdd, detailTracks));
+
+/** «HACE 5 MIN», «HACE 3 D»… a partir de segundos Unix. */
+function ago(ts: number): string {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "AHORA";
+  if (s < 3600) return `HACE ${Math.floor(s / 60)} MIN`;
+  if (s < 86400) return `HACE ${Math.floor(s / 3600)} H`;
+  return `HACE ${Math.floor(s / 86400)} D`;
+}
+
+els.dSync.addEventListener("click", async () => {
+  const p = detailPlaylist;
+  if (!p || p.source !== "spotify") return;
+  const label = els.dSync.textContent;
+  els.dSync.disabled = true;
+  els.dSync.textContent = "Sincronizando…";
+  try {
+    const r = await api.resyncPlaylist(p.id);
+    await refresh();
+    if (detailPlaylist?.id === p.id) await selectPlaylist(p.id);
+    const parts = [r.added && `${r.added} nuevas`, r.removed && `${r.removed} quitadas`].filter(Boolean);
+    toast(parts.length ? `«${r.playlist.name}»: ${parts.join(", ")}` : `«${r.playlist.name}» ya estaba al día`, "ok");
+  } catch (err) {
+    toast(errMessage(err));
+  } finally {
+    els.dSync.disabled = false;
+    els.dSync.textContent = label;
+  }
+});
 
 /** Vuelve a pedir las pistas del detalle (tras editar) y mantiene la cola al día. */
 async function reloadDetail(focusIndex?: number) {
@@ -1624,7 +1660,15 @@ document.addEventListener("keydown", (e) => {
 refresh()
   .then(() => loadLiked())
   .then(() => refresh())
-  .then(() => showView(playlists.length ? "home" : "search"))
+  .then(() => {
+    // Tras importar un respaldo con ajustes la UI se recarga: vuelve a Ajustes con el resultado.
+    const msg = sessionStorage.getItem("muiska.backupMsg");
+    sessionStorage.removeItem("muiska.backupMsg");
+    if (msg) {
+      showView("settings");
+      backupStatus(msg, "ok");
+    } else showView(playlists.length ? "home" : "search");
+  })
   .catch((err) => setStatus(errMessage(err), "error"));
 
 // ---------- Barra de título propia (solo escritorio) ----------
@@ -1706,44 +1750,51 @@ const backupStatus = (text: string, tone: "ok" | "error" | "" = "") => {
   n.dataset.tone = tone;
 };
 
+/** Ajustes y perfil de la UI que viajan en el respaldo (claves de localStorage). */
+const BACKUP_KEYS = [
+  "muiska.settings",
+  "muiska.profile.name",
+  "muiska.profile.avatar",
+  "muiska.recent",
+  "muiska.volume.v2",
+  "muiska.shuffle",
+  "muiska.repeat",
+];
+
 $("backup-export").addEventListener("click", async () => {
   try {
-    const json = await api.exportBackup();
-    const name = `muiska-respaldo-${new Date().toISOString().slice(0, 10)}.muiska.json`;
-    const file = new File([json], name, { type: "application/json" });
-    // Móvil: hoja de compartir del sistema (las descargas de blob no funcionan en el WebView de Android).
-    if (/Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) {
-      await navigator.share({ files: [file], title: name });
-    } else {
-      const url = URL.createObjectURL(file);
-      const a = el("a");
-      a.href = url;
-      a.download = name;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const app: Record<string, string> = {};
+    for (const k of BACKUP_KEYS) {
+      const v = localStorage.getItem(k);
+      if (v !== null) app[k] = v;
     }
-    backupStatus(`Respaldo listo: ${name}`, "ok");
+    backupStatus("Elige dónde guardarlo…");
+    const name = await api.saveBackup(app);
+    backupStatus(name ? `Respaldo guardado: ${name}` : "", name ? "ok" : "");
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") return; // el usuario canceló
     backupStatus(errMessage(err), "error");
   }
 });
 
-const backupFile = $<HTMLInputElement>("backup-file");
-$("backup-import").addEventListener("click", () => backupFile.click());
-backupFile.addEventListener("change", async () => {
-  const f = backupFile.files?.[0];
-  backupFile.value = "";
-  if (!f) return;
-  if (f.size > 64 * 1024 * 1024) return backupStatus("El archivo es demasiado grande", "error");
+$("backup-import").addEventListener("click", async () => {
   try {
-    const r = await api.importBackup(await f.text());
+    backupStatus("Elige el respaldo…");
+    const r = await api.openBackup();
+    if (!r) return backupStatus("");
+    const msg = `Restauradas ${r.playlists} playlists (${r.tracks} pistas) y ${r.plays} escuchas`;
+    if (r.app && Object.keys(r.app).length) {
+      // Los ajustes se aplican al arrancar: se escriben y se recarga la interfaz.
+      for (const k of BACKUP_KEYS) {
+        if (k in r.app) localStorage.setItem(k, r.app[k]);
+      }
+      sessionStorage.setItem("muiska.backupMsg", msg);
+      location.reload();
+      return;
+    }
     await refresh();
     await loadLiked();
     void renderProfile();
-    backupStatus(`Restauradas ${r.playlists} playlists (${r.tracks} pistas)`, "ok");
+    backupStatus(msg, "ok");
   } catch (err) {
     backupStatus(errMessage(err), "error");
   }

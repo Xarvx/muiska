@@ -39,11 +39,16 @@ pub async fn ensure_match(state: &AppState, track_id: i64) -> AppResult<YtMatch>
     if let Some(m) = db::get_match(&state.db, track_id).await? {
         return Ok(m);
     }
+    rematch(state, track_id, &[]).await
+}
+
+/// Busca (otra vez) la coincidencia sin los videos de `exclude` y la guarda.
+async fn rematch(state: &AppState, track_id: i64, exclude: &[String]) -> AppResult<YtMatch> {
     let info = db::track_info(&state.db, track_id).await?;
     let wanted = Wanted { title: &info.title, artists: &info.artists, duration_ms: info.duration_ms.max(0) as u64 };
     let m = state
         .ytm
-        .find_match(track_id, &wanted, &state.ytdlp)
+        .find_match(track_id, &wanted, &state.ytdlp, exclude)
         .await?
         .ok_or_else(|| AppError::NoMatch(format!("{} — {}", info.title, info.artists)))?;
     db::save_match(&state.db, &m).await?;
@@ -77,8 +82,23 @@ pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> App
 
 /// Deja una pista lista para sonar: coincidencia + URL en caché + carátula.
 pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<PreparedTrack> {
-    let m = ensure_match(state, track_id).await?;
-    let (s, thumbnail) = ensure_stream(state, &m.video_id, false).await?;
+    let mut m = ensure_match(state, track_id).await?;
+    // Si el video elegido desapareció de YouTube, se busca otro (hasta 2 veces).
+    let mut gone: Vec<String> = Vec::new();
+    let (s, thumbnail) = loop {
+        match ensure_stream(state, &m.video_id, false).await {
+            Ok(r) => break r,
+            Err(AppError::VideoGone(why)) if gone.len() < 2 => {
+                if m.manual {
+                    return Err(AppError::VideoGone(format!("la versión que elegiste ya no existe; elige otra ({why})")));
+                }
+                eprintln!("[media] {why}: busco otra versión");
+                gone.push(m.video_id.clone());
+                m = rematch(state, track_id, &gone).await?;
+            }
+            Err(e) => return Err(e),
+        }
+    };
 
     // Carátula: la de la pista si ya tiene; si no, la del resultado de YTM
     // (cuadrada, del álbum) o, en su defecto, la miniatura del video.

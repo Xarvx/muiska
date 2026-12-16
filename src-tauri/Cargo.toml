@@ -41,6 +41,11 @@ rustypipe = { version = "0.11", default-features = false, features = ["rustls-tl
 [target.'cfg(target_os = "android")'.dependencies]
 rquickjs-sys = { version = "0.9", features = ["bindgen"] }
 
+# Diálogos nativos de guardar/abrir (respaldo). Sin GTK: en Linux usa el portal XDG.
+# En Android lo hace el plugin propio (selector de documentos del sistema).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+
 [profile.release]
 codegen-units = 1
 lto = true
