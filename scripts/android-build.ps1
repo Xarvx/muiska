@@ -42,6 +42,7 @@ foreach ($rustTarget in $clangTriples.Keys) {
     Set-Item "env:$name" "$common --target=$($clangTriples[$rustTarget])"
 }
 
+& (Join-Path $PSScriptRoot "android-icons.ps1")
 if ($TargetDir) { $env:CARGO_TARGET_DIR = $TargetDir; Write-Host "Target dir $TargetDir" }
 Write-Host "SDK $sdk`nNDK $ndk`nTargets $($Targets -join ', ')"
 $tauriArgs = @("tauri", "android", "build", "--apk", "--target") + $Targets

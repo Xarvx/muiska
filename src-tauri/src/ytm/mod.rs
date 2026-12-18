@@ -4,6 +4,7 @@
 //! desofusca las firmas de YouTube.
 
 pub mod browse;
+pub mod discover;
 pub mod matching;
 
 use std::path::Path;
@@ -112,3 +113,4 @@ pub(crate) fn upscale_thumbnail(url: &str) -> String {
 pub(crate) fn yt_err(e: rustypipe::error::Error) -> AppError {
     AppError::YouTube(e.to_string())
 }
+

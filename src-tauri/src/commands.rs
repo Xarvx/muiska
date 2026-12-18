@@ -98,6 +98,7 @@ pub async fn open_collection(state: State<'_, AppState>, kind: String, id: Strin
         "album" => state.ytm.open_album(&id).await,
         "playlist" => state.ytm.open_playlist(&id).await,
         "artist" => state.ytm.open_artist(&id).await,
+        "radio" => state.ytm.open_radio(&id, None).await,
         other => Err(crate::error::AppError::Other(format!("Tipo desconocido: {other}"))),
     }
 }
@@ -293,4 +294,35 @@ pub async fn record_play(state: State<'_, AppState>, play: db::NewPlay) -> AppRe
 #[tauri::command]
 pub async fn profile_summary(state: State<'_, AppState>, since: i64) -> AppResult<db::ProfileSummary> {
     db::profile_summary(&state.db, since).await
+}
+
+// ---------- Descubrir y recomendaciones ----------
+
+#[tauri::command]
+pub async fn home_feed(state: State<'_, AppState>, force: Option<bool>) -> AppResult<crate::recs::Feed> {
+    crate::recs::home(&state.db, &state.ytm, force.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn explore_genres(state: State<'_, AppState>) -> AppResult<Vec<crate::ytm::discover::Genre>> {
+    crate::recs::genres(&state.db, &state.ytm).await
+}
+
+#[tauri::command]
+pub async fn explore_genre(state: State<'_, AppState>, id: String) -> AppResult<serde_json::Value> {
+    crate::recs::genre(&state.db, &state.ytm, &id).await
+}
+
+/// Radio de una canción: para seguir sonando cuando se acaba la cola.
+#[tauri::command]
+pub async fn radio_tracks(state: State<'_, AppState>, video_id: String) -> AppResult<Vec<crate::ytm::browse::YtTrack>> {
+    state.ytm.radio(&video_id).await
+}
+
+#[tauri::command]
+pub async fn search_suggest(state: State<'_, AppState>, query: String) -> AppResult<Vec<String>> {
+    if query.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    state.ytm.suggest(query.trim()).await
 }

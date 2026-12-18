@@ -8,6 +8,11 @@ import {
   toTrackRow,
   type Collection,
   type CollectionKind,
+  type Feed,
+  type Genre,
+  type Mix,
+  type Shelf,
+  type YtTrack,
   type NewTrack,
   type Play,
   type PlaylistSummary,
@@ -168,7 +173,13 @@ function showView(next: ViewName) {
     else b.removeAttribute("aria-current");
   });
   document.getElementById("stage")?.scrollTo({ top: 0 });
-  if (next === "search") els.searchInput.focus();
+  if (next === "search") {
+    if (!isMobile()) els.searchInput.focus();
+    if (!els.searchInput.value.trim()) {
+      renderRecentSearches();
+      void renderGenres();
+    }
+  }
   if (next === "profile") void renderProfile();
   if (next === "settings") {
     syncSettingsUi();
@@ -266,9 +277,9 @@ interface RecentCtx {
 }
 const RECENT_KEY = "muiska.recent";
 const RECENT_MAX = 12;
-const RECENT_KIND: Record<string, string> = { pl: "PLAYLIST", album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA" };
+const RECENT_KIND: Record<string, string> = { pl: "PLAYLIST", album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA", radio: "MIX" };
 /** Solo orígenes que se pueden volver a abrir (no búsquedas ni colas sueltas). */
-const reopenable = (key: string) => /^(pl|album|playlist|artist):./.test(key);
+const reopenable = (key: string) => /^(pl|album|playlist|artist|radio):./.test(key);
 
 function loadRecent(): RecentCtx[] {
   try {
@@ -315,6 +326,130 @@ function renderHistory() {
       });
     }),
   );
+}
+
+// ---------- Inicio: recomendaciones ----------
+const greet = () => {
+  const h = new Date().getHours();
+  return h < 6 ? "Buenas noches" : h < 13 ? "Buenos días" : h < 20 ? "Buenas tardes" : "Buenas noches";
+};
+
+/** Tarjeta de mix: la carátula de la semilla con un velo del color de la sección. */
+function mixCard(m: Mix): HTMLElement {
+  const c = card({
+    title: m.name,
+    sub: m.subtitle,
+    cover: m.coverUrl,
+    onOpen: () => void openCollection("radio", m.videoId),
+  });
+  c.classList.add("card--mix");
+  c.querySelector(".card__open")?.prepend(el("span", "card__badge meta", "MIX"));
+  return c;
+}
+
+/** «Selección rápida»: columnas de 4 filas compactas que se desplazan en horizontal. */
+function quickPicks(shelf: Shelf, tracks: YtTrack[]): HTMLElement {
+  const rows = tracks.map(toTrackRow);
+  rows.forEach((r, i) => (r.position = i));
+  const ctx: QueueContext = { key: `feed:${shelf.key}`, coverUrl: null, name: shelf.title };
+  const grid = el("div", "picks");
+  grid.append(
+    ...rows.map((t, i) => {
+      const b = el("button", "pick");
+      b.type = "button";
+      b.dataset.video = t.videoId ?? "";
+      const img = el("img", "pick__cover");
+      img.alt = "";
+      img.loading = "lazy";
+      if (t.coverUrl) img.src = coverSrc(t.coverUrl);
+      const text = el("span", "pick__text");
+      text.append(el("span", "pick__title", t.title), el("span", "pick__artist", t.artists));
+      b.append(img, text);
+      const play = () => {
+        failedTracks.clear();
+        void player.playQueue(rows, i, ctx);
+      };
+      b.addEventListener("click", play);
+      attachMenu(b, (at) => trackMenu(t, at, { play }));
+      return b;
+    }),
+  );
+  return grid;
+}
+
+function shelfNode(s: Shelf): HTMLElement {
+  const wrap = el("section", "block shelf");
+  const head = el("div", "shelf__head");
+  const titles = el("div");
+  titles.append(el("h2", "section-title", s.title));
+  if (s.subtitle) titles.append(el("p", "meta shelf__sub", s.subtitle));
+  head.append(titles);
+  wrap.append(head);
+  const row = (items: HTMLElement[]) => {
+    const r = el("div", "cards cards--row");
+    r.append(...items);
+    return r;
+  };
+  if (s.mixes?.length) wrap.append(row(s.mixes.map(mixCard)));
+  if (s.tracks?.length) wrap.append(quickPicks(s, s.tracks));
+  if (s.albums?.length) wrap.append(row(s.albums.map(albumCard)));
+  if (s.playlists?.length) wrap.append(row(s.playlists.map(playlistCard)));
+  if (s.artists?.length) wrap.append(row(s.artists.map(artistCard)));
+  return wrap;
+}
+
+let feedGen = 0;
+async function renderFeed(force = false) {
+  $("home-greet").textContent = greet();
+  const box = $("home-feed");
+  const gen = ++feedGen;
+  if (force || !box.childElementCount) {
+    const sk = el("div", "feed__skeleton");
+    for (let i = 0; i < 6; i++) sk.append(el("div", "skel"));
+    box.replaceChildren(sk);
+  }
+  const btn = $<HTMLButtonElement>("home-refresh");
+  btn.classList.add("is-spinning");
+  try {
+    const f: Feed = await api.homeFeed(force);
+    if (gen !== feedGen) return;
+    box.replaceChildren(...f.shelves.map(shelfNode));
+    markPicks();
+  } catch (err) {
+    if (gen !== feedGen) return;
+    const p = el("div", "empty");
+    p.append(el("p", "empty__big", "Sin recomendaciones ahora mismo."), el("p", "meta", errMessage(err)));
+    box.replaceChildren(p);
+  } finally {
+    if (gen === feedGen) btn.classList.remove("is-spinning");
+  }
+}
+$("home-refresh").addEventListener("click", () => void renderFeed(true));
+
+/** Resalta en «Para ti» la canción que suena. */
+function markPicks() {
+  const v = player.current?.videoId;
+  document.querySelectorAll<HTMLElement>(".pick").forEach((b) => b.classList.toggle("is-current", !!v && b.dataset.video === v));
+}
+
+// ---------- Radio automática ----------
+// Al llegar a la última pista de la cola se añade una radio de esa canción, a tiempo para
+// que la precarga (y el reproductor nativo de Android) ya tenga la siguiente.
+let radioSeed = "";
+async function extendWithRadio() {
+  if (!settings.autoplay || player.repeat !== "off") return;
+  const q = player.queueList;
+  const cur = player.current;
+  if (!cur?.videoId || player.currentIndex !== q.length - 1 || radioSeed === cur.videoId) return;
+  radioSeed = cur.videoId;
+  try {
+    const have = new Set(q.map((t) => t.videoId));
+    const more = (await api.radioTracks(cur.videoId)).filter((t) => !have.has(t.videoId)).slice(0, 25);
+    if (player.current?.videoId !== cur.videoId) return;
+    player.appendTracks(more.map((t, i) => toTrackRow(t, q.length + i)));
+  } catch {
+    radioSeed = ""; // sin red: se reintenta con la próxima pista
+  }
 }
 
 // ---------- Perfil ----------
@@ -458,9 +593,146 @@ async function renderProfile() {
   $("profile-empty").hidden = s.recent.length > 0;
 }
 
-function searchFor(q: string) {
+// ---------- Buscar: explorar, recientes y sugerencias ----------
+const SEARCHES_KEY = "muiska.searches";
+const loadSearches = (): string[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(SEARCHES_KEY) ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+};
+/** Se guarda al confirmar (Enter, sugerencia o reproducir/abrir un resultado), no al teclear. */
+function rememberSearch(q = els.searchInput.value) {
+  q = q.trim();
+  if (q.length < 2) return;
+  const list = [q, ...loadSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
+  localStorage.setItem(SEARCHES_KEY, JSON.stringify(list));
+  renderRecentSearches();
+}
+function chip(label: string, onClick: () => void, cls = "chip"): HTMLButtonElement {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.addEventListener("click", onClick);
+  return b;
+}
+function renderRecentSearches() {
+  const list = loadSearches();
+  $("recent-searches-block").hidden = list.length === 0;
+  $("recent-searches").replaceChildren(...list.map((q) => chip(q, () => searchFor(q, true))));
+}
+$("recent-searches-clear").addEventListener("click", () => {
+  localStorage.removeItem(SEARCHES_KEY);
+  renderRecentSearches();
+});
+
+let genresLoaded = false;
+async function renderGenres() {
+  if (genresLoaded) return;
+  const box = $("explore-genres");
+  try {
+    const all = await api.genres();
+    genresLoaded = true;
+    const group = (title: string, items: Genre[]) => {
+      const b = el("div", "block");
+      const grid = el("div", "genres");
+      grid.append(
+        ...items.map((g) => {
+          const t = el("button", "genre", g.name);
+          t.type = "button";
+          t.style.setProperty("--g", g.color);
+          t.addEventListener("click", () => void openGenre(g));
+          return t;
+        }),
+      );
+      b.append(el("h2", "section-title", title), grid);
+      return b;
+    };
+    const moods = all.filter((g) => g.isMood);
+    const genres = all.filter((g) => !g.isMood);
+    box.replaceChildren(
+      ...(moods.length ? [group("Estados de ánimo y momentos", moods)] : []),
+      ...(genres.length ? [group("Géneros", genres)] : []),
+    );
+  } catch (err) {
+    box.replaceChildren(el("p", "meta search__status", errMessage(err)));
+  }
+}
+
+async function openGenre(g: Genre) {
+  const box = $("explore-genre");
+  $("explore-genres").hidden = true;
+  $("recent-searches-block").hidden = true;
+  box.hidden = false;
+  box.style.setProperty("--g", g.color);
+  const head = el("div", "genre-head");
+  const back = el("button", "icon-btn", "");
+  back.type = "button";
+  back.setAttribute("aria-label", "Volver a explorar");
+  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>';
+  back.addEventListener("click", closeGenre);
+  head.append(back, el("h2", "genre-head__title", g.name));
+  box.replaceChildren(head, el("p", "meta search__status", "Cargando…"));
+  document.getElementById("stage")?.scrollTo({ top: 0 });
+  try {
+    const page = await api.genre(g.id);
+    if (box.hidden) return;
+    box.replaceChildren(
+      head,
+      ...page.sections.map((sec) => {
+        const b = el("section", "block shelf");
+        const r = el("div", "cards cards--row");
+        r.append(...sec.playlists.map(playlistCard));
+        b.append(el("h2", "section-title", sec.name), r);
+        return b;
+      }),
+    );
+  } catch (err) {
+    box.replaceChildren(head, el("p", "meta search__status", errMessage(err)));
+  }
+}
+function closeGenre() {
+  $("explore-genre").hidden = true;
+  $("explore-genres").hidden = false;
+  renderRecentSearches();
+}
+const genreOpen = () => !$("explore-genre").hidden && view === "search";
+
+let suggestSeq = 0;
+let suggestTimer = 0;
+async function updateSuggest() {
+  const q = els.searchInput.value.trim();
+  const seq = ++suggestSeq;
+  const box = $("search-suggest");
+  if (q.length < 2) {
+    box.hidden = true;
+    return;
+  }
+  try {
+    const terms = (await api.suggest(q)).filter((t) => t.toLowerCase() !== q.toLowerCase()).slice(0, 6);
+    if (seq !== suggestSeq) return;
+    box.hidden = terms.length === 0;
+    box.replaceChildren(
+      ...terms.map((t) => {
+        const c = chip("", () => searchFor(t, true), "chip chip--suggest");
+        // Lo ya escrito en tono normal y el resto resaltado, como en los buscadores.
+        const i = t.toLowerCase().indexOf(q.toLowerCase());
+        if (i === 0) c.append(q, el("b", "", t.slice(q.length)));
+        else c.textContent = t;
+        return c;
+      }),
+    );
+  } catch {
+    box.hidden = true;
+  }
+}
+
+function searchFor(q: string, remember = false) {
   showView("search");
   els.searchInput.value = q;
+  $("search-suggest").hidden = true;
+  if (remember) rememberSearch(q);
   void runSearch();
 }
 
@@ -689,9 +961,10 @@ function openDetail(d: DetailData) {
   showView("detail");
 }
 
-const KIND_LABEL: Record<CollectionKind, string> = { album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA" };
+const KIND_LABEL: Record<CollectionKind, string> = { album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA", radio: "MIX" };
 
 async function openCollection(kind: CollectionKind, id: string) {
+  if (view === "search" && els.searchInput.value.trim()) rememberSearch();
   els.searchStatus.textContent = "Abriendo…";
   try {
     const c: Collection = await api.openCollection(kind, id);
@@ -1288,6 +1561,7 @@ const searchCtx: QueueContext = { key: "search", coverUrl: null, name: "Búsqued
 
 function playSearch(index: number) {
   if (!searchRows[index]) return;
+  rememberSearch();
   failedTracks.clear();
   void player.playQueue(searchRows, index, searchCtx);
 }
@@ -1297,11 +1571,15 @@ let searchTimer = 0;
 async function runSearch() {
   const q = els.searchInput.value.trim();
   const seq = ++searchSeq;
+  $("search-explore").hidden = !!q;
   if (!q) {
     lastResults = null;
     els.searchTabs.hidden = true;
     els.searchStatus.textContent = "";
     els.searchResults.replaceChildren();
+    $("search-suggest").hidden = true;
+    renderRecentSearches();
+    void renderGenres();
     return;
   }
   els.searchStatus.textContent = "Buscando…";
@@ -1370,11 +1648,15 @@ const highlightSearchPlaying = markCurrent;
 els.searchForm.addEventListener("submit", (e) => {
   e.preventDefault();
   clearTimeout(searchTimer);
+  $("search-suggest").hidden = true;
+  rememberSearch();
   void runSearch();
 });
 els.searchInput.addEventListener("input", () => {
   clearTimeout(searchTimer);
+  clearTimeout(suggestTimer);
   searchTimer = window.setTimeout(() => void runSearch(), 450);
+  suggestTimer = window.setTimeout(() => void updateSuggest(), 140);
 });
 els.searchTabs.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-kind]");
@@ -1590,6 +1872,8 @@ player.on("trackChange", ({ track, context }) => {
   document.title = track ? `${track.title} · ${track.artists}` : "Muiska";
   $("titlebar-title").textContent = track ? `${track.title} · ${track.artists}` : "MUISKA";
   markCurrent();
+  markPicks();
+  void extendWithRadio();
   syncHeart();
   // Mantener visible la pista actual si se está viendo su lista.
   if (view === "detail" && context?.key === detailKey) {
@@ -1616,6 +1900,8 @@ player.on("streamInfo", (s) => {
       if (img.getAttribute("src") !== coverSrc(s.coverUrl)) img.src = coverSrc(s.coverUrl);
     });
   }
+  markPicks();
+  void extendWithRadio();
   const kbps = s.bitrate ? `${Math.round(s.bitrate / 1000)} KBPS` : "";
   els.barCodec.textContent = [s.codec?.toUpperCase(), kbps].filter(Boolean).join(" · ");
   els.barCodec.title = `YouTube ${s.videoId}` + (s.score != null ? ` · match ${Math.round(s.score * 100)}%` : "");
@@ -1809,7 +2095,8 @@ refresh()
     if (msg) {
       showView("settings");
       backupStatus(msg, "ok");
-    } else showView(playlists.length ? "home" : "search");
+    } else showView("home");
+    void renderFeed();
   })
   .catch((err) => setStatus(errMessage(err), "error"));
 
@@ -2050,6 +2337,10 @@ function handleBack(): boolean {
   }
   if (view === "detail") {
     showView(backTo);
+    return true;
+  }
+  if (genreOpen()) {
+    closeGenre();
     return true;
   }
   if (view !== "home") {

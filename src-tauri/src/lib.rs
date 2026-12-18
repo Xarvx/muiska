@@ -9,6 +9,7 @@ pub mod media;
 pub mod native;
 pub mod backup_io;
 pub mod lyrics;
+pub mod recs;
 pub mod downloads;
 pub mod spotify;
 pub mod ytdlp;
@@ -126,6 +127,11 @@ pub fn run() {
             commands::set_match,
             commands::save_backup,
             commands::open_backup,
+            commands::home_feed,
+            commands::explore_genres,
+            commands::explore_genre,
+            commands::radio_tracks,
+            commands::search_suggest,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");

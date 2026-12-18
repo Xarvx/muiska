@@ -18,7 +18,7 @@ pub struct YtTrack {
     pub cover_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtAlbum {
     pub id: String,
@@ -28,7 +28,7 @@ pub struct YtAlbum {
     pub cover_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtArtist {
     pub id: String,
@@ -37,7 +37,7 @@ pub struct YtArtist {
     pub avatar_url: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YtPlaylist {
     pub id: String,
@@ -72,7 +72,7 @@ pub struct Collection {
 
 const MAX_PER_KIND: usize = 12;
 
-fn best_cover(v: &[Thumbnail]) -> Option<String> {
+pub(crate) fn best_cover(v: &[Thumbnail]) -> Option<String> {
     v.iter().max_by_key(|t| t.width).map(|t| upscale_thumbnail(&t.url))
 }
 
@@ -80,7 +80,7 @@ fn names(v: &[rustypipe::model::ArtistId]) -> String {
     v.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
 }
 
-fn track(t: TrackItem, fallback_cover: Option<&str>) -> YtTrack {
+pub(crate) fn track(t: TrackItem, fallback_cover: Option<&str>) -> YtTrack {
     YtTrack {
         cover_url: best_cover(&t.cover).or_else(|| fallback_cover.map(str::to_owned)),
         video_id: t.id,
@@ -91,15 +91,15 @@ fn track(t: TrackItem, fallback_cover: Option<&str>) -> YtTrack {
     }
 }
 
-fn album(a: AlbumItem) -> YtAlbum {
+pub(crate) fn album(a: AlbumItem) -> YtAlbum {
     YtAlbum { cover_url: best_cover(&a.cover), artists: names(&a.artists), id: a.id, name: a.name, year: a.year }
 }
 
-fn artist(a: ArtistItem) -> YtArtist {
+pub(crate) fn artist(a: ArtistItem) -> YtArtist {
     YtArtist { avatar_url: best_cover(&a.avatar), id: a.id, name: a.name, subscribers: a.subscriber_count }
 }
 
-fn playlist(p: MusicPlaylistItem) -> YtPlaylist {
+pub(crate) fn playlist(p: MusicPlaylistItem) -> YtPlaylist {
     YtPlaylist {
         cover_url: best_cover(&p.thumbnail),
         owner: p.channel.map(|c| c.name),

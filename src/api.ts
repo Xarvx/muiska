@@ -130,7 +130,39 @@ export interface SearchResults {
   artists: YtArtist[];
   playlists: YtPlaylist[];
 }
-export type CollectionKind = "album" | "playlist" | "artist";
+export type CollectionKind = "album" | "playlist" | "artist" | "radio";
+export interface Mix {
+  videoId: string;
+  name: string;
+  subtitle: string;
+  coverUrl: string | null;
+}
+export interface Shelf {
+  key: string;
+  title: string;
+  subtitle?: string | null;
+  mixes?: Mix[];
+  tracks?: YtTrack[];
+  albums?: YtAlbum[];
+  artists?: YtArtist[];
+  playlists?: YtPlaylist[];
+}
+export interface Feed {
+  shelves: Shelf[];
+  generatedAt: number;
+  coldStart: boolean;
+}
+export interface Genre {
+  id: string;
+  name: string;
+  isMood: boolean;
+  color: string;
+}
+export interface GenrePage {
+  id: string;
+  name: string;
+  sections: { name: string; playlists: YtPlaylist[] }[];
+}
 export interface Collection {
   kind: CollectionKind;
   id: string;
@@ -197,6 +229,11 @@ export const api = {
     invoke<void>("move_playlist_track", { playlistId, from, to }),
   search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
   openCollection: (kind: CollectionKind, id: string) => invoke<Collection>("open_collection", { kind, id }),
+  homeFeed: (force = false) => invoke<Feed>("home_feed", { force }),
+  genres: () => invoke<Genre[]>("explore_genres"),
+  genre: (id: string) => invoke<GenrePage>("explore_genre", { id }),
+  radioTracks: (videoId: string) => invoke<YtTrack[]>("radio_tracks", { videoId }),
+  suggest: (query: string) => invoke<string[]>("search_suggest", { query }),
 };
 
 /** URL del proxy de audio en Rust (`stream://localhost/<id>` o `http://stream.localhost/<id>`). */

@@ -290,6 +290,15 @@ export class Player {
     this.emitQueue();
   }
 
+  /** Añade varias al final de una vez (radio automática al acabarse la cola). */
+  appendTracks(tracks: TrackRow[]) {
+    if (!tracks.length || !this.current) return;
+    this.queue.push(...tracks);
+    this.base.push(...tracks);
+    this.emitQueue();
+    if (this.index >= 0) this.prefetch(this.index + 1);
+  }
+
   removeFromQueue(i: number) {
     if (i < 0 || i >= this.queue.length || i === this.index) return;
     const [t] = this.queue.splice(i, 1);

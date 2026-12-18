@@ -22,11 +22,15 @@ export interface Settings {
   prefetch: boolean;
   /** Escritorio: panel lateral «Reproduciendo». */
   nowPanel: boolean;
+  /** Al acabarse la cola, seguir con una radio de la última canción. */
+  autoplay: boolean;
+  /** Pantalla completa: segundos antes del final en que se anuncia la siguiente (0 = nunca). */
+  upNext: "0" | "5" | "10" | "15";
 }
 
 const KEY = "muiska.settings";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true };
+const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, upNext: "5" };
 
 function load(): Settings {
   try {
@@ -35,12 +39,13 @@ function load(): Settings {
     if (!["full", "subtle", "off"].includes(s.motion)) s.motion = DEFAULTS.motion;
     if (!["normal", "fast"].includes(s.speed)) s.speed = DEFAULTS.speed;
     if (!["system", "dark", "light"].includes(s.scheme)) s.scheme = DEFAULTS.scheme;
+    if (!["0", "5", "10", "15"].includes(s.upNext)) s.upNext = DEFAULTS.upNext;
     // Ajuste antiguo: «teñir con la carátula» desactivado = color fijo (el base).
     if (raw && raw.tint === false && raw.accent === undefined) s.accent = "custom";
     delete (s as { tint?: unknown }).tint;
     if (!["cover", "custom"].includes(s.accent)) s.accent = DEFAULTS.accent;
     if (typeof s.accentColor !== "string" || !/^#[0-9a-f]{6}$/i.test(s.accentColor)) s.accentColor = BASE_ACCENT;
-    for (const k of ["prefetch", "nowPanel"] as const) s[k] = Boolean(s[k]);
+    for (const k of ["prefetch", "nowPanel", "autoplay"] as const) s[k] = Boolean(s[k]);
     return s;
   } catch {
     return { ...DEFAULTS };

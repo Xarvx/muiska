@@ -7,6 +7,7 @@
     <title>Muiska</title>
     <link rel="icon" type="image/png" href="/icon.png" />
     <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/modern.css" />
   </head>
   <body>
     <div class="app">
@@ -57,12 +58,16 @@
       <main class="stage" id="stage">
         <!-- Inicio -->
         <section class="view" id="view-home" data-view="home" hidden>
-          <header class="view__head">
-            <h1 class="view__title">Inicio</h1>
+          <header class="view__head home__head">
+            <h1 class="view__title" id="home-greet">Inicio</h1>
+            <button type="button" class="icon-btn" id="home-refresh" aria-label="Actualizar recomendaciones" title="Actualizar recomendaciones">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z"/></svg>
+            </button>
           </header>
           <div class="block block--quick" id="home-quick-block" hidden>
             <div class="quick" id="home-quick"></div>
           </div>
+          <div id="home-feed" class="feed" aria-live="polite"></div>
           <div class="block" id="home-history-block" hidden>
             <h2 class="section-title">Escuchado hace poco</h2>
             <div class="cards cards--row" id="home-history"></div>
@@ -92,8 +97,20 @@
             <button type="button" role="tab" data-kind="artists" aria-selected="false">Artistas</button>
             <button type="button" role="tab" data-kind="playlists" aria-selected="false">Playlists</button>
           </div>
+          <div class="suggest" id="search-suggest" hidden></div>
           <p class="meta search__status" id="search-status" role="status" aria-live="polite"></p>
           <div id="search-results"></div>
+          <div class="explore" id="search-explore">
+            <div class="block" id="recent-searches-block" hidden>
+              <div class="shelf__head">
+                <h2 class="section-title">Búsquedas recientes</h2>
+                <button type="button" class="btn-ghost btn-ghost--text" id="recent-searches-clear">Borrar</button>
+              </div>
+              <div class="chips" id="recent-searches"></div>
+            </div>
+            <div id="explore-genres"></div>
+            <div id="explore-genre" hidden></div>
+          </div>
         </section>
 
         <!-- Biblioteca -->
