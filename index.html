@@ -118,15 +118,10 @@
           <header class="view__head">
             <h1 class="view__title">Biblioteca</h1>
           </header>
-          <form class="import" id="import-form" autocomplete="off">
-            <label class="meta" for="import-url">Importar desde Spotify</label>
-            <div class="import__row">
-              <input id="import-url" name="url" type="text" spellcheck="false"
-                     placeholder="open.spotify.com/playlist/…" />
-              <button type="submit" id="import-btn" aria-label="Importar">↵</button>
-            </div>
-            <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
-          </form>
+          <div class="hint" id="library-hint" hidden>
+            <p>¿Tienes playlists en otra plataforma? En <button type="button" class="hint__link" id="library-hint-go">Ajustes → Importación</button> puedes traerlas desde Spotify (añadiremos más después).</p>
+            <button type="button" class="icon-btn" id="library-hint-close" aria-label="Descartar aviso"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+          </div>
           <div class="block">
             <div class="block__row">
               <h2 class="block__title meta">Playlists</h2>
@@ -136,6 +131,12 @@
               <input id="new-pl-name" type="text" maxlength="120" placeholder="Nombre de la playlist" aria-label="Nombre de la playlist" />
               <button type="submit" class="btn-ghost btn-ghost--accent">Crear</button>
             </form>
+            <div class="chips chips--filter" id="library-filter" role="radiogroup" aria-label="Filtrar playlists">
+              <button type="button" class="chip" role="radio" data-filter="all" aria-checked="true">Todas</button>
+              <button type="button" class="chip" role="radio" data-filter="local" aria-checked="false">Creadas por ti</button>
+              <button type="button" class="chip" role="radio" data-filter="spotify" aria-checked="false">De Spotify</button>
+              <button type="button" class="chip" role="radio" data-filter="downloads" aria-checked="false">Descargas</button>
+            </div>
             <div class="cards" id="library-cards"></div>
           </div>
         </section>
@@ -184,8 +185,54 @@
           <header class="view__head">
             <h1 class="view__title">Ajustes</h1>
           </header>
-          <div class="block">
-            <h2 class="section-title">Apariencia</h2>
+          <div class="scards" id="settings-home">
+            <button type="button" class="scard" data-page="appearance" id="scard-appearance">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></span>
+              <span class="scard__title">Apariencia</span>
+              <span class="scard__sub">Tema, color, animaciones</span>
+            </button>
+            <button type="button" class="scard" data-page="playback" id="scard-playback">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
+              <span class="scard__title">Reproducción</span>
+              <span class="scard__sub">Radio automática, precarga, pantalla completa</span>
+            </button>
+            <button type="button" class="scard" data-page="import" id="scard-import">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5zm7-3 5-5h-3V4h-4v8H7z"/></svg></span>
+              <span class="scard__title">Importación</span>
+              <span class="scard__sub">Trae playlists de Spotify</span>
+            </button>
+            <button type="button" class="scard" data-page="devices" id="scard-devices">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v9H4zm-2 11h20v2H2zM21 8h1M6 8v5h12V8z"/></svg></span>
+              <span class="scard__title">Dispositivos</span>
+              <span class="scard__sub">Controla y escucha en otros equipos de tu red</span>
+            </button>
+            <button type="button" class="scard" data-page="downloads" id="scard-downloads">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16l-5-5h3V4h4v7h3zm-7 2h14v2H5z"/></svg></span>
+              <span class="scard__title">Descargas</span>
+              <span class="scard__sub">Música sin conexión</span>
+            </button>
+            <button type="button" class="scard" data-page="backup" id="scard-backup">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7h-3V4H8v3H5l7 7zm-14 9v4h14v-4z"/></svg></span>
+              <span class="scard__title">Respaldo</span>
+              <span class="scard__sub">Lleva tu biblioteca a otro dispositivo</span>
+            </button>
+            <button type="button" class="scard" data-page="engine" id="scard-engine" hidden>
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></span>
+              <span class="scard__title">Motor de audio</span>
+              <span class="scard__sub">yt-dlp y actualizaciones</span>
+            </button>
+            <button type="button" class="scard" data-page="about" id="scard-about">
+              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/></svg></span>
+              <span class="scard__title">Acerca de</span>
+              <span class="scard__sub">Versión y licencias</span>
+            </button>
+          </div>
+          <div class="spage" data-page="appearance" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Apariencia</h2>
+            </div>
+            <div class="block">
             <div class="setting">
               <div class="setting__text">
                 <div class="setting__label">Animaciones</div>
@@ -242,9 +289,15 @@
               </div>
               <button type="button" class="switch" role="switch" aria-label="Panel Reproduciendo" data-setting="nowPanel"></button>
             </div>
+          
+            </div>
           </div>
-          <div class="block">
-            <h2 class="section-title">Reproducción</h2>
+          <div class="spage" data-page="playback" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Reproducción</h2>
+            </div>
+            <div class="block">
             <div class="setting">
               <div class="setting__text">
                 <div class="setting__label">Precargar las siguientes pistas</div>
@@ -252,42 +305,122 @@
               </div>
               <button type="button" class="switch" role="switch" aria-label="Precargar las siguientes pistas" data-setting="prefetch"></button>
             </div>
-          </div>
-          <div class="block" id="engine-block" hidden>
-            <h2 class="section-title">Motor de audio</h2>
-            <p class="setting__hint">yt-dlp se actualiza solo una vez al día para seguir los cambios de YouTube.</p>
-            <dl class="kv" id="engine-stats"></dl>
-            <div class="profile__actions">
-              <button type="button" class="btn-ghost" id="engine-update">Buscar actualización</button>
+          
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Radio automática</div>
+                <p class="setting__hint">Cuando se acaba la cola sigue sonando música parecida a la última canción.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Radio automática" data-setting="autoplay"></button>
             </div>
-            <p class="meta" id="engine-status" role="status" aria-live="polite"></p>
+            <div class="setting setting--desktop">
+              <div class="setting__text">
+                <div class="setting__label">Aviso de la siguiente canción</div>
+                <p class="setting__hint">En pantalla completa, segundos antes del cambio en que aparece la siguiente con su cuenta atrás.</p>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Aviso de la siguiente canción" data-setting="upNext">
+                <button type="button" role="radio" data-value="0">No</button>
+                <button type="button" role="radio" data-value="5">5 s</button>
+                <button type="button" role="radio" data-value="10">10 s</button>
+                <button type="button" role="radio" data-value="15">15 s</button>
+              </div>
+            </div>
+            </div>
           </div>
-          <div class="block">
-            <h2 class="section-title">Descargas</h2>
+          <div class="spage" data-page="import" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Importación</h2>
+            </div>
+            <div class="block">
+            <form class="import" id="import-form" autocomplete="off">
+            <label class="setting__label" for="import-url">Spotify</label>
+            <p class="setting__hint">Pega el enlace de una playlist pública. Muiska busca cada canción en YouTube Music.</p>
+            <div class="import__row">
+              <input id="import-url" name="url" type="text" spellcheck="false"
+                     placeholder="open.spotify.com/playlist/…" />
+              <button type="submit" id="import-btn" aria-label="Importar">↵</button>
+            </div>
+            <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
+          </form>
+            <p class="meta spage__soon">Más plataformas pronto</p>
+            </div>
+          </div>
+          <div class="spage" data-page="devices" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Dispositivos</h2>
+            </div>
+            <div class="block">
+            <div id="devices-root"></div>
+            </div>
+          </div>
+          <div class="spage" data-page="downloads" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Descargas</h2>
+            </div>
+            <div class="block">
             <p class="setting__hint">Las canciones descargadas suenan sin conexión. Se guardan dentro de la app.</p>
             <p class="meta" id="dl-summary"></p>
             <div class="profile__actions">
               <button type="button" class="btn-ghost btn-ghost--accent" id="dl-open">Ver descargas</button>
               <button type="button" class="btn-ghost btn-ghost--danger" id="dl-clear">Borrar todas</button>
             </div>
+          
+            </div>
           </div>
-
-          <div class="block">
-            <h2 class="section-title">Respaldo</h2>
+          <div class="spage" data-page="backup" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Respaldo</h2>
+            </div>
+            <div class="block">
             <p class="setting__hint">Guarda tus playlists, «Me gusta», historial, ajustes y perfil en un archivo para llevarlos a otro dispositivo.</p>
             <div class="profile__actions">
               <button type="button" class="btn-ghost btn-ghost--accent" id="backup-export">Exportar respaldo</button>
               <button type="button" class="btn-ghost" id="backup-import">Importar respaldo</button>
             </div>
             <p class="meta" id="backup-status" role="status" aria-live="polite"></p>
+          
+            </div>
           </div>
-          <div class="block">
-            <p class="meta">Muiska · código abierto · sin cuentas ni telemetría</p>
+          <div class="spage" data-page="engine" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Motor de audio</h2>
+            </div>
+            <div class="block">
+            <p class="setting__hint">yt-dlp se actualiza solo una vez al día para seguir los cambios de YouTube.</p>
+            <dl class="kv" id="engine-stats"></dl>
+            <div class="profile__actions">
+              <button type="button" class="btn-ghost" id="engine-update">Buscar actualización</button>
+            </div>
+            <p class="meta" id="engine-status" role="status" aria-live="polite"></p>
+          
+            </div>
+          </div>
+          <div class="spage" data-page="about" hidden>
+            <div class="spage__head">
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <h2 class="spage__title">Acerca de</h2>
+            </div>
+            <div class="block">
+            <div class="about">
+              <img class="about__mark" src="/icon.png" alt="" />
+              <div>
+                <div class="about__name">Muiska</div>
+                <p class="meta" id="about-version"></p>
+              </div>
+            </div>
+            <p class="setting__hint">Código abierto (GPL-3.0). Sin cuentas, sin telemetría y sin claves de pago: el catálogo viene de enlaces públicos y el audio de YouTube Music.</p>
+            </div>
           </div>
         </section>
 
         <!-- Detalle: playlist importada, álbum, playlist de YTM o artista -->
         <section class="detail view" id="detail" data-view="detail" hidden>
+          <div class="detail__bg" id="detail-bg" aria-hidden="true"></div>
           <button type="button" class="back meta" id="detail-back">← Volver</button>
           <header class="detail__head">
             <img class="detail__cover" id="detail-cover" alt="" width="168" height="168" />
@@ -297,6 +430,9 @@
               <div class="detail__actions">
                 <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+                </button>
+                <button class="btn-round" id="detail-shuffle" type="button" aria-label="Reproducir en aleatorio" title="Aleatorio">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6l-2.3-2.3-4.4 4.4-1.4-1.4 4.4-4.4zM4 5.4 5.4 4l14.6 14.6V14h0v6h-6l2.3-2.3L4 5.4zM9.6 13l1.4 1.4-5.6 5.6L4 18.6z"/></svg>
                 </button>
                 <span class="meta" id="detail-stats"></span>
                 <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>

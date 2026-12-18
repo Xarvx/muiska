@@ -182,6 +182,7 @@ function showView(next: ViewName) {
   }
   if (next === "profile") void renderProfile();
   if (next === "settings") {
+    openSettingsPage(null);
     syncSettingsUi();
     renderDownloadSettings();
     void loadEngine();
@@ -197,6 +198,16 @@ els.back.addEventListener("click", () => {
 });
 
 // ---------- Biblioteca ----------
+let libFilter: "all" | "local" | "spotify" = "all";
+$("library-filter").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-filter]");
+  if (!b) return;
+  const f = b.dataset.filter!;
+  if (f === "downloads") return openDownloads();
+  libFilter = f as typeof libFilter;
+  $("library-filter").querySelectorAll("[data-filter]").forEach((x) => x.setAttribute("aria-checked", String(x === b)));
+  renderPlaylists();
+});
 function renderPlaylists() {
   els.libCount.textContent = `${playlists.length} PL`;
   els.list.replaceChildren(
@@ -240,7 +251,8 @@ function renderPlaylists() {
       menu: (at) => playlistMenu(p, at),
     });
   els.homeCards.replaceChildren(...playlists.map(mk));
-  els.libraryCards.replaceChildren(...playlists.map(mk));
+  const shown = libFilter === "all" ? playlists : playlists.filter((p) => p.source === libFilter);
+  els.libraryCards.replaceChildren(...shown.map(mk));
   els.homeEmpty.hidden = playlists.length > 0;
   els.homeRecent.hidden = playlists.length === 0;
   renderQuick();
@@ -797,6 +809,36 @@ $("profile-settings").addEventListener("click", () => showView("settings"));
 $("head-settings").addEventListener("click", () => showView("settings"));
 
 // ---------- Ajustes ----------
+// Portada de tarjetas; cada una abre su página. «Atrás» vuelve a la portada.
+let settingsPage: string | null = null;
+function openSettingsPage(page: string | null) {
+  settingsPage = page;
+  $("settings-home").hidden = page !== null;
+  document.querySelectorAll<HTMLElement>(".spage").forEach((p) => (p.hidden = p.dataset.page !== page));
+  document.querySelector<HTMLElement>("#view-settings .view__head")!.hidden = page !== null;
+  document.getElementById("stage")?.scrollTo({ top: 0 });
+}
+$("settings-home").addEventListener("click", (e) => {
+  const c = (e.target as HTMLElement).closest<HTMLElement>(".scard");
+  if (c) openSettingsPage(c.dataset.page!);
+});
+document.querySelectorAll(".spage__back").forEach((b) => b.addEventListener("click", () => openSettingsPage(null)));
+void import("@tauri-apps/api/app")
+  .then((m) => m.getVersion())
+  .then((v) => ($("about-version").textContent = `VERSIÓN ${v}`))
+  .catch(() => {});
+
+// Biblioteca: aviso descartable de dónde quedó la importación.
+const HINT_KEY = "muiska.hint.import";
+$("library-hint").hidden = localStorage.getItem(HINT_KEY) === "1";
+$("library-hint-close").addEventListener("click", () => {
+  localStorage.setItem(HINT_KEY, "1");
+  $("library-hint").hidden = true;
+});
+$("library-hint-go").addEventListener("click", () => {
+  showView("settings");
+  openSettingsPage("import");
+});
 function syncSettingsUi() {
   document.querySelectorAll<HTMLElement>("[data-setting]").forEach((n) => {
     const key = n.dataset.setting as keyof Settings;
@@ -949,6 +991,7 @@ function openDetail(d: DetailData) {
   syncDownloadButton();
   resetDelete();
   els.cover.src = coverSrc(d.cover);
+  $("detail-bg").style.backgroundImage = d.cover ? `url("${coverSrc(d.cover)}")` : "";
   els.cover.classList.toggle("cover--liked", !d.cover && isLikedPl(d.playlist ?? null));
   els.owner.textContent = d.kicker;
   els.title.textContent = d.title;
@@ -1830,6 +1873,11 @@ els.tracks.addEventListener("dragend", () => {
   clearDrop();
 });
 els.playAll.addEventListener("click", () => playFromSelected(0));
+$("detail-shuffle").addEventListener("click", () => {
+  if (!detailTracks.length) return;
+  player.setShuffle(true);
+  playFromSelected(Math.floor(Math.random() * detailTracks.length));
+});
 
 async function refresh() {
   playlists = await api.listPlaylists();
@@ -2136,7 +2184,7 @@ async function loadEngine() {
   try {
     const st = await api.ytdlpStatus();
     if (!st.supported && st.source === "missing") return; // Android: no aplica
-    $("engine-block").hidden = false;
+    $("scard-engine").hidden = false;
     const dl = $("engine-stats");
     dl.replaceChildren();
     const row = (k: string, v: string) => {
@@ -2337,6 +2385,10 @@ function handleBack(): boolean {
   }
   if (view === "detail") {
     showView(backTo);
+    return true;
+  }
+  if (view === "settings" && settingsPage) {
+    openSettingsPage(null);
     return true;
   }
   if (genreOpen()) {
