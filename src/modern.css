@@ -543,3 +543,4 @@ html[data-scheme="light"] .fs__bg { filter: blur(80px) saturate(1.2) brightness(
   .dev { grid-template-columns: 40px minmax(0, 1fr); }
   .dev__acts { grid-column: 1 / -1; justify-content: flex-start; }
 }
+.dev__tip { margin: 0 0 10px; }

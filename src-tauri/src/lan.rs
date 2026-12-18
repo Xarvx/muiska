@@ -10,7 +10,7 @@
 //! quien maneja el reproductor. Así el protocolo puede crecer sin tocar este módulo.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket as StdUdp};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -130,19 +130,26 @@ fn default_name() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "Ordenador".into())
 }
 
-/// IP local con la que se sale a la red (sin enviar nada: `connect` en UDP solo elige ruta).
-fn local_ips() -> Vec<String> {
+/// Redes IPv4 de este equipo: (ip, dirección de broadcast). Sin loopback ni enlace local
+/// (169.254.x: adaptadores sin red) ni VPN punto a punto (Tailscale, etc.).
+fn interfaces() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     let mut out = Vec::new();
-    if let Ok(s) = StdUdp::bind("0.0.0.0:0") {
-        if s.connect("10.255.255.255:1").is_ok() {
-            if let Ok(a) = s.local_addr() {
-                if !a.ip().is_unspecified() {
-                    out.push(a.ip().to_string());
-                }
-            }
+    for i in if_addrs::get_if_addrs().unwrap_or_default() {
+        let if_addrs::IfAddr::V4(a) = i.addr else { continue };
+        if a.ip.is_loopback() || a.ip.is_link_local() || i.is_p2p || a.prefixlen >= 31 {
+            continue;
         }
+        let bcast = a.broadcast.unwrap_or_else(|| Ipv4Addr::from(u32::from(a.ip) | !u32::from(a.netmask)));
+        out.push((a.ip, bcast));
     }
+    // Primero las redes domésticas (192.168/10/172.16): son las que importan aquí.
+    out.sort_by_key(|(ip, _)| !ip.is_private());
+    out.dedup();
     out
+}
+
+fn local_ips() -> Vec<String> {
+    interfaces().into_iter().map(|(ip, _)| ip.to_string()).collect()
 }
 
 impl Lan {
@@ -267,6 +274,10 @@ impl Lan {
             i.epoch
         };
         self.save();
+        #[cfg(target_os = "android")]
+        if let Err(e) = crate::native::call::<Value>("lanLock", json!({ "on": on })).await {
+            eprintln!("[lan] bloqueo de multicast: {e}");
+        }
         if on {
             self.start(app.clone(), epoch).await?;
         }
@@ -330,13 +341,20 @@ impl Lan {
                     (i.saved.id.clone(), i.saved.name.clone())
                 };
                 let msg = json!({ "muiska": 1, "id": id, "name": name, "platform": platform(), "port": port }).to_string();
-                let _ = tx_sock.send_to(msg.as_bytes(), (Ipv4Addr::BROADCAST, DISCOVERY_PORT)).await;
+                // Por cada red (con varias interfaces, 255.255.255.255 solo sale por una).
+                let mut targets: Vec<Ipv4Addr> = interfaces().into_iter().map(|(_, b)| b).collect();
+                targets.push(Ipv4Addr::BROADCAST);
+                targets.dedup();
+                for t in targets {
+                    let _ = tx_sock.send_to(msg.as_bytes(), (t, DISCOVERY_PORT)).await;
+                }
                 tokio::time::sleep(ANNOUNCE_EVERY).await;
             }
         });
 
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
+            let udp_reply = udp.clone();
             let mut buf = vec![0u8; 2048];
             while me.alive(epoch) {
                 let got = tokio::time::timeout(Duration::from_secs(2), udp.recv_from(&mut buf)).await;
@@ -359,6 +377,16 @@ impl Lan {
                     }
                     fresh
                 };
+                // Respuesta directa (unicast) a cada anuncio: basta con que uno de los dos reciba
+                // broadcast para que ambos se vean (Android a veces los filtra).
+                if v["r"].as_i64() != Some(1) {
+                    let (my_id, my_name) = {
+                        let i = me.lock();
+                        (i.saved.id.clone(), i.saved.name.clone())
+                    };
+                    let reply = json!({ "muiska": 1, "r": 1, "id": my_id, "name": my_name, "platform": platform(), "port": me.lock().port.unwrap_or(CONTROL_PORT) }).to_string();
+                    let _ = udp_reply.send_to(reply.as_bytes(), SocketAddr::new(from.ip(), DISCOVERY_PORT)).await;
+                }
                 if changed {
                     let _ = app.emit("lan-devices", ());
                 }
@@ -599,6 +627,13 @@ mod tests {
         assert_eq!(normalize_addr("192.168.1.5").unwrap().port(), CONTROL_PORT);
         assert_eq!(normalize_addr("10.0.0.2:5000").unwrap().port(), 5000);
         assert!(normalize_addr("hola").is_err());
+    }
+
+    #[test]
+    fn interfaces_skip_link_local() {
+        let ifs = interfaces();
+        println!("{ifs:?}");
+        assert!(ifs.iter().all(|(ip, _)| !ip.is_loopback() && !ip.is_link_local()));
     }
 
     #[test]

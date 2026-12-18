@@ -1,6 +1,6 @@
 [package]
 name = "muiska"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cliente de música multiplataforma: playlists de Spotify, audio de YouTube Music"
 authors = ["kxtudios"]
 license = "GPL-3.0-or-later"
@@ -36,6 +36,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 
 # YouTube Music (InnerTube): solo búsqueda. El audio lo resuelve yt-dlp (sidecar).
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
+if-addrs = "0.16.0"
 
 # rquickjs-sys (lo usa rustypipe) no trae bindings pregenerados para Android:
 # se generan con bindgen usando la libclang del NDK (ver scripts/android-build.ps1).

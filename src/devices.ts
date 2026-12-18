@@ -125,7 +125,11 @@ export function setupDevices(o: {
         void pair(ip.value, code.value);
       });
       const det = el("details", "dev__more");
-      det.append(el("summary", "", "¿No aparece? Vincular por IP"), manual);
+      det.append(
+        el("summary", "", "¿No aparece? Vincular por IP"),
+        el("p", "setting__hint dev__tip", "Los dos deben estar en la misma Wi-Fi con «Visible en la red local» activado. En Windows, el firewall bloquea Muiska si la red está marcada como pública: permite Muiska cuando Windows lo pregunte o marca tu Wi-Fi como red privada."),
+        manual,
+      );
       nodes.push(det);
     }
     root.replaceChildren(...nodes);

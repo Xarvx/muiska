@@ -193,6 +193,31 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     onPlayer(invoke) { it.volume = v }
   }
 
+  // ---------- Red local ----------
+  // Sin este bloqueo, muchos teléfonos descartan los paquetes broadcast del Wi-Fi para ahorrar
+  // batería y los otros Muiska de la red no aparecen. Solo se mantiene con la red local activa.
+  private var mcLock: android.net.wifi.WifiManager.MulticastLock? = null
+
+  @Command
+  fun lanLock(invoke: Invoke) {
+    val on = invoke.getArgs().optBoolean("on", false)
+    try {
+      val wm = activity.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+      if (on && mcLock == null) {
+        mcLock = wm.createMulticastLock("muiska-lan").apply {
+          setReferenceCounted(false)
+          acquire()
+        }
+      } else if (!on) {
+        mcLock?.release()
+        mcLock = null
+      }
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("Red local: ${e.message ?: e.javaClass.simpleName}", e)
+    }
+  }
+
   /** Barras del sistema según el tema: fondo e iconos (oscuros sobre claro y al revés). */
   @Command
   fun bars(invoke: Invoke) {
