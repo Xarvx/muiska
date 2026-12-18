@@ -304,7 +304,10 @@ svg { display: block; fill: currentColor; }
   background: var(--surface-2);
   border-radius: var(--radius-s);
 }
-.trk__title, .trk__artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk__artist, .trk__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk__title { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.trk__name { min-width: 0; }
+.trk__title > :not(.trk__name) { flex: none; }
 .trk__title { font-weight: 500; }
 .trk__artist { color: var(--text-secondary); font-size: 13px; }
 .trk__e {

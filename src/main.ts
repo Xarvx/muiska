@@ -1410,7 +1410,9 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
   if (t.coverUrl) cover.src = coverSrc(t.coverUrl);
 
   const main = el("div", "trk__main");
-  const title = el("div", "trk__title", t.title);
+  // El texto se recorta en su propio span: así las marcas (E, ≈, ↓) no se pierden tras «…».
+  const title = el("div", "trk__title");
+  title.append(el("span", "trk__name", t.title));
   if (t.explicit) title.append(el("span", "trk__e", "E"));
   if (t.matchScore != null && t.matchScore < LOW_CONFIDENCE) {
     const flag = el("span", "trk__flag", "≈");
