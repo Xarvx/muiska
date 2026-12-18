@@ -47,3 +47,8 @@ credentials*.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Instaladores y builds: van a GitHub Releases, no al repo
+releases/
+*.msi
+*-setup.exe
