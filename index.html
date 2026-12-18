@@ -336,6 +336,15 @@
         </header>
         <div class="lyrics__body" id="lyrics-body"></div>
         <p class="meta lyrics__meta" id="lyrics-meta"></p>
+        <div class="lyrics__ctl" data-state="paused">
+          <button type="button" class="lyrics__play" aria-label="Reproducir">
+            <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+          </button>
+          <span class="lyrics__time lyrics__cur">0:00</span>
+          <div class="lyrics__prog" role="slider" aria-label="Posición" tabindex="-1"><div class="lyrics__fill"></div></div>
+          <span class="lyrics__time lyrics__dur">0:00</span>
+        </div>
       </aside>
 
       <aside class="queue" id="queue" aria-label="Cola de reproducción" hidden>

@@ -1234,11 +1234,37 @@ html.has-titlebar .lyrics { top: var(--title-h); }
 .lyrics__body.is-synced .ly.is-active { color: var(--text-primary); opacity: 1; border-left-color: var(--accent); }
 .ly--gap { font-size: 18px; }
 
+/* Play/pausa y progreso dentro del panel: solo en móvil (en escritorio la barra sigue visible). */
+.lyrics__ctl { display: none; align-items: center; gap: 12px; padding: 4px 16px 14px; }
+.lyrics__play {
+  flex: none; width: 52px; height: 52px; border-radius: 50%;
+  border: 0; padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+  background: var(--text-primary); color: var(--bg-primary);
+  transition: transform var(--t-fast) var(--ease);
+}
+.lyrics__play:active { transform: scale(0.94); }
+.lyrics__play svg { width: 22px; height: 22px; fill: currentColor; }
+.lyrics__play .i-pause { display: none; }
+.lyrics__ctl[data-state="playing"] .i-play { display: none; }
+.lyrics__ctl[data-state="playing"] .i-pause { display: block; }
+.lyrics__ctl[data-state="loading"] .lyrics__play { opacity: 0.6; }
+.lyrics__time { flex: none; min-width: 4ch; font: 500 11px var(--font-mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.lyrics__dur { text-align: right; }
+.lyrics__prog { flex: 1; height: 28px; display: flex; align-items: center; cursor: pointer; position: relative; }
+.lyrics__prog::before { content: ""; position: absolute; inset: 12px 0; border-radius: 2px; background: var(--line); }
+.lyrics__fill {
+  position: relative; height: 4px; width: 100%; border-radius: 2px;
+  background: var(--accent); transform-origin: left; transform: scaleX(0);
+}
+
 @media (max-width: 760px) {
   .lyrics { width: 100vw; border-left: 0; top: 0; bottom: 0; z-index: 45; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   .lyrics__head { padding-top: 18px; }
   .ly { font-size: 25px; }
   .lyrics__close { width: 44px; height: 44px; }
+  .lyrics__ctl { display: flex; }
+  .lyrics__meta { border-top: 0; padding-bottom: 4px; }
 }
 
 /* ---------- Descargas ---------- */

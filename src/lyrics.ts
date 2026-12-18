@@ -173,6 +173,8 @@ export function setupLyrics(o: { player: Player; panel: HTMLElement; button: HTM
       o.onOpen?.();
       void load();
       render();
+      ctl.dataset.state = player.isPlaying ? "playing" : "paused";
+      paintTime(player.position, 0);
     }
   }
 
@@ -193,7 +195,39 @@ export function setupLyrics(o: { player: Player; panel: HTMLElement; button: HTM
     if (!panel.hidden) void load();
     else forTrack = null;
   });
-  player.on("timeUpdate", ({ currentTime }) => sync(currentTime));
+  player.on("timeUpdate", ({ currentTime, duration }) => {
+    sync(currentTime);
+    paintTime(currentTime, duration);
+  });
+
+  // Controles propios (solo se ven en móvil, donde el panel tapa la barra).
+  const ctl = panel.querySelector<HTMLElement>(".lyrics__ctl")!;
+  const playBtn = ctl.querySelector<HTMLButtonElement>(".lyrics__play")!;
+  const prog = ctl.querySelector<HTMLElement>(".lyrics__prog")!;
+  const fill = ctl.querySelector<HTMLElement>(".lyrics__fill")!;
+  const cur = ctl.querySelector<HTMLElement>(".lyrics__cur")!;
+  const dur = ctl.querySelector<HTMLElement>(".lyrics__dur")!;
+  let lastDur = 0;
+  const mmss = (s: number) => {
+    const t = Math.max(0, Math.floor(s));
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+  };
+  function paintTime(t: number, d: number) {
+    if (panel.hidden) return;
+    lastDur = d > 0 ? d : (player.current?.durationMs ?? 0) / 1000;
+    fill.style.transform = `scaleX(${lastDur > 0 ? Math.min(1, t / lastDur) : 0})`;
+    cur.textContent = mmss(t);
+    dur.textContent = mmss(lastDur);
+  }
+  player.on("playStateChange", ({ isPlaying, isLoading }) => {
+    ctl.dataset.state = isLoading ? "loading" : isPlaying ? "playing" : "paused";
+    playBtn.setAttribute("aria-label", isPlaying ? "Pausa" : "Reproducir");
+  });
+  playBtn.addEventListener("click", () => player.toggle());
+  prog.addEventListener("click", (e) => {
+    const r = prog.getBoundingClientRect();
+    if (lastDur > 0 && r.width > 0) player.seek(((e.clientX - r.left) / r.width) * lastDur);
+  });
 
   return { toggle, isOpen: () => !panel.hidden };
 }
