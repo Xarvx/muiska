@@ -1,16 +1,50 @@
 # Muiska
 
-Cliente de música multiplataforma (Windows, Linux, Android) hecho con **Rust + Tauri v2**.
+Reproductor de música de código abierto para **Windows, Linux y Android**, hecho con **Rust + Tauri v2**.
+Sin cuentas, sin API keys y sin anuncios: tu biblioteca vive en tu equipo.
 
-- Importa playlists **públicas** de Spotify sin API keys (parsing del HTML público).
-- Busca cada pista en **YouTube Music** (InnerTube vía `rustypipe`) y extrae el audio con **yt-dlp**.
-- Todo se guarda en una base **SQLite** local.
+![Inicio](docs/screenshots/inicio.jpg)
 
-> Estado: Fase 1 en desarrollo.
+## Qué hace
+
+- **Importa playlists públicas de Spotify** pegando el enlace (sin iniciar sesión ni claves).
+- **Busca y reproduce desde YouTube Music**: canciones, álbumes, artistas y playlists.
+- **Recomendaciones** a partir de lo que escuchas: «Para ti», mixes por artista, novedades, listas de éxitos, estados de ánimo y géneros. Al terminar la cola sigue con una radio parecida.
+- **Letras sincronizadas** con varios proveedores de respaldo.
+- **Descargas** para escuchar sin conexión.
+- **Pantalla completa** en escritorio: carátula, letra al centro y aviso de la siguiente canción con cuenta atrás.
+- **Red local**: vincula tus dispositivos con un código y pasa la música del PC al teléfono (o al revés), haz que suene en varios a la vez o usa uno como control remoto.
+- **Respaldo** de la biblioteca en un archivo para llevarla a otro dispositivo.
+- Interfaz teñida con el color de la carátula, con tema claro/oscuro y atajos de teclado.
+
+| Buscar | Playlist |
+| --- | --- |
+| ![Buscar](docs/screenshots/buscar.jpg) | ![Playlist](docs/screenshots/playlist.jpg) |
+| **Pantalla completa** | **Ajustes** |
+| ![Pantalla completa](docs/screenshots/pantalla-completa.jpg) | ![Ajustes](docs/screenshots/ajustes.jpg) |
+
+## Instalar
+
+Descarga el instalador de la última versión en [Releases](../../releases):
+
+- **Windows**: `Muiska_x.y.z_x64-setup.exe` (o el `.msi`).
+- **Android**: `muiska-x.y.z-arm64.apk` (arm64).
+
+## Cómo funciona
+
+| Parte | Tecnología |
+| --- | --- |
+| Interfaz | TypeScript sin framework + Vite |
+| Núcleo | Rust (Tauri v2), SQLite con `sqlx` |
+| Catálogo de Spotify | lectura del HTML público de la playlist |
+| Búsqueda y recomendaciones | YouTube Music vía [`rustypipe`](https://crates.io/crates/rustypipe) |
+| Audio en escritorio | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (se descarga y actualiza solo) |
+| Audio en Android | servicio nativo en Kotlin con Media3 + [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) |
+| Red local | descubrimiento UDP + control TCP con vinculación por código |
 
 ## Desarrollo
 
-Requisitos en Windows: Rust (toolchain **MSVC**), Node 20+, VS Build Tools, WebView2.
+Requisitos en Windows: Rust (toolchain **MSVC**), Node 20+, VS Build Tools y WebView2.
 
 ```sh
 npm install
@@ -18,17 +52,22 @@ node scripts/fetch-yt-dlp.mjs   # descarga yt-dlp (verifica SHA-256) a src-tauri
 npx tauri dev
 ```
 
-![Reproductor](docs/screenshots/2026-12-11-reproductor.jpg)
+Instalador de escritorio: `npx tauri build` (deja el `.exe` y el `.msi` en `src-tauri/target/release/bundle/`).
+APK de Android: `pwsh scripts/android-build.ps1` (necesita Android SDK/NDK y un keystore propio).
 
 Pruebas:
 
 ```sh
 cd src-tauri
-cargo test                                  # offline
+cargo test                                  # sin red
 cargo test -- --ignored --nocapture         # contra Spotify / YouTube reales
 ```
 
 ### Limitaciones conocidas
 
-- La página embed de Spotify expone como máximo **100 pistas** por playlist.
+- La página pública de Spotify expone como máximo **100 pistas** por playlist.
 - Algunas pistas solo existen en YouTube como subidas de terceros; se marcan con baja confianza.
+
+## Licencia
+
+[GPL-3.0-or-later](LICENSE.md). Muiska no está afiliado a Spotify, YouTube ni Google; úsalo respetando los términos de esos servicios y los derechos de autor de la música.
