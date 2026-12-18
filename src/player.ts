@@ -132,6 +132,11 @@ export class Player {
   }
 
   // ---------- Estado ----------
+  /** Segundo actual de la pista. */
+  get position(): number {
+    return this.audio.currentTime || 0;
+  }
+
   get current(): TrackRow | null {
     return this.queue[this.index] ?? this.ghost;
   }

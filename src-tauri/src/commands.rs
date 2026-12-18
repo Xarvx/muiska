@@ -42,6 +42,29 @@ pub async fn resync_playlist(state: State<'_, AppState>, playlist_id: i64) -> Ap
     })
 }
 
+/// Encola descargas para escuchar sin conexión (progreso: evento `download-progress`).
+#[tauri::command]
+pub fn download_tracks(app: tauri::AppHandle, items: Vec<crate::downloads::Item>) {
+    crate::downloads::enqueue(&app, items);
+}
+
+#[tauri::command]
+pub async fn list_downloads(state: State<'_, AppState>) -> AppResult<Vec<crate::downloads::Download>> {
+    crate::downloads::list(&state.db).await
+}
+
+/// Borra descargas; sin ids, todas. Devuelve cuántas.
+#[tauri::command]
+pub async fn delete_downloads(state: State<'_, AppState>, video_ids: Vec<String>) -> AppResult<usize> {
+    crate::downloads::remove(&state.db, &video_ids).await
+}
+
+/// Letra de una canción (caché o proveedores públicos). `None` si nadie la tiene.
+#[tauri::command]
+pub async fn get_lyrics(state: State<'_, AppState>, query: crate::lyrics::Query, force: Option<bool>) -> AppResult<Option<crate::lyrics::Lyrics>> {
+    crate::lyrics::get(&state.db, &state.http, &state.ytm, &query, force.unwrap_or(false)).await
+}
+
 #[tauri::command]
 pub async fn list_playlists(state: State<'_, AppState>) -> AppResult<Vec<PlaylistSummary>> {
     db::list_playlists(&state.db).await
@@ -154,10 +177,15 @@ pub async fn save_backup(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     app: Option<std::collections::BTreeMap<String, String>>,
+    date: Option<String>,
 ) -> AppResult<Option<String>> {
     let b = db::export_backup(&state.db, app).await?;
     let json = serde_json::to_string_pretty(&b).map_err(|e| crate::error::AppError::Other(e.to_string()))?;
-    let name = format!("muiska-respaldo-{}.json", crate::backup_io::today());
+    // La fecha local la pone la UI (Rust solo sabe UTC sin más dependencias).
+    let date = date
+        .filter(|d| d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-'))
+        .unwrap_or_else(crate::backup_io::today);
+    let name = format!("muiska-respaldo-{date}.json");
     crate::backup_io::save(&window, &name, json).await
 }
 

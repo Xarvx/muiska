@@ -246,6 +246,16 @@
             <p class="meta" id="engine-status" role="status" aria-live="polite"></p>
           </div>
           <div class="block">
+            <h2 class="section-title">Descargas</h2>
+            <p class="setting__hint">Las canciones descargadas suenan sin conexión. Se guardan dentro de la app.</p>
+            <p class="meta" id="dl-summary"></p>
+            <div class="profile__actions">
+              <button type="button" class="btn-ghost btn-ghost--accent" id="dl-open">Ver descargas</button>
+              <button type="button" class="btn-ghost btn-ghost--danger" id="dl-clear">Borrar todas</button>
+            </div>
+          </div>
+
+          <div class="block">
             <h2 class="section-title">Respaldo</h2>
             <p class="setting__hint">Guarda tus playlists, «Me gusta», historial, ajustes y perfil en un archivo para llevarlos a otro dispositivo.</p>
             <div class="profile__actions">
@@ -273,6 +283,7 @@
                 </button>
                 <span class="meta" id="detail-stats"></span>
                 <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>
+                <button type="button" class="btn-ghost" id="detail-download" hidden>↓ Descargar</button>
                 <button type="button" class="btn-ghost" id="detail-sync" hidden title="Volver a leer la playlist de Spotify">↻ Sincronizar</button>
                 <button type="button" class="btn-ghost" id="detail-rename" hidden>Renombrar</button>
                 <button type="button" class="btn-ghost btn-ghost--danger" id="detail-delete" hidden>Eliminar</button>
@@ -313,6 +324,18 @@
           </div>
           <ol class="nowpanel__list" id="nowpanel-list"></ol>
         </section>
+      </aside>
+
+      <aside class="lyrics" id="lyrics" aria-label="Letra" hidden>
+        <header class="lyrics__head">
+          <div class="lyrics__titles">
+            <h2 class="lyrics__title">Letra</h2>
+            <span class="lyrics__song" id="lyrics-song"></span>
+          </div>
+          <button type="button" class="queue__close lyrics__close" aria-label="Cerrar letra">✕</button>
+        </header>
+        <div class="lyrics__body" id="lyrics-body"></div>
+        <p class="meta lyrics__meta" id="lyrics-meta"></p>
       </aside>
 
       <aside class="queue" id="queue" aria-label="Cola de reproducción" hidden>
@@ -384,6 +407,9 @@
           <span class="meta bar__codec" id="bar-codec"></span>
           <button class="ctl ctl--stroke ctl--mode ctl--desk" id="ctl-nowpanel" type="button" aria-label="Panel Reproduciendo" aria-pressed="false" title="Panel «Reproduciendo»">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM14 5v14"/></svg>
+          </button>
+          <button class="ctl ctl--stroke ctl--mode" id="ctl-lyrics" type="button" aria-label="Letra" aria-pressed="false" title="Letra (Y)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 10h14M4 14h8M4 18h11M18 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7M18 13.5l3-1"/></svg>
           </button>
           <button class="ctl ctl--stroke ctl--mode" id="ctl-queue" type="button" aria-label="Cola de reproducción" aria-pressed="false" title="Cola (Q)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h6M15 14v7l6-3.5z"/></svg>

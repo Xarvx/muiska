@@ -11,6 +11,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -69,7 +70,8 @@ object NativePlayer {
       }.build()
     )
     val player = ExoPlayer.Builder(app)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(http))
+      // DefaultDataSource: `file://` (descargas) del disco y el resto por OkHttp.
+      .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http)))
       .setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
         /* handleAudioFocus = */ true,

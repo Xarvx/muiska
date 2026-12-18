@@ -21,6 +21,18 @@ import { onTheme, previewAccent, setCover, themeState } from "./theme";
 import { IS_ANDROID, native } from "./native-audio";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { setupLyrics } from "./lyrics";
+import {
+  badgeSlot,
+  download,
+  downloadList,
+  downloadsSize,
+  isDownloaded,
+  onDownloads,
+  refreshDownloads,
+  removeAllDownloads,
+  removeDownloads,
+} from "./downloads";
 import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
 import { motionMs, onSettings, setSetting, settings, type Settings } from "./settings";
@@ -87,6 +99,7 @@ const els = {
   dRename: $<HTMLButtonElement>("detail-rename"),
   dDelete: $<HTMLButtonElement>("detail-delete"),
   dSync: $<HTMLButtonElement>("detail-sync"),
+  dDownload: $<HTMLButtonElement>("detail-download"),
 };
 
 const player = new Player();
@@ -159,6 +172,7 @@ function showView(next: ViewName) {
   if (next === "profile") void renderProfile();
   if (next === "settings") {
     syncSettingsUi();
+    renderDownloadSettings();
     void loadEngine();
   }
 }
@@ -659,6 +673,8 @@ function openDetail(d: DetailData) {
   els.dDelete.hidden = !detailPlaylist || isLikedPl(detailPlaylist);
   els.dSync.hidden = detailPlaylist?.source !== "spotify";
   els.dSync.disabled = false;
+  els.dDownload.hidden = d.key === DOWNLOADS_KEY || !d.tracks.length;
+  syncDownloadButton();
   resetDelete();
   els.cover.src = coverSrc(d.cover);
   els.cover.classList.toggle("cover--liked", !d.cover && isLikedPl(d.playlist ?? null));
@@ -850,6 +866,13 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
   if (t.id > 0) {
     items.push({ label: "Elegir otra versión…", run: () => void pickVersion(t, at) });
   }
+  if (t.id > 0 || t.videoId) {
+    items.push(
+      isDownloaded(t)
+        ? { label: "Borrar descarga", run: () => void removeDownloads([t]).then(() => toast("Descarga borrada")) }
+        : { label: "Descargar", run: () => void startDownload([t]) },
+    );
+  }
   if (o.removeIndex != null) {
     items.push({ separator: true }, { label: "Quitar de la playlist", danger: true, run: () => void removeFromPlaylist(o.removeIndex!) });
   }
@@ -977,6 +1000,7 @@ function sectionMenu(): MenuItem[] {
     here.push({ label: "Reproducir todo", run: () => playFromSelected(0) });
     if (!isLocal(detailPlaylist)) here.push({ label: "Guardar en una playlist…", run: () => openAddMenu(els.dAdd, detailTracks) });
     if (detailPlaylist?.source === "spotify") here.push({ label: "Sincronizar con Spotify", run: () => els.dSync.click() });
+    if (detailKey !== DOWNLOADS_KEY) here.push({ label: "Descargar todo", run: () => void startDownload(detailTracks) });
   }
   return [...here, ...nav].filter((it, i) => !(it.separator && i === 0));
 }
@@ -1013,6 +1037,111 @@ function ago(ts: number): string {
   if (s < 86400) return `HACE ${Math.floor(s / 3600)} H`;
   return `HACE ${Math.floor(s / 86400)} D`;
 }
+
+// ---------- Descargas ----------
+const DOWNLOADS_KEY = "downloads";
+
+async function startDownload(tracks: readonly TrackRow[]) {
+  try {
+    const n = await download(tracks);
+    toast(n ? (n === 1 ? "Descargando 1 canción…" : `Descargando ${n} canciones…`) : "Ya está descargado");
+  } catch (err) {
+    toast(errMessage(err));
+  }
+}
+
+function syncDownloadButton() {
+  if (els.dDownload.hidden) return;
+  const all = detailTracks.length > 0 && detailTracks.every(isDownloaded);
+  els.dDownload.textContent = all ? "✓ Descargada" : "↓ Descargar";
+  els.dDownload.classList.toggle("is-done", all);
+}
+
+els.dDownload.addEventListener("click", () => {
+  if (detailTracks.every(isDownloaded)) {
+    const at = els.dDownload.getBoundingClientRect();
+    openMenu(
+      [{ label: "Borrar descargas de esta lista", danger: true, run: () => void removeDownloads(detailTracks).then((n) => toast(`${n} descargas borradas`)) }],
+      { x: at.left, y: at.bottom + 4 },
+    );
+    return;
+  }
+  void startDownload(detailTracks);
+});
+
+function fmtBytes(n: number) {
+  if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+function openDownloads(refresh = false) {
+  // Con pista de la biblioteca: se reproduce como esa pista; si no, como video suelto (id < 0).
+  const rows: TrackRow[] = downloadList().map((d, i) => ({
+    id: d.trackId ?? -(i + 1) * 1_000_003,
+    position: i,
+    spotifyUri: "",
+    title: d.title ?? d.videoId,
+    artists: d.artists ?? "",
+    album: null,
+    durationMs: d.durationMs ?? 0,
+    explicit: false,
+    coverUrl: d.coverUrl ?? `https://i.ytimg.com/vi/${d.videoId}/mqdefault.jpg`,
+    videoId: d.videoId,
+    matchScore: null,
+  }));
+  const stats = `${rows.length} PISTAS · ${fmtBytes(downloadsSize())}`;
+  if (refresh) {
+    // Ya abierta: se actualiza en su sitio, sin saltar arriba.
+    detailTracks = rows;
+    statsBase = stats;
+    els.stats.textContent = stats;
+    renderTracks();
+    return;
+  }
+  openDetail({
+    key: DOWNLOADS_KEY,
+    kicker: "SIN CONEXIÓN",
+    title: "Descargas",
+    cover: rows[0]?.coverUrl ?? null,
+    stats,
+    tracks: rows,
+    albums: [],
+  });
+}
+
+function renderDownloadSettings() {
+  const n = downloadList().length;
+  $("dl-summary").textContent = n ? `${n} ${n === 1 ? "CANCIÓN" : "CANCIONES"} · ${fmtBytes(downloadsSize())}` : "NINGUNA DESCARGA";
+  $<HTMLButtonElement>("dl-clear").disabled = n === 0;
+  $<HTMLButtonElement>("dl-open").disabled = n === 0;
+}
+
+onDownloads(() => {
+  renderDownloadSettings();
+  syncDownloadButton();
+  if (detailKey === DOWNLOADS_KEY && view === "detail") openDownloads(true);
+});
+$("dl-open").addEventListener("click", () => openDownloads());
+{
+  const clear = $<HTMLButtonElement>("dl-clear");
+  clear.addEventListener("click", async () => {
+    if (clear.dataset.armed !== "1") {
+      clear.dataset.armed = "1";
+      clear.textContent = "¿Borrar todas? Toca otra vez";
+      setTimeout(() => {
+        clear.dataset.armed = "";
+        clear.textContent = "Borrar todas";
+      }, 3000);
+      return;
+    }
+    clear.dataset.armed = "";
+    clear.textContent = "Borrar todas";
+    const n = await removeAllDownloads();
+    toast(`${n} descargas borradas`);
+  });
+}
+void refreshDownloads();
 
 els.dSync.addEventListener("click", async () => {
   const p = detailPlaylist;
@@ -1317,6 +1446,7 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
       removeIndex: editable ? i : undefined,
     }),
   );
+  main.firstElementChild?.append(badgeSlot(t));
   li.append(n, cover, main, el("span", "trk__dur", mmss(t.durationMs / 1000)), acts);
   return li;
 }
@@ -1532,7 +1662,15 @@ els.shuffle.addEventListener("click", () => player.setShuffle(!player.shuffle));
 els.repeat.addEventListener("click", () => player.cycleRepeat());
 player.on("modeChange", syncModes);
 
+const lyricsPanel = setupLyrics({
+  player,
+  panel: $("lyrics"),
+  button: $<HTMLButtonElement>("ctl-lyrics"),
+  onOpen: () => toggleQueue(false),
+});
+
 function toggleQueue(open = els.queue.hidden) {
+  if (open && lyricsPanel.isOpen()) lyricsPanel.toggle(false);
   els.queue.hidden = !open;
   els.queueBtn.setAttribute("aria-pressed", String(open));
   if (open) renderQueue();
@@ -1632,6 +1770,8 @@ document.addEventListener("keydown", (e) => {
     void toggleLike(player.current);
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "q" && !target.closest("button")) {
     toggleQueue();
+  } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "y" && !target.closest("button")) {
+    lyricsPanel.toggle();
   } else if (e.key === "/" || (e.ctrlKey && e.key.toLowerCase() === "k")) {
     e.preventDefault();
     showView("search");
@@ -1698,6 +1838,7 @@ attachMenu(els.bar, () => [
   { label: player.shuffle ? "Desactivar aleatorio" : "Activar aleatorio", run: () => player.setShuffle(!player.shuffle) },
   { label: `Repetir: ${REPEAT_LABEL[player.repeat]} → siguiente modo`, run: () => player.cycleRepeat() },
   { label: els.queue.hidden ? "Mostrar cola" : "Ocultar cola", hint: "Q", run: () => toggleQueue() },
+  { label: lyricsPanel.isOpen() ? "Ocultar letra" : "Ver letra", hint: "Y", run: () => lyricsPanel.toggle() },
 ]);
 
 // ---------- Motor de audio (yt-dlp) ----------
@@ -1891,6 +2032,10 @@ function closeNowPlaying() {
 function handleBack(): boolean {
   if (document.querySelector(".menu")) {
     closeMenu();
+    return true;
+  }
+  if (lyricsPanel.isOpen()) {
+    lyricsPanel.toggle(false);
     return true;
   }
   if (npOpen()) {

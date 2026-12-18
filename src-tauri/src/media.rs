@@ -25,6 +25,30 @@ pub struct PreparedTrack {
     pub stream_ua: Option<String>,
 }
 
+/// Si la pista está descargada: un «stream» que apunta al archivo (`file://` en Android;
+/// en escritorio `stream://` ya sirve el archivo por su cuenta). No toca la red.
+async fn local_stream(state: &AppState, video_id: &str) -> AppResult<Option<CachedStream>> {
+    let Some((d, path)) = crate::downloads::local(&state.db, video_id).await? else { return Ok(None) };
+    let url = url_from_path(&path);
+    Ok(Some(CachedStream {
+        video_id: video_id.to_owned(),
+        url,
+        mime: d.mime,
+        codec: d.codec,
+        bitrate: d.bitrate,
+        content_length: Some(d.bytes),
+        expires_at: i64::MAX,
+        user_agent: None,
+        headers: None,
+    }))
+}
+
+fn url_from_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = if s.starts_with('/') { s } else { format!("/{s}") };
+    format!("file://{}", s.split('/').map(|seg| urlencoding::encode(seg).into_owned()).collect::<Vec<_>>().join("/").replace("%3A", ":"))
+}
+
 /// En Android el WebView no reproduce: el reproductor nativo recibe la URL directa.
 fn native_stream(s: &CachedStream) -> (Option<String>, Option<String>) {
     if cfg!(target_os = "android") {
@@ -85,7 +109,11 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
     let mut m = ensure_match(state, track_id).await?;
     // Si el video elegido desapareció de YouTube, se busca otro (hasta 2 veces).
     let mut gone: Vec<String> = Vec::new();
+    let mut local = local_stream(state, &m.video_id).await?;
     let (s, thumbnail) = loop {
+        if let Some(l) = local.take() {
+            break (l, None);
+        }
         match ensure_stream(state, &m.video_id, false).await {
             Ok(r) => break r,
             Err(AppError::VideoGone(why)) if gone.len() < 2 => {
@@ -133,7 +161,10 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
 
 /// Prepara un video de YouTube Music directamente (resultado de búsqueda), sin pista en la base.
 pub async fn prepare_video(state: &AppState, video_id: &str, cover_url: Option<String>) -> AppResult<PreparedTrack> {
-    let (s, thumbnail) = ensure_stream(state, video_id, false).await?;
+    let (s, thumbnail) = match local_stream(state, video_id).await? {
+        Some(l) => (l, None),
+        None => ensure_stream(state, video_id, false).await?,
+    };
     let cover_url = cover_url
         .or(thumbnail)
         .or_else(|| Some(format!("https://i.ytimg.com/vi/{video_id}/mqdefault.jpg")));

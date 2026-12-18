@@ -28,6 +28,29 @@ export interface TrackRow {
   matchScore: number | null;
 }
 
+export interface Download {
+  videoId: string;
+  path: string;
+  mime: string | null;
+  codec: string | null;
+  bitrate: number | null;
+  bytes: number;
+  title: string | null;
+  artists: string | null;
+  createdAt: number;
+  trackId: number | null;
+  durationMs: number | null;
+  coverUrl: string | null;
+}
+
+export interface Lyrics {
+  provider: string;
+  /** LRC con marcas [mm:ss.xx]. */
+  synced: string | null;
+  plain: string | null;
+  source: string | null;
+}
+
 export interface PreparedTrack {
   trackId: number;
   videoId: string;
@@ -140,10 +163,22 @@ export const api = {
   profileSummary: (since: number) => invoke<ProfileSummary>("profile_summary", { since }),
   ytdlpStatus: () => invoke<YtDlpStatus>("ytdlp_status"),
   ytdlpUpdate: () => invoke<YtDlpOutcome | null>("ytdlp_update"),
+  downloadTracks: (items: { trackId: number | null; videoId: string | null; title: string; artists: string }[]) =>
+    invoke<void>("download_tracks", { items }),
+  listDownloads: () => invoke<Download[]>("list_downloads"),
+  deleteDownloads: (videoIds: string[]) => invoke<number>("delete_downloads", { videoIds }),
+  lyrics: (
+    query: { title: string; artists: string; album: string | null; durationMs: number; videoId: string | null },
+    force = false,
+  ) => invoke<Lyrics | null>("get_lyrics", { query, force }),
   resyncPlaylist: (playlistId: number) =>
     invoke<{ playlist: PlaylistSummary; added: number; removed: number }>("resync_playlist", { playlistId }),
   /** Diálogo de guardar del sistema. `null` si el usuario canceló. */
-  saveBackup: (app: Record<string, string>) => invoke<string | null>("save_backup", { app }),
+  saveBackup: (app: Record<string, string>) => {
+    const d = new Date();
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return invoke<string | null>("save_backup", { app, date });
+  },
   /** Diálogo de abrir del sistema + restaurar. `null` si el usuario canceló. */
   openBackup: () =>
     invoke<{ playlists: number; tracks: number; plays: number; app?: Record<string, string> } | null>("open_backup"),

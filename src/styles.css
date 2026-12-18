@@ -1190,3 +1190,61 @@ html[data-motion="full"] .quick__tile:active, html[data-motion="full"] .prow:act
   .swatch { width: 40px; height: 40px; }
   .swatch--custom { width: auto; height: 40px; justify-self: start; }
 }
+
+/* ---------- Letra ---------- */
+.lyrics {
+  position: fixed; z-index: 40; right: 0; top: 0; bottom: var(--bar-h);
+  width: min(460px, 100vw);
+  display: flex; flex-direction: column;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 12%, transparent), transparent 45%),
+    var(--surface-1);
+  border-left: 1px solid var(--line);
+  animation: queue-in var(--t-med) var(--ease);
+}
+html.has-titlebar .lyrics { top: var(--title-h); }
+.lyrics__head { display: flex; align-items: flex-start; gap: 10px; padding: 16px 16px 8px; }
+.lyrics__titles { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.lyrics__title { font-size: 18px; font-weight: 700; letter-spacing: -0.03em; }
+.lyrics__song { color: var(--text-secondary); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lyrics__body {
+  flex: 1; overflow-y: auto; padding: 18px 24px 40vh;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(180deg, transparent 0, #000 36px, #000 calc(100% - 64px), transparent);
+}
+.lyrics__meta { padding: 8px 16px 14px; border-top: 1px solid var(--line); font-size: 10.5px; }
+.lyrics__msg { color: var(--text-secondary); margin: 24px 0 14px; }
+
+.ly {
+  font-size: 22px; line-height: 1.32; font-weight: 650; letter-spacing: -0.02em;
+  color: var(--text-primary); margin: 0 0 14px;
+  white-space: pre-line;
+}
+.ly--plain { font-size: 18px; font-weight: 500; line-height: 1.55; margin-bottom: 22px; color: var(--text-primary); }
+.lyrics__body.is-synced .ly {
+  color: var(--text-muted); cursor: pointer;
+  padding-left: 12px; margin-left: -12px; border-left: 3px solid transparent;
+  transition: color var(--t-med) var(--ease), border-color var(--t-med) var(--ease), opacity var(--t-med) var(--ease);
+}
+.lyrics__body.is-synced .ly:hover { color: var(--text-secondary); }
+.lyrics__body.is-synced .ly.is-past { color: var(--text-secondary); opacity: 0.6; }
+.lyrics__body.is-synced .ly.is-active { color: var(--text-primary); opacity: 1; border-left-color: var(--accent); }
+.ly--gap { font-size: 18px; }
+
+@media (max-width: 760px) {
+  .lyrics { width: 100vw; border-left: 0; top: 0; bottom: 0; z-index: 45; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .lyrics__head { padding-top: 18px; }
+  .ly { font-size: 25px; }
+  .lyrics__close { width: 44px; height: 44px; }
+}
+
+/* ---------- Descargas ---------- */
+.trk__dl {
+  display: inline-block; margin-left: 6px; vertical-align: 1px;
+  font: 600 10px/1 var(--font-mono); letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+.trk__dl.is-done { color: var(--accent); }
+.trk__dl.is-busy { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.trk__dl.is-error { color: var(--danger); }
+#detail-download.is-done { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }

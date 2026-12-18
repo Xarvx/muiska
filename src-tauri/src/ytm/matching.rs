@@ -127,7 +127,7 @@ fn version_penalty(wanted: &str, cand: &str) -> f64 {
 
 /// Quita sufijos que Spotify y YouTube escriben distinto: "(feat. …)",
 /// " - 2009 Remaster", "[Official Video]", etc.
-fn strip_noise(s: &str) -> String {
+pub(crate) fn strip_noise(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0u32;
     for ch in s.chars() {
@@ -191,7 +191,7 @@ fn normalize(s: &str) -> String {
     out.trim().to_owned()
 }
 
-fn split_artists_raw(s: &str) -> Vec<&str> {
+pub(crate) fn split_artists_raw(s: &str) -> Vec<&str> {
     s.split(',').map(str::trim).filter(|a| !a.is_empty()).collect()
 }
 

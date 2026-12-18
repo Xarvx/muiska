@@ -46,12 +46,12 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, r
 /// Un trozo de audio ya descargado.
 #[derive(Clone)]
 pub struct Chunk {
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
     /// `Content-Range` de googlevideo, si lo envió.
     content_range: Option<String>,
-    mime: String,
+    pub(crate) mime: String,
     start: u64,
-    total: Option<i64>,
+    pub(crate) total: Option<i64>,
 }
 
 /// Primeros trozos de las pistas precargadas: el primer sonido no espera a googlevideo.
@@ -78,7 +78,7 @@ impl Warm {
 /// Descarga el primer trozo de `video_id` para tenerlo listo (pista precargada).
 pub async fn warm(state: &AppState, video_id: &str) -> AppResult<()> {
     check_id(video_id)?;
-    if state.audio_warm.get(video_id).is_some() {
+    if state.audio_warm.get(video_id).is_some() || crate::downloads::local(&state.db, video_id).await?.is_some() {
         return Ok(());
     }
     let chunk = fetch_chunk(state, video_id, 0, FIRST_CHUNK - 1).await?;
@@ -95,7 +95,7 @@ fn check_id(video_id: &str) -> AppResult<()> {
 
 /// Pide `start..=end` a googlevideo con reintentos. Un 403 suelto se reintenta tal cual
 /// (a veces responde otro servidor de la CDN); solo el segundo 403 seguido re-resuelve la URL.
-async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, end: u64) -> AppResult<Chunk> {
+pub(crate) async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, end: u64) -> AppResult<Chunk> {
     let (mut stream, _) = media::ensure_stream(state, video_id, false).await?;
     let mut last_err = String::new();
     let mut soft_retry_used = false;
@@ -113,6 +113,9 @@ async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, end: u64) -> 
         }
         if let (Some(ua), false) = (&stream.user_agent, extra.contains_key("User-Agent")) {
             upstream = upstream.header(header::USER_AGENT, ua);
+        }
+        if stream.url.contains("&c=WEB") && !extra.contains_key("Origin") {
+            upstream = upstream.header(header::ORIGIN, "https://www.youtube.com").header(header::REFERER, "https://www.youtube.com/");
         }
         upstream = upstream.header(header::RANGE, format!("bytes={start}-{end}"));
         let res = match upstream.send().await {
@@ -189,6 +192,11 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         None => size - 1,
     };
 
+    // Descargada: se sirve del disco (sin red).
+    if let Some((d, path)) = crate::downloads::local(&state.db, video_id).await? {
+        return serve_file(&path, d.mime.as_deref(), range).await;
+    }
+
     let warm = if start == 0 { state.audio_warm.get(video_id) } else { None };
     let chunk = match warm {
         Some(c) if (c.body.len() as u64) <= end + 1 => c,
@@ -217,6 +225,32 @@ async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<V
         (None, None) => b.status(StatusCode::OK),
     };
     Ok(b.body(chunk.body).unwrap())
+}
+
+async fn serve_file(path: &std::path::Path, mime: Option<&str>, range: Option<(u64, Option<u64>)>) -> AppResult<Response<Vec<u8>>> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut f = tokio::fs::File::open(path).await?;
+    let total = f.metadata().await?.len();
+    let start = range.map_or(0, |(s, _)| s);
+    if start >= total {
+        return Ok(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).body(Vec::new()).unwrap());
+    }
+    // Trozos de 4 MiB: el WebView pide el resto según lo necesita.
+    let end = range.and_then(|(_, e)| e).unwrap_or(total - 1).min(total - 1).min(start + 4 * CHUNK - 1);
+    f.seek(std::io::SeekFrom::Start(start)).await?;
+    let mut body = vec![0u8; (end - start + 1) as usize];
+    f.read_exact(&mut body).await?;
+    let mime = mime.unwrap_or("audio/webm");
+    let mime = mime.split(';').next().unwrap_or(mime).trim();
+    Ok(Response::builder()
+        .status(StatusCode::PARTIAL_CONTENT)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, body.len())
+        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(body)
+        .unwrap())
 }
 
 /// `bytes=START-` o `bytes=START-END` (no admitimos multi-rango ni sufijos).

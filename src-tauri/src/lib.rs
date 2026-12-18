@@ -8,6 +8,8 @@ pub mod error;
 pub mod media;
 pub mod native;
 pub mod backup_io;
+pub mod lyrics;
+pub mod downloads;
 pub mod spotify;
 pub mod ytdlp;
 pub mod ytm;
@@ -30,11 +32,13 @@ pub struct AppState {
     pub covers: covers::Jobs,
     /// Primeros trozos de audio de las pistas precargadas.
     pub audio_warm: audio_proxy::Warm,
+    /// Descargas en marcha.
+    pub downloads: downloads::Jobs,
 }
 
 impl AppState {
     pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp) -> Self {
-        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default() }
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), downloads: Default::default() }
     }
 
     pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -57,6 +61,7 @@ pub fn run() {
             // $APPDATA/studio.kxtudios.muiska/ en Windows, ~/.local/share/… en Linux.
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            downloads::init(&dir);
 
             let db = tauri::async_runtime::block_on(db::open(&dir.join("muiska.db")))?;
             let http = spotify::http_client()?;
@@ -92,6 +97,10 @@ pub fn run() {
             commands::import_spotify_playlist,
             commands::list_playlists,
             commands::resync_playlist,
+            commands::get_lyrics,
+            commands::download_tracks,
+            commands::list_downloads,
+            commands::delete_downloads,
             commands::get_playlist_tracks,
             commands::prepare_track,
             commands::search_ytm,
