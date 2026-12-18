@@ -27,6 +27,7 @@ import { IS_ANDROID, native } from "./native-audio";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { setupLyrics } from "./lyrics";
+import { setupFullscreen } from "./fullscreen";
 import {
   badgeSlot,
   download,
@@ -2005,6 +2006,15 @@ const lyricsPanel = setupLyrics({
   onOpen: () => toggleQueue(false),
 });
 
+const fullscreen = setupFullscreen({
+  player,
+  button: $<HTMLButtonElement>("ctl-fullscreen"),
+  onVolume: () => {
+    els.vol.value = String(player.volume);
+    syncVol();
+  },
+});
+
 function toggleQueue(open = els.queue.hidden) {
   if (open && lyricsPanel.isOpen()) lyricsPanel.toggle(false);
   els.queue.hidden = !open;
@@ -2096,6 +2106,7 @@ syncVol();
 els.vol.addEventListener("input", () => {
   player.setVolume(Number(els.vol.value));
   syncVol();
+  fullscreen.syncVolume();
 });
 
 // ---------- Atajos de escritorio ----------
@@ -2106,6 +2117,8 @@ document.addEventListener("keydown", (e) => {
     void toggleLike(player.current);
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "q" && !target.closest("button")) {
     toggleQueue();
+  } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "f" && !target.closest("button") && !isMobile()) {
+    void fullscreen.toggle();
   } else if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "y" && !target.closest("button")) {
     lyricsPanel.toggle();
   } else if (e.key === "/" || (e.ctrlKey && e.key.toLowerCase() === "k")) {
@@ -2367,6 +2380,10 @@ function closeNowPlaying() {
  * Android salga de la app. MainActivity.kt llama a `window.__muiskaBack()`.
  */
 function handleBack(): boolean {
+  if (fullscreen.isOpen()) {
+    void fullscreen.toggle(false);
+    return true;
+  }
   if (document.querySelector(".menu")) {
     closeMenu();
     return true;
