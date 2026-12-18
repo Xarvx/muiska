@@ -28,6 +28,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { setupLyrics } from "./lyrics";
 import { setupFullscreen } from "./fullscreen";
+import { setupRemote } from "./remote";
+import { setupDevices } from "./devices";
 import {
   badgeSlot,
   download,
@@ -814,6 +816,7 @@ $("head-settings").addEventListener("click", () => showView("settings"));
 let settingsPage: string | null = null;
 function openSettingsPage(page: string | null) {
   settingsPage = page;
+  if (page === "devices") void devices.load();
   $("settings-home").hidden = page !== null;
   document.querySelectorAll<HTMLElement>(".spage").forEach((p) => (p.hidden = p.dataset.page !== page));
   document.querySelector<HTMLElement>("#view-settings .view__head")!.hidden = page !== null;
@@ -2013,6 +2016,23 @@ const fullscreen = setupFullscreen({
     els.vol.value = String(player.volume);
     syncVol();
   },
+});
+
+const remote = setupRemote({
+  player,
+  toast,
+  showRemote: (src, label) => void fullscreen.toggle(true, src, label),
+});
+const devices = setupDevices({
+  remote,
+  toast,
+  openMenu,
+  simpleMode: () => void fullscreen.toggle(true),
+  openSettings: () => {
+    showView("settings");
+    openSettingsPage("devices");
+  },
+  menuButton: $<HTMLButtonElement>("ctl-devices"),
 });
 
 function toggleQueue(open = els.queue.hidden) {

@@ -8,6 +8,7 @@ pub mod error;
 pub mod media;
 pub mod native;
 pub mod backup_io;
+pub mod lan;
 pub mod lyrics;
 pub mod recs;
 pub mod downloads;
@@ -35,11 +36,13 @@ pub struct AppState {
     pub audio_warm: audio_proxy::Warm,
     /// Descargas en marcha.
     pub downloads: downloads::Jobs,
+    /// Vinculación con otros equipos de la red local.
+    pub lan: lan::Lan,
 }
 
 impl AppState {
-    pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp) -> Self {
-        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), downloads: Default::default() }
+    pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp, lan: lan::Lan) -> Self {
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), downloads: Default::default(), lan }
     }
 
     pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -71,7 +74,19 @@ pub fn run() {
             ytdlp_update::cleanup(&managed);
             let ytdlp = ytdlp::YtDlp::locate_with(Some(dir.join("yt-dlp-cache")), Some(managed));
             eprintln!("[muiska] yt-dlp: {}", ytdlp.binary().display());
-            app.manage(AppState::new(db, http, ytm, ytdlp));
+            // Recién instalado no hay yt-dlp: se descarga ya, sin esperar a la comprobación diaria.
+            #[cfg(desktop)]
+            let ytdlp_missing = !ytdlp.binary().is_file();
+            let lan = lan::Lan::load(&dir);
+            if lan.enabled() {
+                let (lan, handle) = (lan.clone(), app.handle().clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = lan.set_enabled(&handle, true).await {
+                        eprintln!("[lan] {e}");
+                    }
+                });
+            }
+            app.manage(AppState::new(db, http, ytm, ytdlp, lan));
 
             // Caché de carátulas con tope (las menos usadas se borran primero).
             let covers = dir.join("covers");
@@ -85,7 +100,9 @@ pub fn run() {
             {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    if !ytdlp_missing {
+                        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    }
                     let state = handle.state::<AppState>();
                     if let Err(e) = ytdlp_update::update(&state.http, &state.ytdlp, false).await {
                         eprintln!("[yt-dlp] no se pudo comprobar la actualización: {e}");
@@ -132,6 +149,15 @@ pub fn run() {
             commands::explore_genre,
             commands::radio_tracks,
             commands::search_suggest,
+            commands::lan_status,
+            commands::lan_enable,
+            commands::lan_set_name,
+            commands::lan_devices,
+            commands::lan_start_pairing,
+            commands::lan_pair,
+            commands::lan_connect,
+            commands::lan_send,
+            commands::lan_forget,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");

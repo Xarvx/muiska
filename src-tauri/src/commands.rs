@@ -326,3 +326,51 @@ pub async fn search_suggest(state: State<'_, AppState>, query: String) -> AppRes
     }
     state.ytm.suggest(query.trim()).await
 }
+// ---------- Red local ----------
+
+#[tauri::command]
+pub fn lan_status(state: State<'_, AppState>) -> crate::lan::Status {
+    state.lan.status()
+}
+
+#[tauri::command]
+pub async fn lan_enable(app: tauri::AppHandle, state: State<'_, AppState>, on: bool) -> AppResult<crate::lan::Status> {
+    state.lan.set_enabled(&app, on).await?;
+    Ok(state.lan.status())
+}
+
+#[tauri::command]
+pub fn lan_set_name(state: State<'_, AppState>, name: String) -> crate::lan::Status {
+    state.lan.set_name(&name);
+    state.lan.status()
+}
+
+#[tauri::command]
+pub fn lan_devices(state: State<'_, AppState>) -> Vec<crate::lan::Device> {
+    state.lan.devices()
+}
+
+#[tauri::command]
+pub fn lan_start_pairing(state: State<'_, AppState>) -> String {
+    state.lan.start_pairing()
+}
+
+#[tauri::command]
+pub async fn lan_pair(app: tauri::AppHandle, state: State<'_, AppState>, addr: String, code: String) -> AppResult<crate::lan::Peer> {
+    state.lan.pair(&app, &addr, &code).await
+}
+
+#[tauri::command]
+pub async fn lan_connect(app: tauri::AppHandle, state: State<'_, AppState>, id: String) -> AppResult<()> {
+    state.lan.connect(&app, &id).await
+}
+
+#[tauri::command]
+pub fn lan_send(state: State<'_, AppState>, id: String, msg: serde_json::Value) -> AppResult<()> {
+    state.lan.send(&id, &msg)
+}
+
+#[tauri::command]
+pub fn lan_forget(state: State<'_, AppState>, id: String) {
+    state.lan.forget(&id);
+}

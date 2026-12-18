@@ -5,7 +5,31 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, coverSrc, type TrackRow } from "./api";
 import { lineAt, parseLrc, type LrcLine } from "./lyrics";
-import type { Player } from "./player";
+import type { Player, RepeatMode } from "./player";
+
+/** Lo que muestra la pantalla completa: el reproductor local o el de otro equipo. */
+export interface Source {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  on(event: "trackChange" | "timeUpdate" | "playStateChange" | "queueChange" | "modeChange" | "streamInfo", fn: (p: any) => void): () => void;
+  readonly current: TrackRow | null;
+  readonly queueList: readonly TrackRow[];
+  readonly currentIndex: number;
+  readonly position: number;
+  readonly volume: number;
+  readonly isPlaying: boolean;
+  readonly shuffle: boolean;
+  readonly repeat: RepeatMode;
+  readonly queueContext: { coverUrl: string | null } | null;
+  toggle(): void;
+  prev(): unknown;
+  next(): unknown;
+  seek(sec: number): void;
+  setVolume(v: number): void;
+  setShuffle(on: boolean): void;
+  cycleRepeat(): unknown;
+  /** Al dejar de mostrarla (p. ej. cancelar la suscripción al otro equipo). */
+  detach?(): void;
+}
 import { settings } from "./settings";
 
 const mmss = (sec: number) => {
@@ -14,7 +38,9 @@ const mmss = (sec: number) => {
 };
 
 export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; onVolume: () => void }) {
-  const { player } = o;
+  const local = o.player as unknown as Source;
+  let player: Source = local;
+  const bound = new Set<Source>();
   const root = document.getElementById("fs")!;
   const q = <T extends HTMLElement = HTMLElement>(sel: string) => root.querySelector(sel) as T;
   const bg = q("#fs-bg");
@@ -45,9 +71,30 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
 
   const isOpen = () => open;
 
-  async function toggle(want = !open) {
+  const where = q("#fs-where");
+
+  /** `source`/`label`: mostrar otro equipo (control remoto) en lugar del local. */
+  async function toggle(want = !open, source?: Source, label = "") {
+    if (want && source && source !== player) {
+      if (player !== local) player.detach?.();
+      player = source;
+      bind(source);
+      lyricsFor = "\u0000";
+      if (open) {
+        where.textContent = label;
+        paintTrack(player.current);
+        paintModes();
+        return;
+      }
+    }
     if (want === open) return;
     open = want;
+    if (!open && player !== local) {
+      player.detach?.();
+      player = local;
+    }
+    where.textContent = player === local ? "" : label;
+    root.classList.toggle("is-remote", player !== local);
     root.hidden = !open;
     document.documentElement.classList.toggle("is-fs", open);
     o.button.setAttribute("aria-pressed", String(open));
@@ -185,28 +232,35 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
   }
   root.addEventListener("pointermove", wake);
 
-  player.on("trackChange", ({ track }) => paintTrack(track));
-  player.on("streamInfo", (s) => {
-    if (!open || !s.coverUrl) return;
-    cover.src = coverSrc(s.coverUrl);
-    bg.style.backgroundImage = `url("${coverSrc(s.coverUrl)}")`;
-  });
-  player.on("queueChange", () => open && paintNext());
-  player.on("modeChange", () => {
-    if (!open) return;
-    paintModes();
-    paintNext();
-  });
-  player.on("timeUpdate", ({ currentTime, duration: d }) => {
-    duration = d;
-    if (!open) return;
-    paintTime(currentTime, d);
-    paintCountdown(currentTime);
-    syncLine(currentTime);
-  });
-  player.on("playStateChange", ({ isPlaying, isLoading }) => {
-    root.dataset.state = isLoading ? "loading" : isPlaying ? "playing" : "paused";
-  });
+  function bind(s: Source) {
+    if (bound.has(s)) return;
+    bound.add(s);
+    s.on("trackChange", ({ track }) => s === player && paintTrack(track));
+    s.on("streamInfo", (info) => {
+      if (s !== player || !open || !info.coverUrl) return;
+      cover.src = coverSrc(info.coverUrl);
+      bg.style.backgroundImage = `url("${coverSrc(info.coverUrl)}")`;
+    });
+    s.on("queueChange", () => s === player && open && paintNext());
+    s.on("modeChange", () => {
+      if (s !== player || !open) return;
+      paintModes();
+      paintNext();
+    });
+    s.on("timeUpdate", ({ currentTime, duration: d }) => {
+      if (s !== player) return;
+      duration = d;
+      if (!open) return;
+      paintTime(currentTime, d);
+      paintCountdown(currentTime);
+      syncLine(currentTime);
+    });
+    s.on("playStateChange", ({ isPlaying, isLoading }) => {
+      if (s !== player) return;
+      root.dataset.state = isLoading ? "loading" : isPlaying ? "playing" : "paused";
+    });
+  }
+  bind(local);
 
   play.addEventListener("click", () => player.toggle());
   q("#fs-prev").addEventListener("click", () => void player.prev());
@@ -218,7 +272,7 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
   vol.addEventListener("input", () => {
     player.setVolume(Number(vol.value));
     paintVol();
-    o.onVolume();
+    if (player === local) o.onVolume();
   });
   prog.addEventListener("click", (e) => {
     const r = prog.getBoundingClientRect();
@@ -235,5 +289,15 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
     }
   });
 
-  return { toggle, isOpen, syncVolume: () => ((vol.value = String(player.volume)), paintVol()) };
+  return {
+    toggle,
+    isOpen,
+    syncVolume: () => ((vol.value = String(player.volume)), paintVol()),
+    /** El otro equipo cambió algo que no llega por eventos (volumen). */
+    refresh: () => {
+      if (!open) return;
+      vol.value = String(player.volume);
+      paintVol();
+    },
+  };
 }

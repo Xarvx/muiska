@@ -23,7 +23,8 @@ thiserror = "2"
 urlencoding = "2"
 # Verificación de las descargas de yt-dlp (SHA2-256SUMS).
 sha2 = "0.11"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process", "net", "io-util"] }
+getrandom = "0.3"
 
 # HTTP: rustls (ring) para no depender de OpenSSL en Linux/Android.
 # Fijado a 0.12 para compartir el mismo reqwest que usa rustypipe.

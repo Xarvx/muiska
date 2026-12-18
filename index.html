@@ -573,6 +573,9 @@
           <button class="ctl ctl--stroke ctl--mode" id="ctl-lyrics" type="button" aria-label="Letra" aria-pressed="false" title="Letra (Y)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 10h14M4 14h8M4 18h11M18 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7M18 13.5l3-1"/></svg>
           </button>
+          <button class="ctl ctl--stroke ctl--mode" id="ctl-devices" type="button" aria-label="Reproducir en otro dispositivo" title="Dispositivos">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 6V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/></svg>
+          </button>
           <button class="ctl ctl--stroke ctl--mode fs-only-desktop" id="ctl-fullscreen" type="button" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa (F11)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
           </button>
@@ -589,7 +592,7 @@
     <!-- Pantalla completa (escritorio) -->
     <div class="fs" id="fs" data-state="paused" hidden>
       <div class="fs__bg" id="fs-bg" aria-hidden="true"></div>
-      <div class="fs__brand"><img src="/icon.png" alt="" width="28" height="28" draggable="false" /><span>Muiska</span></div>
+      <div class="fs__brand"><img src="/icon.png" alt="" width="28" height="28" draggable="false" /><span>Muiska</span><span class="meta fs__where" id="fs-where"></span></div>
       <div class="fs__left">
         <img class="fs__cover" id="fs-cover" alt="" />
         <div class="fs__title" id="fs-title"></div>
