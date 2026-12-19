@@ -1,5 +1,6 @@
 import "@fontsource-variable/space-grotesk";
 import "@fontsource-variable/jetbrains-mono";
+import { lang, onLang, setupI18n, t } from "./i18n";
 import {
   api,
   coverSrc,
@@ -46,6 +47,9 @@ import {
 import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
 import { motionMs, onSettings, setSetting, settings, type Settings } from "./settings";
+
+// Idioma: antes de pintar nada, para que el HTML y todo lo que se cree después salga traducido.
+setupI18n();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -128,8 +132,10 @@ let statsBase = "";
 const isLocal = (p: PlaylistSummary | null) => p?.source === "local";
 const isLikedPl = (p: PlaylistSummary | null) => p?.sourceId === "liked";
 /** Nombre mostrado: «Me gusta» lleva un corazón. */
-const plName = (p: PlaylistSummary) => (isLikedPl(p) ? "♥ " + p.name : p.name);
+const plName = (p: PlaylistSummary) => (isLikedPl(p) ? "♥ " + t("Me gusta") : p.name);
 const failedTracks = new Set<number>();
+/** «1 PISTA» / «12 PISTAS» (el diccionario traduce ambas formas). */
+const nTracks = (n: number) => `${n} ${n === 1 ? "PISTA" : "PISTAS"}`;
 
 // ---------- Utilidades ----------
 const mmss = (sec: number) => {
@@ -233,7 +239,7 @@ function renderPlaylists() {
 
       const info = el("div");
       info.style.minWidth = "0";
-      info.append(el("div", "pl__name", plName(p)), el("div", "meta", `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`));
+      info.append(el("div", "pl__name", plName(p)), el("div", "meta", `${nTracks(p.trackCount)} · ${hhmm(p.durationMs)}`));
       li.append(img, info);
 
       const open = () => void selectPlaylist(p.id);
@@ -251,8 +257,8 @@ function renderPlaylists() {
 
   const mk = (p: PlaylistSummary) =>
     card({
-      title: isLikedPl(p) && !p.coverUrl ? p.name : plName(p),
-      sub: `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`,
+      title: isLikedPl(p) && !p.coverUrl ? t("Me gusta") : plName(p),
+      sub: `${nTracks(p.trackCount)} · ${hhmm(p.durationMs)}`,
       cover: p.coverUrl,
       liked: isLikedPl(p),
       onOpen: () => void selectPlaylist(p.id),
@@ -282,7 +288,7 @@ function renderQuick() {
       img.loading = "lazy";
       if (p.coverUrl) img.src = coverSrc(p.coverUrl);
       img.classList.toggle("cover--liked", isLikedPl(p) && !p.coverUrl);
-      b.append(img, el("span", "quick__name", isLikedPl(p) && !p.coverUrl ? p.name : plName(p)));
+      b.append(img, el("span", "quick__name", isLikedPl(p) && !p.coverUrl ? t("Me gusta") : plName(p)));
       b.addEventListener("click", () => void selectPlaylist(p.id));
       attachMenu(b, (at) => playlistMenu(p, at));
       return b;
@@ -431,6 +437,7 @@ async function renderFeed(force = false) {
   const btn = $<HTMLButtonElement>("home-refresh");
   btn.classList.add("is-spinning");
   try {
+    await api.setContentLang(lang()).catch(() => {});
     const f: Feed = await api.homeFeed(force);
     if (gen !== feedGen) return;
     box.replaceChildren(...f.shelves.map(shelfNode));
@@ -565,15 +572,15 @@ async function renderProfile() {
   renderIdentity();
   const gen = ++profileGen;
   const tracks = playlists.reduce((n, p) => n + p.trackCount, 0);
-  const base = `${playlists.length} PLAYLISTS · ${tracks} PISTAS`;
+  const base = `${playlists.length} PLAYLISTS · ${nTracks(tracks)}`;
   $("profile-line").textContent = base;
 
   const pls = $("profile-playlists");
   pls.replaceChildren(
     ...playlists.map((p) =>
       card({
-        title: isLikedPl(p) && !p.coverUrl ? p.name : plName(p),
-        sub: `${p.trackCount} PISTAS`,
+        title: isLikedPl(p) && !p.coverUrl ? t("Me gusta") : plName(p),
+        sub: `${nTracks(p.trackCount)}`,
         cover: p.coverUrl,
         liked: isLikedPl(p),
         onOpen: () => void selectPlaylist(p.id),
@@ -648,6 +655,13 @@ $("recent-searches-clear").addEventListener("click", () => {
 });
 
 let genresLoaded = false;
+// Otro idioma: Inicio y géneros se vuelven a pedir en él (cada idioma tiene su propia caché).
+onLang((l) => {
+  void api.setContentLang(l).catch(() => {});
+  genresLoaded = false;
+  $("explore-genres").replaceChildren();
+  void renderFeed();
+});
 async function renderGenres() {
   if (genresLoaded) return;
   const box = $("explore-genres");
@@ -942,7 +956,8 @@ function card(o: CardOpts): HTMLElement {
   img.decoding = "async";
   if (o.cover) img.src = coverSrc(o.cover);
   else if (o.liked) img.classList.add("cover--liked");
-  open.append(img, el("div", "card__title", o.title));
+  // Los mixes los nombra Muiska («Mix de …»): ese nombre sí se traduce; el resto es contenido.
+  open.append(img, el("div", "card__title", o.title.startsWith("Mix de ") ? t(o.title) : o.title));
   if (o.sub) open.append(el("div", "card__sub meta", o.sub));
   open.addEventListener("click", o.onOpen);
   wrap.append(open);
@@ -965,7 +980,7 @@ async function selectPlaylist(id: number) {
     title: plName(p),
     cover: p.coverUrl,
     stats:
-      `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}` +
+      `${nTracks(p.trackCount)} · ${hhmm(p.durationMs)}` +
       (p.maybeTruncated ? " · LÍMITE EMBED 100" : "") +
       (p.source === "spotify" ? ` · SINCRONIZADA ${ago(p.updatedAt)}` : ""),
     tracks: rows,
@@ -1029,7 +1044,7 @@ async function openCollection(kind: CollectionKind, id: string) {
       kicker: [KIND_LABEL[kind], c.subtitle?.toUpperCase()].filter(Boolean).join(" · "),
       title: c.name,
       cover: c.coverUrl,
-      stats: `${c.tracks.length} PISTAS`,
+      stats: `${nTracks(c.tracks.length)}`,
       tracks: rows,
       albums: c.albums,
     });
@@ -1057,7 +1072,7 @@ const artistCard = (a: YtArtist) =>
 const playlistCard = (p: YtPlaylist) =>
   card({
     title: p.name,
-    sub: [p.owner, p.trackCount ? `${p.trackCount} PISTAS` : ""].filter(Boolean).join(" · "),
+    sub: [p.owner, p.trackCount ? `${nTracks(p.trackCount)}` : ""].filter(Boolean).join(" · "),
     cover: p.coverUrl,
     onOpen: () => void openCollection("playlist", p.id),
   });
@@ -1417,7 +1432,7 @@ function openDownloads(refresh = false) {
     videoId: d.videoId,
     matchScore: null,
   }));
-  const stats = `${rows.length} PISTAS · ${fmtBytes(downloadsSize())}`;
+  const stats = `${nTracks(rows.length)} · ${fmtBytes(downloadsSize())}`;
   if (refresh) {
     // Ya abierta: se actualiza en su sitio, sin saltar arriba.
     detailTracks = rows;
@@ -1500,7 +1515,7 @@ async function reloadDetail(focusIndex?: number) {
   const p = playlists.find((x) => x.id === id);
   if (p) {
     detailPlaylist = p;
-    statsBase = `${p.trackCount} PISTAS · ${hhmm(p.durationMs)}`;
+    statsBase = `${nTracks(p.trackCount)} · ${hhmm(p.durationMs)}`;
     els.stats.textContent = statsBase;
   }
   renderTracks();
@@ -2058,7 +2073,7 @@ function renderQueue() {
   if (els.queue.hidden) return;
   const q = player.queueList;
   const cur = player.currentIndex;
-  els.queueCount.textContent = q.length ? `${q.length} PISTAS` : "";
+  els.queueCount.textContent = q.length ? nTracks(q.length) : "";
   if (!q.length) {
     els.queueList.replaceChildren(el("li", "queue__empty meta", "Nada en cola"));
     return;
@@ -2242,7 +2257,7 @@ async function loadEngine() {
     };
     row("yt-dlp", st.version ?? "—");
     row("Origen", SOURCE_LABEL[st.source]);
-    row("Comprobado", st.lastCheck ? new Date(st.lastCheck * 1000).toLocaleString() : "nunca");
+    row("Comprobado", st.lastCheck ? new Date(st.lastCheck * 1000).toLocaleString(lang()) : "nunca");
     ($("engine-update") as HTMLButtonElement).hidden = !st.supported;
   } catch {
     /* sin motor no hay nada que mostrar */

@@ -35,6 +35,8 @@ const li = (cells, cls = "") => {
 };
 const empty = (text) => Object.assign(document.createElement("li"), { className: "empty", textContent: text });
 const pad = (n) => String(n).padStart(2, "0");
+/** Textos traducidos con manifest.json → i18n (el original, en español, es la clave). */
+const T = (s, v) => api.t(s, v);
 
 function say(text) {
   // Mensajes del sistema en el panel lateral «ayuda/registro».
@@ -60,13 +62,13 @@ function renderLib() {
           });
           return n;
         })
-      : [empty("sin playlists: importa o crea una en la interfaz normal (escribe «muiska»)")]),
+      : [empty(T("sin playlists: importa o crea una en la interfaz normal (escribe «muiska»)"))]),
   );
-  $("status").textContent = `${pls.length} playlists · ${api.state.queue.length} en cola`;
+  $("status").textContent = T("{n} playlists · {q} en cola", { n: pls.length, q: api.state.queue.length });
 }
 
 async function openPlaylist(p) {
-  $("list-title").textContent = `cargando ${p.name}…`;
+  $("list-title").textContent = T("cargando {name}…", { name: p.name });
   try {
     const { tracks } = await api.library.playlist(p.id);
     view.list = { type: "playlist", title: `${p.name} (${tracks.length})`, tracks, playlistId: p.id };
@@ -87,7 +89,7 @@ function renderList() {
   const tracks = listTracks();
   const cur = api.state.currentTrack;
   view.listSel = Math.min(view.listSel, Math.max(0, tracks.length - 1));
-  $("list-title").textContent = view.list.type === "queue" ? `cola (${tracks.length})` : view.list.title;
+  $("list-title").textContent = view.list.type === "queue" ? `${T("cola")} (${tracks.length})` : view.list.title;
   const playingAt = view.list.type === "queue" ? api.state.queueIndex - api.state.queueOffset : -1;
   $("list").replaceChildren(
     ...(tracks.length
@@ -101,11 +103,11 @@ function renderList() {
           });
           n.addEventListener("contextmenu", (e) => {
             e.preventDefault();
-            api.controls.enqueue(t).then(() => say(`a la cola: ${t.title}`));
+            api.controls.enqueue(t).then(() => say(T("a la cola: {title}", { title: t.title })));
           });
           return n;
         })
-      : [empty(view.list.type === "search" ? "sin resultados" : "nada aquí todavía: elige una playlist o busca algo")]),
+      : [empty(T(view.list.type === "search" ? "sin resultados" : "nada aquí todavía: elige una playlist o busca algo"))]),
   );
   scrollSel("list");
 }
@@ -115,7 +117,7 @@ function playSelected() {
   const l = view.list;
   if (l.type === "queue") api.controls.playQueueIndex(api.state.queueOffset + i);
   else if (l.type === "playlist") api.controls.loadPlaylist(l.playlistId, i);
-  else api.controls.playTracks(l.tracks, i, `búsqueda: ${l.title}`);
+  else api.controls.playTracks(l.tracks, i, T("búsqueda: {q}", { q: l.title }));
 }
 
 // ---------- Panel lateral: letra, cola o ayuda ----------
@@ -142,10 +144,10 @@ const HELP = [
 
 function renderSide() {
   const box = $("side");
-  $("tabs").children[2].textContent = `[3] ${view.side === "queue" ? "cola" : view.side === "help" ? "ayuda" : "letra"}`;
-  $("side-title").textContent = view.side === "queue" ? "a continuación" : view.side === "help" ? "ayuda" : "letra";
+  $("tabs").children[2].textContent = `[3] ${T(view.side === "queue" ? "cola" : view.side === "help" ? "ayuda" : "letra")}`;
+  $("side-title").textContent = T(view.side === "queue" ? "a continuación" : view.side === "help" ? "ayuda" : "letra");
   if (view.side === "help") {
-    box.replaceChildren(...HELP.map((t) => Object.assign(document.createElement("p"), { className: "plain", textContent: t || " " })));
+    box.replaceChildren(...HELP.map((t) => Object.assign(document.createElement("p"), { className: "plain", textContent: t ? T(t) : " " })));
     return;
   }
   if (view.side === "queue") {
@@ -195,11 +197,11 @@ function syncLyric(t) {
 function renderNow() {
   const { currentTrack: t, isPlaying, isLoading, stream } = api.state;
   $("state-icon").textContent = !t ? "■" : isLoading ? "…" : isPlaying ? "▶" : "❚❚";
-  $("now-title").textContent = t ? t.title : "nada sonando";
+  $("now-title").textContent = t ? t.title : T("nada sonando");
   $("now-artist").textContent = t ? ` — ${t.artist}` : "";
   $("now-tech").textContent = stream && stream.codec ? `${stream.codec.toLowerCase()} ${stream.bitrate ? Math.round(stream.bitrate) + "kbps" : ""}` : "";
   const { shuffle, repeat } = api.state;
-  $("flags").textContent = [shuffle ? "[aleatorio]" : "[ordenado]", repeat === "off" ? "[sin repetir]" : repeat === "all" ? "[repetir: todo]" : "[repetir: una]"].join(" ");
+  $("flags").textContent = [shuffle ? "[aleatorio]" : "[ordenado]", repeat === "off" ? "[sin repetir]" : repeat === "all" ? "[repetir: todo]" : "[repetir: una]"].map((x) => T(x)).join(" ");
   renderVol();
   renderTime();
 }
@@ -338,6 +340,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ---------- Línea de comandos ----------
+// Nombres de color en español o inglés → el valor de la opción «fosforo».
+const COLORS = { verde: "verde", green: "verde", ambar: "ambar", amber: "ambar", hielo: "hielo", ice: "hielo", caratula: "caratula", cover: "caratula" };
 function parseTime(s) {
   const p = s.split(":").map(Number);
   return p.some(Number.isNaN) ? NaN : p.reduce((a, b) => a * 60 + b, 0);
@@ -358,7 +362,7 @@ async function run(raw) {
         renderSide();
         if (narrow.matches) focusPane("side");
         return;
-      case "play": case "p": case "pausa":
+      case "play": case "p": case "pausa": case "pause":
         return void api.controls.toggle();
       case "sig": case "n": case "next":
         return void api.controls.next();
@@ -366,39 +370,39 @@ async function run(raw) {
         return void api.controls.prev();
       case "vol": {
         const v = Number(arg);
-        if (Number.isNaN(v)) return say("uso: vol 0-100");
+        if (Number.isNaN(v)) return say(T("uso: vol 0-100"));
         return void api.controls.setVolume(v / 100);
       }
-      case "ir": case "seek": {
+      case "ir": case "seek": case "go": {
         const s = parseTime(arg);
-        if (Number.isNaN(s)) return say("uso: ir 1:23");
+        if (Number.isNaN(s)) return say(T("uso: ir 1:23"));
         return void api.controls.seek(s);
       }
-      case "aleatorio": case "s":
+      case "aleatorio": case "s": case "shuffle":
         return void api.controls.toggleShuffle();
-      case "repetir": case "r":
+      case "repetir": case "r": case "repeat":
         return void api.controls.cycleRepeat();
       case "like": case "megusta":
-        return say((await api.controls.like()) ? "añadida a me gusta" : "quitada de me gusta");
-      case "cola":
+        return say((await api.controls.like()) ? T("añadida a me gusta") : T("quitada de me gusta"));
+      case "cola": case "queue":
         view.side = "queue";
         view.list = { type: "queue", title: "cola", tracks: [], playlistId: null };
         renderSide();
         renderList();
         return focusPane(narrow.matches ? "list" : view.pane);
-      case "letra":
+      case "letra": case "lyrics":
         view.side = "lyrics";
         renderSide();
         return narrow.matches && focusPane("side");
       case "color":
-        if (!["verde", "ambar", "hielo", "caratula"].includes(arg)) return say("colores: verde ambar hielo caratula");
-        await api.storage.set("color", arg); // se recuerda aunque cambie la opción del tema
+        if (!COLORS[arg]) return say(T("colores: verde ambar hielo caratula"));
+        await api.storage.set("color", COLORS[arg]); // se recuerda aunque cambie la opción del tema
         return applyColor();
-      case "muiska": case "salir":
+      case "muiska": case "salir": case "exit":
         return void api.ui.openNative("home");
-      case "ajustes":
+      case "ajustes": case "settings":
         return void api.ui.openNative("settings");
-      case "buscar":
+      case "buscar": case "search":
         return search(arg);
       default:
         return search(line);
@@ -410,7 +414,7 @@ async function run(raw) {
 
 async function search(q) {
   if (!q) return;
-  $("list-title").textContent = `buscando «${q}»…`;
+  $("list-title").textContent = T("buscando «{q}»…", { q });
   focusPane("list");
   try {
     const { tracks } = await api.library.search(q);
@@ -458,6 +462,13 @@ api.ready(() => {
   renderSide();
   renderNow();
   focusPane(narrow.matches ? "list" : "lib");
+});
+// Otro idioma en Muiska: se repinta todo lo que pone este archivo (lo estático va con data-i18n).
+api.on("localeChange", () => {
+  renderLib();
+  renderList();
+  renderSide();
+  renderNow();
 });
 api.on("trackChange", () => {
   renderNow();

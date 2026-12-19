@@ -183,7 +183,7 @@ html[data-playing="true"] .i-pause { display: block; }
 @media (max-width: 820px), (max-aspect-ratio: 1/1) {
   .deck {
     grid-template-columns: 1fr; align-content: center; gap: 22px; overflow-y: auto;
-    padding: calc(56px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom));
+    padding: calc(56px + var(--muiska-safe-top, 0px)) 22px calc(28px + var(--muiska-safe-bottom, 0px));
   }
   .plinth { width: min(100%, 46vh); }
   .sleeve { text-align: center; justify-items: center; }

@@ -1,7 +1,7 @@
 {
   "id": "vinilo",
   "name": "Vinilo",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "KXTudios",
   "description": "Un tocadiscos de verdad: el disco gira con la canción, la carátula es la etiqueta y el brazo avanza con el progreso.",
   "api": 1,
@@ -9,9 +9,80 @@
   "entry": "index.html",
   "preview": "preview.svg",
   "settings": [
-    { "id": "rpm", "type": "select", "label": "Velocidad del disco", "default": "33", "options": [{ "value": "33", "label": "33 ⅓" }, { "value": "45", "label": "45" }] },
-    { "id": "madera", "type": "select", "label": "Mueble", "default": "nogal", "options": [{ "value": "nogal", "label": "Nogal" }, { "value": "arce", "label": "Arce" }, { "value": "grafito", "label": "Grafito" }] },
-    { "id": "letra", "type": "toggle", "label": "Mostrar la letra", "hint": "La línea que suena y la siguiente.", "default": true },
-    { "id": "grano", "type": "toggle", "label": "Grano de película", "default": true }
-  ]
+    {
+      "id": "rpm",
+      "type": "select",
+      "label": "Velocidad del disco",
+      "default": "33",
+      "options": [
+        {
+          "value": "33",
+          "label": "33 ⅓"
+        },
+        {
+          "value": "45",
+          "label": "45"
+        }
+      ]
+    },
+    {
+      "id": "madera",
+      "type": "select",
+      "label": "Mueble",
+      "default": "nogal",
+      "options": [
+        {
+          "value": "nogal",
+          "label": "Nogal"
+        },
+        {
+          "value": "arce",
+          "label": "Arce"
+        },
+        {
+          "value": "grafito",
+          "label": "Grafito"
+        }
+      ]
+    },
+    {
+      "id": "letra",
+      "type": "toggle",
+      "label": "Mostrar la letra",
+      "hint": "La línea que suena y la siguiente.",
+      "default": true
+    },
+    {
+      "id": "grano",
+      "type": "toggle",
+      "label": "Grano de película",
+      "default": true
+    }
+  ],
+  "i18n": {
+    "en": {
+      "Vinilo": "Vinyl",
+      "Un tocadiscos de verdad: el disco gira con la canción, la carátula es la etiqueta y el brazo avanza con el progreso.": "A real turntable: the record spins with the song, the cover art is the label and the tonearm moves with the progress.",
+      "Velocidad del disco": "Record speed",
+      "Mueble": "Cabinet",
+      "Nogal": "Walnut",
+      "Arce": "Maple",
+      "Grafito": "Graphite",
+      "Mostrar la letra": "Show lyrics",
+      "La línea que suena y la siguiente.": "The line playing and the next one.",
+      "Grano de película": "Film grain",
+      "Tocadiscos": "Turntable",
+      "Reproducir o pausar": "Play or pause",
+      "Pon un disco": "Put on a record",
+      "Elige una canción en Muiska": "Pick a song in Muiska",
+      "Posición": "Position",
+      "Me gusta": "Like",
+      "Anterior": "Previous",
+      "Siguiente": "Next",
+      "Aleatorio": "Shuffle",
+      "A CONTINUACIÓN": "UP NEXT",
+      "Cola": "Queue",
+      "LADO A": "SIDE A"
+    }
+  }
 }

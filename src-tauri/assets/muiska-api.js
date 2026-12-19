@@ -60,10 +60,13 @@
     theme: { scheme: "dark", accent: "#8a7df2", accentInk: "#0d0e12", coverColor: null },
     platform: "desktop",
     visible: true,
+    locale: "es",
   });
   let settings = freeze({});
   let themeInfo = freeze({ id: "", name: "", version: "", kind: "player" });
   let store = {};
+  /** Traducciones del manifest («i18n»): { "en": { "texto": "translation" } }. */
+  let dict = {};
 
   // ---------- Transporte ----------
   function send(msg) {
@@ -100,8 +103,10 @@
         settings = freeze(m.settings || {});
         themeInfo = freeze(m.theme || themeInfo);
         store = m.storage && typeof m.storage === "object" ? m.storage : {};
+        dict = m.i18n && typeof m.i18n === "object" ? m.i18n : {};
         applyCss(m.css || {});
         applyDataset();
+        translateDom();
         ready = true;
         resolveReady(api);
         emit("ready", api);
@@ -109,6 +114,7 @@
       case "state": {
         state = freeze({ ...state, ...m.patch });
         applyDataset();
+        if ("locale" in m.patch) translateDom();
         for (const [name, data] of m.events || []) emit(name, data);
         break;
       }
@@ -142,6 +148,25 @@
   });
   if (host && host !== window) host.postMessage({ muiska: "hello", api: API_VERSION }, "*");
 
+  // ---------- Traducción del HTML estático ----------
+  // <h1 data-i18n>Pon un disco</h1> y <button data-i18n-attr="aria-label title" aria-label="…">:
+  // el texto original (el que escribió el tema) se guarda y se traduce con manifest.json → i18n
+  // al arrancar y cada vez que el usuario cambia de idioma.
+  const originals = new WeakMap();
+  function translateDom() {
+    document.querySelectorAll("[data-i18n], [data-i18n-attr]").forEach((el) => {
+      let o = originals.get(el);
+      if (!o) {
+        o = { attrs: {} };
+        if (el.hasAttribute("data-i18n")) o.text = el.textContent;
+        for (const a of (el.getAttribute("data-i18n-attr") || "").split(/\s+/).filter(Boolean)) o.attrs[a] = el.getAttribute(a);
+        originals.set(el, o);
+      }
+      if (o.text !== undefined) el.textContent = api.t(o.text.trim());
+      for (const [a, v] of Object.entries(o.attrs)) if (v !== null) el.setAttribute(a, api.t(v));
+    });
+  }
+
   // ---------- CSS y atributos para temas que reaccionan solo con CSS ----------
   function applyCss(vars) {
     const root = document.documentElement;
@@ -157,6 +182,7 @@
     d.hasTrack = String(!!state.currentTrack);
     d.platform = state.platform;
     d.scheme = state.theme.scheme;
+    document.documentElement.lang = state.locale;
     d.shuffle = String(state.shuffle);
     d.repeat = state.repeat;
     d.visible = String(state.visible);
@@ -255,6 +281,21 @@
     },
     get isReady() {
       return ready;
+    },
+    /** Idioma de la interfaz de Muiska («es», «en»…). También en `state.locale`. */
+    get locale() {
+      return state.locale;
+    },
+    /**
+     * Traduce un texto del tema con su `manifest.json → i18n` al idioma actual. Sin traducción
+     * devuelve el texto tal cual. `vars` rellena huecos `{nombre}`: t("{n} pistas", { n: 3 }).
+     */
+    t(text, vars) {
+      const s = String(text);
+      const table = dict[state.locale];
+      let out = table && typeof table[s] === "string" ? table[s] : s;
+      if (vars && typeof vars === "object") out = out.replace(/\{(\w+)\}/g, (all, k) => (k in vars ? String(vars[k]) : all));
+      return out;
     },
     /** `await MuiskaAPI.ready()` o `MuiskaAPI.ready(fn)`: espera al primer estado. */
     ready(fn) {

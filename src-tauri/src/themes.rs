@@ -57,6 +57,13 @@ pub fn init(data_dir: &Path) {
     let dir = data_dir.join("themes");
     let _ = std::fs::create_dir_all(&dir);
     let _ = DIR.set(dir.clone());
+    // Restos de instalaciones o importaciones interrumpidas.
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if [".install-", ".old-", ".import-"].iter().any(|p| name.starts_with(p)) {
+            let _ = remove_tree(&e.path());
+        }
+    }
     for sub in BUNDLED.dirs() {
         if let Err(e) = install_bundled(&dir, sub) {
             eprintln!("[temas] no se pudo instalar {}: {e}", sub.path().display());
@@ -91,13 +98,13 @@ fn install_bundled(root: &Path, src: &Dir<'_>) -> std::io::Result<()> {
     // instancia), el tema anterior queda intacto y se reintenta en el próximo arranque.
     let fresh = root.join(format!(".install-{id}"));
     let old = root.join(format!(".old-{id}"));
-    let _ = std::fs::remove_dir_all(&fresh);
-    let _ = std::fs::remove_dir_all(&old);
+    let _ = remove_tree(&fresh);
+    let _ = remove_tree(&old);
     write_dir(&fresh, src, src.path())?;
     std::fs::write(fresh.join(BUNDLED_MARK), &version)?;
     if dest.exists() {
         if let Err(e) = std::fs::rename(&dest, &old) {
-            let _ = std::fs::remove_dir_all(&fresh);
+            let _ = remove_tree(&fresh);
             return Err(e);
         }
     }
@@ -105,7 +112,7 @@ fn install_bundled(root: &Path, src: &Dir<'_>) -> std::io::Result<()> {
         let _ = std::fs::rename(&old, &dest);
         return Err(e);
     }
-    let _ = std::fs::remove_dir_all(&old);
+    let _ = remove_tree(&old);
     Ok(())
 }
 
@@ -193,6 +200,10 @@ pub struct Manifest {
     /// Imagen de muestra (relativa a la carpeta).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// Traducciones del propio tema: `{ "en": { "texto original": "translation" } }`. Se aplican a
+    /// nombre, descripción y opciones en Ajustes, y el tema las recibe para traducir su interfaz.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub i18n: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 fn default_api() -> u32 {
@@ -287,6 +298,9 @@ pub fn validate(m: &Manifest, folder: Option<&Path>) -> Result<(), String> {
                 }
             }
         }
+    }
+    if m.i18n.len() > 32 || m.i18n.iter().any(|(l, d)| l.len() > 16 || d.len() > 400) {
+        return Err("«i18n» es demasiado grande (máximo 32 idiomas y 400 textos por idioma)".into());
     }
     if m.settings.len() > 40 {
         return Err("Demasiadas opciones en «settings» (máximo 40)".into());
@@ -458,9 +472,39 @@ pub fn delete(id: &str) -> AppResult<()> {
         return Err(AppError::Other("Los temas incluidos con Muiska no se pueden borrar".into()));
     }
     if dir.is_dir() {
-        std::fs::remove_dir_all(dir)?;
+        remove_tree(&dir)?;
     }
     Ok(())
+}
+
+/// Borra una carpeta archivo por archivo. En Windows `remove_dir_all` abre las carpetas de
+/// forma exclusiva y falla (os error 32) si el WebView u otro proceso tiene un identificador
+/// abierto; borrar con DeleteFile/RemoveDirectory sí funciona, con unos reintentos breves.
+fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    fn go(dir: &Path) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)?.flatten() {
+            let p = e.path();
+            if e.file_type()?.is_dir() {
+                go(&p)?;
+            } else {
+                retry(|| std::fs::remove_file(&p))?;
+            }
+        }
+        retry(|| std::fs::remove_dir(dir))
+    }
+    fn retry(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+        let mut last = None;
+        for i in 0..6 {
+            match f() {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => last = Some(e),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40 << i));
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("no se pudo borrar")))
+    }
+    go(dir)
 }
 
 /// Id libre a partir de `base` (`base`, `base-2`, `base-3`…).
@@ -586,7 +630,7 @@ pub fn import(text: &str) -> AppResult<ThemeInfo> {
     m.id = id.clone();
     // Se escribe en una carpeta temporal y solo se mueve si el resultado es válido.
     let tmp = root()?.join(format!(".import-{id}"));
-    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = remove_tree(&tmp);
     let result = (|| -> AppResult<()> {
         for (rel, p, bytes) in &decoded {
             let out = tmp.join(p);
@@ -604,7 +648,7 @@ pub fn import(text: &str) -> AppResult<ThemeInfo> {
         Ok(())
     })();
     if result.is_err() {
-        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = remove_tree(&tmp);
     }
     result?;
     Ok(info(&root()?.join(id)))
@@ -749,4 +793,54 @@ mod tests {
         m.tokens.as_mut().unwrap().get_mut("dark").unwrap().insert("--bg".into(), "red; } body { display:none".into());
         assert!(validate(&m, None).is_err());
     }
+    /// Ciclo completo sobre una carpeta temporal: incluidos → duplicar → guardar → exportar →
+    /// importar → eliminar. (Usa la carpeta global, por eso es una sola prueba.)
+    #[test]
+    fn full_cycle() {
+        let base = std::env::temp_dir().join(format!("muiska-temas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        init(&base);
+        let ids: Vec<_> = list().unwrap().into_iter().map(|t| t.id).collect();
+        assert!(ids.contains(&"vinilo".to_string()), "{ids:?}");
+        assert!(list().unwrap().iter().all(|t| t.bundled && t.error.is_none()));
+
+        // Los incluidos no se pueden sobrescribir ni borrar desde la app.
+        assert!(save("vinilo", &files("vinilo").unwrap(), false).is_err());
+
+        let copy = duplicate("vinilo", "Mi vinilo").unwrap();
+        assert_eq!(copy.id, "vinilo-copia");
+        assert!(!copy.bundled);
+        assert_eq!(copy.manifest.as_ref().unwrap().name, "Mi vinilo");
+
+        let mut f = files(&copy.id).unwrap();
+        f.insert("extra.css".into(), "body{color:red}".into());
+        save(&copy.id, &f, false).unwrap();
+        assert_eq!(read_text(&copy.id, "extra.css").unwrap(), "body{color:red}");
+
+        // Un manifest roto no se guarda (y no se pierde el anterior).
+        let mut bad = f.clone();
+        bad.insert("manifest.json".into(), "{ nope".into());
+        assert!(save(&copy.id, &bad, false).is_err());
+        assert!(read_text(&copy.id, "manifest.json").unwrap().contains("vinilo-copia"));
+
+        let (name, pkg) = export(&copy.id).unwrap();
+        assert_eq!(name, "vinilo-copia.muiska-tema");
+        assert!(!pkg.contains(BUNDLED_MARK));
+        let imported = import(&pkg).unwrap();
+        assert_eq!(imported.id, "vinilo-copia-2");
+        assert!(imported.error.is_none(), "{:?}", imported.error);
+        assert!(root().unwrap().join("vinilo-copia-2/fonts/jetbrains-mono.woff2").is_file());
+
+        // Paquetes maliciosos: rutas que escapan y paquetes que no son temas.
+        let evil = r#"{"format":"muiska-tema","version":1,"id":"x","files":{"../fuera.txt":{"text":"a"},"manifest.json":{"text":"{}"}}}"#;
+        assert!(import(evil).is_err());
+        assert!(!base.join("fuera.txt").exists());
+        assert!(import("hola").is_err());
+
+        delete(&imported.id).unwrap();
+        delete(&copy.id).unwrap();
+        assert!(delete("vinilo").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
 }

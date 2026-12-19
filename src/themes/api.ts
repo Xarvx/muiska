@@ -1,4 +1,5 @@
 // Comandos de temas del núcleo (Rust: src-tauri/src/themes.rs). Los temas NO los ven.
+import { lang, t } from "../i18n";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type ThemeKind = "css" | "player" | "app";
@@ -23,6 +24,8 @@ export interface Manifest {
   tokens?: Partial<Record<"dark" | "light", Record<string, string>>>;
   settings?: SettingDef[];
   preview?: string;
+  /** Traducciones del propio tema: `{ "en": { "texto original": "translation" } }`. */
+  i18n?: Record<string, Record<string, string>>;
 }
 
 export interface ThemeInfo {
@@ -96,4 +99,10 @@ export function settingsCss(defs: SettingDef[] = [], values: Record<string, unkn
     else if (d.type === "toggle") out[`--setting-${d.id}`] = v ? "1" : "0";
   }
   return out;
+}
+
+/** Texto de un manifest en el idioma actual: su propio diccionario «i18n» y, si no, el de Muiska. */
+export function themeText(m: Manifest | null | undefined, s: string): string {
+  if (!s) return s;
+  return m?.i18n?.[lang()]?.[s] ?? t(s);
 }

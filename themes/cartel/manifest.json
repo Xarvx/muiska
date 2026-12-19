@@ -1,7 +1,7 @@
 {
   "id": "cartel",
   "name": "Cartel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "KXTudios",
   "description": "La canción como un cartel suizo: título enorme ajustado al espacio, carátula en semitono, la letra en grande y la cola como cinta.",
   "api": 1,
@@ -9,9 +9,69 @@
   "entry": "index.html",
   "preview": "preview.svg",
   "settings": [
-    { "id": "paleta", "type": "select", "label": "Paleta", "default": "caratula", "options": [{ "value": "caratula", "label": "Carátula" }, { "value": "papel", "label": "Papel" }, { "value": "tinta", "label": "Tinta" }] },
-    { "id": "mayusculas", "type": "toggle", "label": "Título en mayúsculas", "default": true },
-    { "id": "semitono", "type": "toggle", "label": "Carátula en semitono", "hint": "Trama de puntos como en la imprenta.", "default": true },
-    { "id": "cinta", "type": "toggle", "label": "Cinta «a continuación»", "default": true }
-  ]
+    {
+      "id": "paleta",
+      "type": "select",
+      "label": "Paleta",
+      "default": "caratula",
+      "options": [
+        {
+          "value": "caratula",
+          "label": "Carátula"
+        },
+        {
+          "value": "papel",
+          "label": "Papel"
+        },
+        {
+          "value": "tinta",
+          "label": "Tinta"
+        }
+      ]
+    },
+    {
+      "id": "mayusculas",
+      "type": "toggle",
+      "label": "Título en mayúsculas",
+      "default": true
+    },
+    {
+      "id": "semitono",
+      "type": "toggle",
+      "label": "Carátula en semitono",
+      "hint": "Trama de puntos como en la imprenta.",
+      "default": true
+    },
+    {
+      "id": "cinta",
+      "type": "toggle",
+      "label": "Cinta «a continuación»",
+      "default": true
+    }
+  ],
+  "i18n": {
+    "en": {
+      "Cartel": "Poster",
+      "La canción como un cartel suizo: título enorme ajustado al espacio, carátula en semitono, la letra en grande y la cola como cinta.": "The song as a Swiss poster: a huge title fitted to the space, halftone cover art, big lyrics and the queue as a ticker.",
+      "Paleta": "Palette",
+      "Carátula": "Cover art",
+      "Papel": "Paper",
+      "Tinta": "Ink",
+      "Título en mayúsculas": "Uppercase title",
+      "Carátula en semitono": "Halftone cover art",
+      "Trama de puntos como en la imprenta.": "A dot screen, like in print.",
+      "Cinta «a continuación»": "“Up next” ticker",
+      "Posición": "Position",
+      "Controles": "Controls",
+      "← ANT": "← PREV",
+      "REPRODUCIR": "PLAY",
+      "PAUSA": "PAUSE",
+      "SIG →": "NEXT →",
+      "Me gusta": "Like",
+      "A continuación": "Up next",
+      "Nada suena": "Nothing playing",
+      "Elige una canción en Muiska": "Pick a song in Muiska",
+      "A CONTINUACIÓN": "UP NEXT"
+    }
+  }
 }

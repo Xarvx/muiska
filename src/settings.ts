@@ -3,6 +3,8 @@
 export type Motion = "full" | "subtle" | "off";
 export type Speed = "normal" | "fast";
 export type Scheme = "system" | "dark" | "light";
+/** auto: el del dispositivo (español si lo es; si no, inglés). */
+export type LangPref = "auto" | "es" | "en";
 /** cover: el acento sigue a la carátula (morado base sin canción) · custom: color fijo elegido. */
 export type AccentMode = "cover" | "custom";
 
@@ -26,11 +28,13 @@ export interface Settings {
   autoplay: boolean;
   /** Pantalla completa: segundos antes del final en que se anuncia la siguiente (0 = nunca). */
   upNext: "0" | "5" | "10" | "15";
+  /** Idioma de la interfaz. */
+  lang: LangPref;
 }
 
 const KEY = "muiska.settings";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, upNext: "5" };
+const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, upNext: "5", lang: "auto" };
 
 function load(): Settings {
   try {
@@ -40,6 +44,7 @@ function load(): Settings {
     if (!["normal", "fast"].includes(s.speed)) s.speed = DEFAULTS.speed;
     if (!["system", "dark", "light"].includes(s.scheme)) s.scheme = DEFAULTS.scheme;
     if (!["0", "5", "10", "15"].includes(s.upNext)) s.upNext = DEFAULTS.upNext;
+    if (!["auto", "es", "en"].includes(s.lang)) s.lang = DEFAULTS.lang;
     // Ajuste antiguo: «teñir con la carátula» desactivado = color fijo (el base).
     if (raw && raw.tint === false && raw.accent === undefined) s.accent = "custom";
     delete (s as { tint?: unknown }).tint;

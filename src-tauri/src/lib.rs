@@ -148,6 +148,7 @@ pub fn run() {
             commands::save_backup,
             commands::open_backup,
             commands::home_feed,
+            commands::set_content_lang,
             commands::explore_genres,
             commands::explore_genre,
             commands::radio_tracks,

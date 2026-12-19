@@ -10,7 +10,8 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IS_ANDROID } from "../native-audio";
-import { cleanSettings, themesApi, type Manifest, type ThemeInfo } from "./api";
+import { cleanSettings, themeText, themesApi, type Manifest, type ThemeInfo } from "./api";
+import { t } from "../i18n";
 import { ThemeHost, type HostDeps, type KeyMsg } from "./host";
 
 const ACTIVE_KEY = "muiska.theme.active";
@@ -334,7 +335,7 @@ export function setupThemes(deps: ManagerDeps) {
       return b;
     };
     const text = document.createElement("span");
-    const paint = () => (text.textContent = `¿Mantener «${name}»? Se revierte en ${left} s`);
+    const paint = () => (text.textContent = t("¿Mantener «{0}»? Se revierte en {1} s", { 0: name, 1: left }));
     paint();
     const done = () => {
       window.clearInterval(confirmTimer);
@@ -367,7 +368,7 @@ export function setupThemes(deps: ManagerDeps) {
     const info = id ? (themes.find((t) => t.id === id) ?? null) : null;
     if (id && !info?.manifest) throw new Error(info?.error ?? "Ese tema no existe");
     await apply(info);
-    if (confirm && id && id !== prev) askToKeep(prev, info!.manifest!.name);
+    if (confirm && id && id !== prev) askToKeep(prev, themeText(info!.manifest, info!.manifest!.name));
     else {
       window.clearInterval(confirmTimer);
       bar.hidden = true;

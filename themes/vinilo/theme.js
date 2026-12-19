@@ -26,13 +26,13 @@ function sideLabel(i) {
 
 function paintTrack() {
   const { currentTrack: t, context } = api.state;
-  $("title").textContent = t ? t.title : "Pon un disco";
-  $("artist").textContent = t ? t.artist : "Elige una canción en Muiska";
+  $("title").textContent = t ? t.title : api.t("Pon un disco");
+  $("artist").textContent = t ? t.artist : api.t("Elige una canción en Muiska");
   const label = $("label");
   if (t && t.cover) label.src = t.cover;
   else label.removeAttribute("src");
   const pos = api.state.queueIndex;
-  $("ctx").textContent = t ? `${pos >= 0 ? sideLabel(pos - api.state.queueOffset) + " · " : ""}${context ? context.name : "Cola"}` : "LADO A";
+  $("ctx").textContent = t ? `${pos >= 0 ? sideLabel(pos - api.state.queueOffset) + " · " : ""}${context ? context.name : api.t("Cola")}` : api.t("LADO A");
   $("like").setAttribute("aria-pressed", String(!!(t && t.liked)));
   $("rpm").textContent = api.settings.rpm === "45" ? "45 RPM" : "33 RPM";
   paintTech();
@@ -109,6 +109,8 @@ function syncLyric(t) {
 }
 
 // ---------- Controles ----------
+// Otro idioma en Muiska: lo estático se traduce solo (data-i18n); lo que pinta este archivo, aquí.
+api.on("localeChange", () => paintTrack());
 $("play").addEventListener("click", () => api.controls.toggle());
 $("record").addEventListener("click", () => api.controls.toggle());
 $("prev").addEventListener("click", () => api.controls.prev());

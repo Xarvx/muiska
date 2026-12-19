@@ -1,7 +1,7 @@
 {
   "id": "terminal",
   "name": "Terminal",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "KXTudios",
   "description": "Muiska entero como una consola de fósforo: biblioteca, búsqueda, cola y letra, con teclado y línea de comandos.",
   "api": 1,
@@ -9,8 +9,104 @@
   "entry": "index.html",
   "preview": "preview.svg",
   "settings": [
-    { "id": "fosforo", "type": "select", "label": "Fósforo", "default": "verde", "options": [{ "value": "verde", "label": "Verde" }, { "value": "ambar", "label": "Ámbar" }, { "value": "hielo", "label": "Hielo" }, { "value": "caratula", "label": "Carátula" }] },
-    { "id": "scanlines", "type": "toggle", "label": "Líneas de barrido", "default": true },
-    { "id": "brillo", "type": "range", "label": "Resplandor", "default": 60, "min": 0, "max": 100, "step": 5, "unit": "%" }
-  ]
+    {
+      "id": "fosforo",
+      "type": "select",
+      "label": "Fósforo",
+      "default": "verde",
+      "options": [
+        {
+          "value": "verde",
+          "label": "Verde"
+        },
+        {
+          "value": "ambar",
+          "label": "Ámbar"
+        },
+        {
+          "value": "hielo",
+          "label": "Hielo"
+        },
+        {
+          "value": "caratula",
+          "label": "Carátula"
+        }
+      ]
+    },
+    {
+      "id": "scanlines",
+      "type": "toggle",
+      "label": "Líneas de barrido",
+      "default": true
+    },
+    {
+      "id": "brillo",
+      "type": "range",
+      "label": "Resplandor",
+      "default": 60,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "Muiska entero como una consola de fósforo: biblioteca, búsqueda, cola y letra, con teclado y línea de comandos.": "All of Muiska as a phosphor console: library, search, queue and lyrics, with keyboard and a command line.",
+      "Fósforo": "Phosphor",
+      "Verde": "Green",
+      "Ámbar": "Amber",
+      "Hielo": "Ice",
+      "Carátula": "Cover art",
+      "Líneas de barrido": "Scanlines",
+      "Resplandor": "Glow",
+      "conectando…": "connecting…",
+      "[1] biblioteca": "[1] library",
+      "[2] pistas": "[2] tracks",
+      "biblioteca": "library",
+      "pistas": "tracks",
+      "letra": "lyrics",
+      "cola": "queue",
+      "ayuda": "help",
+      "a continuación": "up next",
+      "clic para saltar": "click to seek",
+      "escribe «ayuda» o busca una canción": "type “help” or search for a song",
+      "sin playlists: importa o crea una en la interfaz normal (escribe «muiska»)": "no playlists: import or create one in the normal interface (type “muiska”)",
+      "{n} playlists · {q} en cola": "{n} playlists · {q} queued",
+      "cargando {name}…": "loading {name}…",
+      "a la cola: {title}": "queued: {title}",
+      "sin resultados": "no results",
+      "nada aquí todavía: elige una playlist o busca algo": "nothing here yet: pick a playlist or search for something",
+      "búsqueda: {q}": "search: {q}",
+      "nada sonando": "nothing playing",
+      "[aleatorio]": "[shuffle]",
+      "[ordenado]": "[in order]",
+      "[sin repetir]": "[no repeat]",
+      "[repetir: todo]": "[repeat: all]",
+      "[repetir: una]": "[repeat: one]",
+      "uso: vol 0-100": "usage: vol 0-100",
+      "uso: ir 1:23": "usage: go 1:23",
+      "añadida a me gusta": "added to liked",
+      "quitada de me gusta": "removed from liked",
+      "colores: verde ambar hielo caratula": "colors: green amber ice cover",
+      "buscando «{q}»…": "searching “{q}”…",
+      "comandos:": "commands:",
+      "  <texto>          buscar canciones": "  <text>           search songs",
+      "  play | p         reproducir / pausar": "  play | p         play / pause",
+      "  sig | n          siguiente": "  next | n         next",
+      "  ant | b          anterior": "  prev | b         previous",
+      "  vol <0-100>      volumen": "  vol <0-100>      volume",
+      "  ir <m:ss>        saltar a ese minuto": "  go <m:ss>        jump to that time",
+      "  aleatorio | s    alternar aleatorio": "  shuffle | s      toggle shuffle",
+      "  repetir | r      off → todo → una": "  repeat | r       off → all → one",
+      "  like             me gusta (pista actual)": "  like             like (current track)",
+      "  cola | letra     panel lateral": "  queue | lyrics   side panel",
+      "  color <verde|ambar|hielo|caratula>": "  color <green|amber|ice|cover>",
+      "  muiska           interfaz normal": "  muiska           normal interface",
+      "  ajustes          ajustes de Muiska": "  settings         Muiska settings",
+      "teclas: tab cambia de panel · ↑↓ / j k mueven": "keys: tab switches panel · ↑↓ / j k move",
+      "enter elige · espacio pausa · / escribe": "enter picks · space pauses · / types",
+      "esc vuelve a la interfaz normal": "esc goes back to the normal interface"
+    }
+  }
 }

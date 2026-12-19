@@ -298,6 +298,12 @@ pub async fn profile_summary(state: State<'_, AppState>, since: i64) -> AppResul
 
 // ---------- Descubrir y recomendaciones ----------
 
+/// Idioma de la interfaz: el contenido de descubrimiento (Inicio, géneros) se pide en ese idioma.
+#[tauri::command]
+pub fn set_content_lang(lang: String) -> bool {
+    crate::ytm::set_content_lang(&lang)
+}
+
 #[tauri::command]
 pub async fn home_feed(state: State<'_, AppState>, force: Option<bool>) -> AppResult<crate::recs::Feed> {
     crate::recs::home(&state.db, &state.ytm, force.unwrap_or(false)).await

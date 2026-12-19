@@ -31,6 +31,7 @@ export interface Source {
   detach?(): void;
 }
 import { settings } from "./settings";
+import { t as tr } from "./i18n";
 
 const mmss = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
@@ -118,7 +119,7 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
 
   function paintTrack(t: TrackRow | null) {
     if (!open) return;
-    title.textContent = t?.title ?? "Nada sonando";
+    title.textContent = t?.title ?? tr("Nada sonando");
     artist.textContent = t?.artists ?? "";
     const src = coverSrc(t?.coverUrl ?? player.queueContext?.coverUrl ?? null);
     cover.src = src;

@@ -71,8 +71,8 @@ function fitTitle() {
 // ---------- Pintado ----------
 function paintTrack() {
   const { currentTrack: t, context, queueIndex, queue } = api.state;
-  $("title").textContent = t ? t.title : "Nada suena";
-  $("artist").textContent = t ? t.artist : "Elige una canción en Muiska";
+  $("title").textContent = t ? t.title : api.t("Nada suena");
+  $("artist").textContent = t ? t.artist : api.t("Elige una canción en Muiska");
   const img = $("cover");
   if (t && t.cover) img.src = t.cover;
   else img.removeAttribute("src");
@@ -96,7 +96,7 @@ function paintTicker() {
   const { queue, queueIndex, queueOffset } = api.state;
   const i = queueIndex - queueOffset;
   const next = i >= 0 ? queue.slice(i + 1, i + 8) : [];
-  $("ticker-run").textContent = next.length ? "A CONTINUACIÓN   " + next.map((t) => `${t.title} — ${t.artist}`).join("   ✳   ") : "";
+  $("ticker-run").textContent = next.length ? api.t("A CONTINUACIÓN") + "   " + next.map((t) => `${t.title} — ${t.artist}`).join("   ✳   ") : "";
 }
 
 function paintTime() {
@@ -161,6 +161,10 @@ api.ready(() => {
   document.fonts.ready.then(fitTitle);
 });
 api.on("trackChange", paintTrack);
+api.on("localeChange", () => {
+  paintTrack();
+  paintTicker();
+});
 api.on("queueChange", paintTicker);
 api.on("likeChange", paintTrack);
 api.on("streamInfo", paintTech);

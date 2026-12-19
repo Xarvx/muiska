@@ -230,6 +230,7 @@ export const api = {
   search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
   openCollection: (kind: CollectionKind, id: string) => invoke<Collection>("open_collection", { kind, id }),
   homeFeed: (force = false) => invoke<Feed>("home_feed", { force }),
+  setContentLang: (lang: string) => invoke<boolean>("set_content_lang", { lang }),
   genres: () => invoke<Genre[]>("explore_genres"),
   genre: (id: string) => invoke<GenrePage>("explore_genre", { id }),
   radioTracks: (videoId: string) => invoke<YtTrack[]>("radio_tracks", { videoId }),

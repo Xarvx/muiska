@@ -94,6 +94,8 @@ declare namespace Muiska {
     readonly theme: ThemeColors;
     readonly platform: "desktop" | "android";
     readonly visible: boolean;
+    /** Idioma de la interfaz de Muiska: "es", "en"… (también en `<html lang>`). */
+    readonly locale: string;
   }
 
   type SettingValue = boolean | string | number;
@@ -113,6 +115,8 @@ declare namespace Muiska {
     themeChange: ThemeColors;
     settingsChange: Readonly<Record<string, SettingValue>>;
     visibilityChange: { visible: boolean };
+    /** El usuario cambió el idioma de Muiska. */
+    localeChange: { locale: string };
   }
 
   interface API {
@@ -123,6 +127,13 @@ declare namespace Muiska {
     readonly settings: Readonly<Record<string, SettingValue>>;
     readonly theme: { readonly id: string; readonly name: string; readonly version: string; readonly kind: "css" | "player" | "app" };
     readonly isReady: boolean;
+    /** Igual que `state.locale`. */
+    readonly locale: string;
+    /**
+     * Traduce un texto del tema con `manifest.json → i18n` al idioma actual; sin traducción
+     * lo devuelve tal cual. `vars` rellena huecos `{nombre}`.
+     */
+    t(text: string, vars?: Record<string, string | number>): string;
     /** Espera al primer estado. */
     ready(fn?: (api: API) => void): Promise<API>;
     /** Devuelve una función para dejar de escuchar. */

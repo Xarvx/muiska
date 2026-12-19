@@ -15,6 +15,7 @@ Sin cuentas, sin API keys y sin anuncios: tu biblioteca vive en tu equipo.
 - **Pantalla completa** en escritorio: carátula, letra al centro y aviso de la siguiente canción con cuenta atrás.
 - **Red local**: vincula tus dispositivos con un código y pasa la música del PC al teléfono (o al revés), haz que suene en varios a la vez o usa uno como control remoto.
 - **Temas**: cambia colores con una plantilla o crea tu propio reproductor (o la interfaz entera) con HTML, CSS y JavaScript sobre una API segura. Incluye tres temas de ejemplo: Vinilo, Terminal y Cartel. [Guía para crear temas](docs/temas/README.md).
+- **Idiomas**: español e inglés, con cambio al instante (o el del sistema). Los temas también se traducen. [Cómo añadir un idioma](docs/idiomas.md).
 - **Respaldo** de la biblioteca en un archivo para llevarla a otro dispositivo.
 - Interfaz teñida con el color de la carátula, con tema claro/oscuro y atajos de teclado.
 

@@ -7,6 +7,7 @@
 import { api, coverSrc, toTrackRow, type PlaylistSummary, type TrackRow } from "../api";
 import { parseLrc } from "../lyrics";
 import { IS_ANDROID } from "../native-audio";
+import { lang, onLang, t as tr } from "../i18n";
 import type { Player, QueueContext } from "../player";
 import { THEME_TOKENS, onTheme, themeState } from "../theme";
 import { settingsCss, themeUrl, type Manifest } from "./api";
@@ -83,6 +84,27 @@ const num = (v: unknown, name: string): number => {
 };
 const int = (v: unknown, name: string) => Math.trunc(num(v, name));
 
+/** Márgenes seguros (notch, barra de estado, gestos). `env(safe-area-inset-*)` vale 0 dentro de
+ *  un iframe, así que se miden aquí y se pasan al tema como `--muiska-safe-*`. */
+let probe: HTMLElement | null = null;
+function safeArea(): Record<string, string> {
+  if (!probe) {
+    probe = document.createElement("div");
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText =
+      "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
+      "padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+    document.documentElement.append(probe);
+  }
+  const cs = getComputedStyle(probe);
+  return {
+    "--muiska-safe-top": cs.paddingTop || "0px",
+    "--muiska-safe-right": cs.paddingRight || "0px",
+    "--muiska-safe-bottom": cs.paddingBottom || "0px",
+    "--muiska-safe-left": cs.paddingLeft || "0px",
+  };
+}
+
 /** Códec y bitrate para la API. Algunos motores dan bps y otros kbps: siempre sale en kbps. */
 function streamOf(s: { codec: string | null; bitrate: number | null } | null) {
   if (!s) return null;
@@ -148,6 +170,7 @@ export class ThemeHost {
       state: this.fullState(),
       settings: this.settings,
       theme: { id: this.manifest.id, name: this.manifest.name, version: this.manifest.version, kind: this.manifest.kind },
+      i18n: this.manifest.i18n ?? {},
       storage: this.storage,
       css: this.cssVars(),
     });
@@ -182,11 +205,11 @@ export class ThemeHost {
     if (m.t !== "call" || typeof m.id !== "number" || typeof m.method !== "string") return;
     const fn = Object.prototype.hasOwnProperty.call(this.methods, m.method) ? this.methods[m.method] : undefined;
     try {
-      if (!fn) throw new Error(`MuiskaAPI: «${m.method}» no existe`);
+      if (!fn) throw new Error(`MuiskaAPI: «${m.method}» ${tr("no existe")}`);
       const value = await fn(...(Array.isArray(m.args) ? m.args.slice(0, 8) : []));
       this.post({ t: "result", id: m.id, ok: true, value: value ?? null });
     } catch (e) {
-      this.post({ t: "result", id: m.id, ok: false, error: e instanceof Error ? e.message : String(e) });
+      this.post({ t: "result", id: m.id, ok: false, error: tr(e instanceof Error ? e.message : String(e)) });
     }
   }
 
@@ -271,7 +294,7 @@ export class ThemeHost {
     "ui.close": () => this.deps.close(),
     "ui.openNative": (section) => {
       const s = String(section ?? "home");
-      if (!NATIVE_SECTIONS.includes(s)) throw new Error(`Sección desconocida. Usa: ${NATIVE_SECTIONS.join(", ")}`);
+      if (!NATIVE_SECTIONS.includes(s)) throw new Error(tr("Sección desconocida. Usa: {0}", { 0: NATIVE_SECTIONS.join(", ") }));
       this.deps.openNative(s);
     },
     "ui.toast": (text) => {
@@ -316,7 +339,8 @@ export class ThemeHost {
   private playlist(p: PlaylistSummary) {
     return {
       id: p.id,
-      name: p.name,
+      // «Me gusta» es de Muiska: su nombre va en el idioma de la interfaz.
+      name: p.sourceId === "liked" ? tr("Me gusta") : p.name,
       cover: p.coverUrl ? coverSrc(p.coverUrl) : null,
       trackCount: p.trackCount,
       durationMs: p.durationMs,
@@ -372,6 +396,7 @@ export class ThemeHost {
       theme: this.themeInfo(),
       platform: IS_ANDROID ? "android" : "desktop",
       visible: this.visible,
+      locale: lang(),
     };
   }
 
@@ -384,7 +409,7 @@ export class ThemeHost {
     out["--muiska-accent"] = s.accent;
     out["--muiska-accent-ink"] = s.accentInk;
     out["--muiska-cover-color"] = s.cover ?? s.accent;
-    return { ...out, ...settingsCss(this.manifest.settings, this.settings) };
+    return { ...out, ...safeArea(), ...settingsCss(this.manifest.settings, this.settings) };
   }
 
   // ---------- Suscripción al reproductor ----------
@@ -426,6 +451,15 @@ export class ThemeHost {
         // Algunos motores dan bps y otros kbps: a la API siempre llega en kbps.
         this.stream = streamOf(s);
         this.patch({ stream: this.stream }, [["streamInfo", this.stream]]);
+      }),
+    );
+    // Girar el teléfono o cambiar el tamaño de la ventana cambia los márgenes seguros.
+    const onResize = () => !this.destroyed && this.post({ t: "css", css: safeArea() });
+    window.addEventListener("resize", onResize);
+    this.offs.push(() => window.removeEventListener("resize", onResize));
+    this.offs.push(
+      onLang((locale) => {
+        if (!this.destroyed) this.patch({ locale }, [["localeChange", { locale }]]);
       }),
     );
     onTheme(() => {

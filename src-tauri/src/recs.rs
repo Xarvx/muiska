@@ -137,7 +137,8 @@ fn interleave(lists: Vec<Vec<YtTrack>>, skip: &HashSet<String>, max: usize) -> V
 }
 
 pub async fn home(pool: &SqlitePool, yt: &YtMusic, force: bool) -> AppResult<Feed> {
-    cached(pool, "home", HOME_TTL, force, || build_home(pool, yt)).await
+    let key = format!("home:{}", crate::ytm::content_lang());
+    cached(pool, &key, HOME_TTL, force, || build_home(pool, yt)).await
 }
 
 async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
@@ -242,11 +243,11 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
 }
 
 pub async fn genres(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Vec<crate::ytm::discover::Genre>> {
-    cached(pool, "genres:es", GENRES_TTL, false, || yt.genres()).await
+    cached(pool, &format!("genres:{}", crate::ytm::content_lang()), GENRES_TTL, false, || yt.genres()).await
 }
 
 pub async fn genre(pool: &SqlitePool, yt: &YtMusic, id: &str) -> AppResult<serde_json::Value> {
-    let key = format!("genre:es:{id}");
+    let key = format!("genre:{}:{id}", crate::ytm::content_lang());
     cached(pool, &key, GENRE_TTL, false, || async {
         Ok(serde_json::to_value(yt.genre(id).await?).unwrap_or_default())
     })
@@ -291,7 +292,7 @@ where
 
 /// Olvida el Inicio calculado (p. ej. tras importar un respaldo).
 pub async fn invalidate_home(pool: &SqlitePool) {
-    let _ = sqlx::query("DELETE FROM feed_cache WHERE key = 'home'").execute(pool).await;
+    let _ = sqlx::query("DELETE FROM feed_cache WHERE key = 'home' OR key LIKE 'home:%'").execute(pool).await;
 }
 
 #[cfg(test)]

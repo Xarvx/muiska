@@ -661,7 +661,7 @@ html.is-maximized .wc .i-restore { display: block; }
 .trk.drop-before { box-shadow: 0 -2px 0 var(--accent); }
 .trk.drop-after { box-shadow: 0 2px 0 var(--accent); }
 .tracks:empty::before {
-  content: "Playlist vacía. Busca canciones y pulsa ＋ para añadirlas.";
+  content: var(--txt-empty-playlist, "Playlist vacía. Busca canciones y pulsa ＋ para añadirlas.");
   display: block; padding: 28px 16px; color: var(--text-muted); font: 12px var(--font-mono);
 }
 
@@ -996,7 +996,7 @@ html[data-motion="off"] *, html[data-motion="off"] *::before, html[data-motion="
 
 /* Barra sin pista: etiqueta discreta en lugar de un guion suelto */
 .bar[data-state="idle"] .bar__title::before {
-  content: "Nada sonando";
+  content: var(--txt-nothing-playing, "Nada sonando");
   font: 500 11px var(--font-mono);
   letter-spacing: 0.04em;
   text-transform: uppercase;

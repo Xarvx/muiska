@@ -60,6 +60,16 @@ const RADII: Record<string, number[]> = {
   redondo: [14, 22, 30, 36],
 };
 
+const REPRO_I18N = {
+  en: {
+    "Nada sonando": "Nothing playing",
+    "Sin letra sincronizada": "No synced lyrics",
+    "Me gusta": "Like",
+    "Anterior": "Previous",
+    "Reproducir o pausar": "Play or pause",
+    "Siguiente": "Next",
+  },
+};
 const manifest = (o: Record<string, unknown>) => JSON.stringify({ api: 1, version: "1.0.0", author: "", ...o }, null, 2) + "\n";
 
 // ---------- Plantilla «Paleta» (solo CSS) ----------
@@ -133,7 +143,7 @@ let active = -2;
 
 function paintTrack() {
   const t = api.state.currentTrack;
-  $("title").textContent = t ? t.title : "Nada sonando";
+  $("title").textContent = t ? t.title : api.t("Nada sonando");
   $("artist").textContent = t ? t.artist : "Elige algo en Muiska";
   for (const img of [$("cover"), $("bg")]) {
     if (t && t.cover) img.src = t.cover;
@@ -163,7 +173,7 @@ function paintLyrics() {
           p.onclick = () => api.controls.seek(ln.time);
           return p;
         })
-      : [Object.assign(document.createElement("p"), { className: "none", textContent: l && l.plain ? l.plain : "Sin letra sincronizada" })]),
+      : [Object.assign(document.createElement("p"), { className: "none", textContent: l && l.plain ? l.plain : api.t("Sin letra sincronizada") })]),
   );
   syncLyrics(api.state.progress);
 }
@@ -193,6 +203,8 @@ api.on("ready", () => {
   paintLyrics();
 });
 api.on("trackChange", paintTrack);
+// Otro idioma: los textos de manifest.json → i18n se aplican solos; lo de este archivo, aquí.
+api.on("localeChange", paintTrack);
 api.on("likeChange", paintTrack);
 api.on("timeUpdate", paintTime);
 api.on("lyricsChange", paintLyrics);
@@ -237,10 +249,10 @@ const reproductor: Template = {
     <div id="bar" class="bar"><div id="fill" class="fill"></div></div>
     <span id="dur" class="time">0:00</span>
     <div class="buttons">
-      <button id="like" class="btn small" aria-label="Me gusta">♥</button>
-      <button id="prev" class="btn" aria-label="Anterior">⏮</button>
-      <button id="play" class="btn main" aria-label="Reproducir o pausar"><span class="i-play">▶</span><span class="i-pause">❚❚</span></button>
-      <button id="next" class="btn" aria-label="Siguiente">⏭</button>
+      <button id="like" class="btn small" aria-label="Me gusta" data-i18n-attr="aria-label">♥</button>
+      <button id="prev" class="btn" aria-label="Anterior" data-i18n-attr="aria-label">⏮</button>
+      <button id="play" class="btn main" aria-label="Reproducir o pausar" data-i18n-attr="aria-label"><span class="i-play">▶</span><span class="i-pause">❚❚</span></button>
+      <button id="next" class="btn" aria-label="Siguiente" data-i18n-attr="aria-label">⏭</button>
     </div>
   </footer>
   <script src="theme.js"></script>
@@ -267,7 +279,7 @@ body {
 .fondo-portada .bg[src] { opacity: 0.5; filter: blur(70px) saturate(1.3) brightness(0.55); }
 .fondo-degradado { background: radial-gradient(120% 90% at 15% 10%, color-mix(in srgb, var(--muiska-cover-color) 55%, var(--bg)), var(--bg) 70%); }
 
-.stage { position: relative; display: grid; gap: clamp(20px, 4vw, 64px); padding: clamp(20px, 5vw, 72px); min-height: 0; }
+.stage { position: relative; display: grid; gap: clamp(20px, 4vw, 64px); padding: calc(clamp(20px, 5vw, 72px) + var(--muiska-safe-top, 0px)) clamp(20px, 5vw, 72px) clamp(20px, 5vw, 72px); min-height: 0; }
 .layout-dividido .stage { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); align-items: center; }
 .layout-centro .stage { justify-items: center; text-align: center; align-content: center; }
 
@@ -289,7 +301,7 @@ h1 { font-family: var(--title); font-size: clamp(28px, 4.4vw, 60px); line-height
 .sin-letra .lyrics { display: none; }
 .layout-centro .lyrics { max-height: 22vh; width: min(100%, 760px); }
 
-.controls { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px 14px; padding: 0 clamp(20px, 5vw, 72px) calc(24px + env(safe-area-inset-bottom)); }
+.controls { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px 14px; padding: 0 clamp(20px, 5vw, 72px) calc(24px + var(--muiska-safe-bottom, 0px)); }
 .time { font: 500 12px var(--font-mono, monospace); color: var(--dim); }
 .bar { height: 18px; display: flex; align-items: center; cursor: pointer;
   background: linear-gradient(rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.14)) center / 100% 4px no-repeat; }
@@ -311,7 +323,7 @@ html[data-playing="true"] .i-pause { display: inline; }
 }
 `;
     return {
-      "manifest.json": manifest({ id, name: String(v.name || "Mi reproductor"), description: "Reproductor creado con la plantilla de Muiska.", kind: "player", entry: "index.html" }),
+      "manifest.json": manifest({ id, name: String(v.name || "Mi reproductor"), description: "Reproductor creado con la plantilla de Muiska.", kind: "player", entry: "index.html", i18n: REPRO_I18N }),
       "index.html": html,
       "style.css": css,
       "theme.js": REPRO_JS,
@@ -336,6 +348,8 @@ const blanco: Template = {
         kind: v.kind === "app" ? "app" : "player",
         entry: "index.html",
         settings: [{ id: "accent", type: "color", label: "Color principal", default: "#8a7df2" }],
+        // Traducciones: la clave es el texto tal cual; MuiskaAPI.t() y data-i18n las usan.
+        i18n: { en: { "Nada sonando": "Nothing playing", "Reproducir / pausar": "Play / pause", "Color principal": "Main color" } },
       }),
       "index.html": `<!doctype html>
 <html lang="es">
@@ -348,7 +362,7 @@ const blanco: Template = {
   <h1 id="title">Nada sonando</h1>
   <p id="artist"></p>
   <p class="time"><span id="cur">0:00</span> / <span id="dur">0:00</span></p>
-  <button id="play">Reproducir / pausar</button>
+  <button id="play" data-i18n>Reproducir / pausar</button>
   <script src="theme.js"></script>
 </body>
 </html>
@@ -368,12 +382,13 @@ const $ = (id) => document.getElementById(id);
 
 function render() {
   const t = api.state.currentTrack;
-  $("title").textContent = t ? t.title : "Nada sonando";
+  $("title").textContent = t ? t.title : api.t("Nada sonando");
   $("artist").textContent = t ? t.artist : "";
 }
 
 api.ready(render);
 api.on("trackChange", render);
+api.on("localeChange", render);
 api.on("timeUpdate", ({ progress, duration }) => {
   $("cur").textContent = api.util.formatTime(progress);
   $("dur").textContent = api.util.formatTime(duration);

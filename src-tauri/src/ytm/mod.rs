@@ -8,6 +8,21 @@ pub mod discover;
 pub mod matching;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Idioma del contenido de descubrimiento (Inicio, géneros, listas): sigue al de la interfaz.
+static CONTENT_EN: AtomicBool = AtomicBool::new(false);
+
+/// "es" o "en": el idioma en que se piden géneros, secciones y listas a YouTube Music.
+pub fn content_lang() -> &'static str {
+    if CONTENT_EN.load(Ordering::Relaxed) { "en" } else { "es" }
+}
+
+/// Cambia el idioma del contenido. Devuelve `true` si cambió.
+pub fn set_content_lang(lang: &str) -> bool {
+    let en = lang == "en";
+    CONTENT_EN.swap(en, Ordering::Relaxed) != en
+}
 
 use rustypipe::client::RustyPipe;
 use rustypipe::model::TrackItem;

@@ -35,6 +35,7 @@ En los dos casos no tocas el código de Muiska. Un tema es una carpeta con unos 
 16. [Depurar y errores frecuentes](#16-depurar-y-errores-frecuentes)
 17. [Los temas incluidos, como ejemplos](#17-los-temas-incluidos-como-ejemplos)
 18. [Versiones de la API](#18-versiones-de-la-api)
+19. [Idiomas: tu tema en español, inglés…](#19-idiomas-tu-tema-en-español-inglés)
 
 ---
 
@@ -152,6 +153,7 @@ Los temas incluidos con Muiska (Vinilo, Terminal, Cartel) se instalan y actualiz
 | `tokens` | objeto | no | Colores para `"dark"` y/o `"light"`. Ver [tokens](#5-temas-solo-css-los-tokens). |
 | `settings` | lista | no | Opciones que el usuario cambia desde Ajustes. Ver [opciones](#10-opciones-para-el-usuario-settings). |
 | `preview` | ruta | no | Imagen de muestra para la tarjeta (`.svg`, `.png`, `.jpg`, `.webp`) en 16:9. |
+| `i18n` | objeto | no | Traducciones del tema: `{ "en": { "texto original": "translation" } }`. Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
 
 Muiska valida el manifest al listar los temas. Si algo falla (un archivo que no existe, un `id` que no coincide con la carpeta…), el tema aparece como **no válido** con la razón exacta.
 
@@ -273,6 +275,7 @@ Es una **instantánea inmutable**: cada cambio la sustituye por otra nueva. Lée
 | `theme` | `{ scheme, accent, accentInk, coverColor }` | Esquema `"dark"`/`"light"`, acento final, tinta sobre el acento y color crudo de la carátula. |
 | `platform` | `"desktop" \| "android"` | Dónde corre Muiska. |
 | `visible` | `boolean` | ¿Se ve el tema ahora mismo? |
+| `locale` | `string` | Idioma de la interfaz de Muiska: `"es"`, `"en"`… Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
 
 **`Track`**
 
@@ -359,6 +362,8 @@ MuiskaAPI.storage.keys();                         // ["…"]
 | `MuiskaAPI.theme` | `{ id, name, version, kind }` de tu tema. |
 | `MuiskaAPI.version` | Versión de la API (`1`). |
 | `MuiskaAPI.isReady` | `true` cuando ya llegó el primer estado. |
+| `MuiskaAPI.locale` | Igual que `state.locale`. |
+| `MuiskaAPI.t(texto, vars?)` | Traduce un texto con tu `manifest.json → i18n`. Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
 | `util.formatTime(s)` | `83 → "1:23"`, `3725 → "1:02:05"`. |
 | `util.lineAt(lines, s)` | Índice de la línea de letra que toca en el segundo `s` (-1 antes de la primera). |
 | `util.mix(colorA, colorB, k)` | Mezcla dos colores `#rrggbb`, con `k` entre 0 y 1. |
@@ -392,6 +397,7 @@ Cuando llega un evento, `MuiskaAPI.state` **ya está actualizado**.
 | `themeChange` | `{ scheme, accent, accentInk, coverColor }` | Cambió el esquema o el acento, p. ej. por una carátula nueva. |
 | `settingsChange` | valores | El usuario cambió una opción de tu tema. |
 | `visibilityChange` | `{ visible }` | Tu tema se muestra o se oculta. |
+| `localeChange` | `{ locale }` | El usuario cambió el idioma de Muiska. |
 
 ---
 
@@ -407,6 +413,7 @@ Muiska rellena la raíz (`<html>`) de tu tema con variables y atributos que se m
 | `--font-display`, `--font-mono`, `--ease` | Tipografías y curva de Muiska. Las fuentes **no** están cargadas dentro del iframe: ver [Fuentes](#13-fuentes-imágenes-y-otros-archivos). |
 | `--muiska-accent`, `--muiska-accent-ink` | Acento final y tinta encima. |
 | `--muiska-cover-color` | Color dominante de la carátula actual (o el acento si no hay). |
+| `--muiska-safe-top`, `-right`, `-bottom`, `-left` | Márgenes seguros del dispositivo (barra de estado, notch, barra de gestos). Dentro del tema `env(safe-area-inset-*)` vale 0: usa estas. |
 | `--setting-<id>` | Tus opciones: color, select y range con su valor; toggle como `1`/`0`. |
 
 ### Atributos `data-*` en `<html>`
@@ -603,3 +610,65 @@ Están en la carpeta [`themes/`](../../themes) del repositorio. Usan **solo** `M
 - Si algún día hace falta romper la compatibilidad, saldrá la `2`. Los temas que pidan `"api": 2` no cargarán en versiones antiguas de Muiska; los que pidan la `1` seguirán funcionando.
 
 > **Próximamente:** un IDE dedicado para crear temas con más comodidad (vista previa a pantalla completa, inspector, publicación). El editor integrado de Ajustes es su primera piedra.
+
+---
+
+## 19. Idiomas: tu tema en español, inglés…
+
+Muiska tiene interfaz en **español** e **inglés** (Ajustes → Apariencia → Idioma; «Sistema» usa el del dispositivo). Tu tema puede seguir al idioma elegido sin código extra para lo estático y con una función para lo demás.
+
+**1. Escribe tu tema en tu idioma** y pon las traducciones en el manifest. La clave es el texto tal cual lo escribiste:
+
+```json
+{
+  "id": "mi-tema",
+  "name": "Mi tema",
+  "description": "Un reproductor minimalista.",
+  "settings": [{ "id": "grano", "type": "toggle", "label": "Grano de película", "default": true }],
+  "i18n": {
+    "en": {
+      "Mi tema": "My theme",
+      "Un reproductor minimalista.": "A minimal player.",
+      "Grano de película": "Film grain",
+      "Nada suena": "Nothing playing",
+      "{n} pistas": "{n} tracks"
+    }
+  }
+}
+```
+
+Con eso **el nombre, la descripción y las opciones** de tu tema ya salen traducidos en Ajustes.
+
+**2. HTML estático:** marca lo que hay que traducir y Muiska lo hace al arrancar y cada vez que cambia el idioma.
+
+```html
+<p class="vacío" data-i18n>Nada suena</p>
+<button aria-label="Siguiente" data-i18n-attr="aria-label">→</button>
+<input placeholder="Buscar" title="Escribe y pulsa Enter" data-i18n-attr="placeholder title" />
+```
+
+- `data-i18n`: traduce el **texto** del elemento (úsalo en elementos sin hijos, o se reemplazan).
+- `data-i18n-attr="a b"`: traduce esos **atributos**.
+- No marques elementos cuyo texto cambie tu código (el título de la canción, por ejemplo): para esos usa `t()`.
+
+**3. Texto que pinta tu JavaScript:** usa `MuiskaAPI.t()`, con huecos `{nombre}` si hace falta, y repinta en `localeChange`.
+
+```js
+const api = window.MuiskaAPI;
+function pintar() {
+  const t = api.state.currentTrack;
+  document.getElementById("titulo").textContent = t ? t.title : api.t("Nada suena");
+  document.getElementById("cuenta").textContent = api.t("{n} pistas", { n: api.state.queue.length });
+}
+api.on("trackChange", pintar);
+api.on("localeChange", pintar);
+```
+
+**Reglas y consejos**
+
+- Sin traducción para un texto, `t()` devuelve el original: nada se rompe si te falta alguno.
+- `MuiskaAPI.locale` (o `state.locale`) dice el idioma actual y `<html lang>` se pone solo, así el lector de pantalla pronuncia bien. Para fechas y números usa `Intl` con ese idioma: `new Intl.DateTimeFormat(api.locale)`.
+- Puedes añadir idiomas que Muiska aún no tiene (p. ej. `"pt"`): se usarán en cuanto Muiska los incluya.
+- No traduzcas el contenido: títulos, artistas, nombres de playlists y letras van tal cual.
+- Límites: 32 idiomas y 400 textos por idioma.
+- Los temas incluidos (Vinilo, Cartel y Terminal) usan todo esto; Terminal además acepta comandos en los dos idiomas (`buscar`/`search`, `cola`/`queue`…).

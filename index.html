@@ -151,7 +151,7 @@
             <input type="file" id="profile-avatar-file" accept="image/*" hidden />
             <div class="profile__id">
               <span class="meta">Perfil · solo en este dispositivo</span>
-              <button type="button" class="profile__name" id="profile-name" title="Cambiar nombre"></button>
+              <button type="button" class="profile__name" id="profile-name" translate="no" title="Cambiar nombre"></button>
               <p class="meta profile__line" id="profile-line"></p>
             </div>
             <button type="button" class="ctl ctl--stroke profile__gear" id="profile-settings" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
@@ -189,7 +189,7 @@
             <button type="button" class="scard" data-page="appearance" id="scard-appearance">
               <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></span>
               <span class="scard__title">Apariencia</span>
-              <span class="scard__sub">Tema, color, animaciones</span>
+              <span class="scard__sub">Idioma, temas, color, animaciones</span>
             </button>
             <button type="button" class="scard" data-page="playback" id="scard-playback">
               <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
@@ -232,6 +232,19 @@
               <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Apariencia</h2>
             </div>
+            <div class="block">
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Idioma</div>
+                <p class="setting__hint">Sistema usa el idioma del dispositivo (español si lo es; si no, inglés).</p>
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Idioma" data-setting="lang">
+                <button type="button" role="radio" data-value="auto">Sistema</button>
+                <button type="button" role="radio" data-value="es" lang="es" translate="no">Español</button>
+                <button type="button" role="radio" data-value="en" lang="en" translate="no">English</button>
+              </div>
+            </div>
+            </div>
             <div class="block themes-block" id="themes-block"></div>
             <div class="block">
             <div class="setting">
@@ -257,10 +270,10 @@
             </div>
             <div class="setting">
               <div class="setting__text">
-                <div class="setting__label">Tema</div>
+                <div class="setting__label">Modo</div>
                 <p class="setting__hint">Sistema sigue el modo claro u oscuro del dispositivo.</p>
               </div>
-              <div class="seg" role="radiogroup" aria-label="Tema" data-setting="scheme">
+              <div class="seg" role="radiogroup" aria-label="Modo claro u oscuro" data-setting="scheme">
                 <button type="button" role="radio" data-value="system">Sistema</button>
                 <button type="button" role="radio" data-value="dark">Oscuro</button>
                 <button type="button" role="radio" data-value="light">Claro</button>
@@ -427,7 +440,7 @@
             <img class="detail__cover" id="detail-cover" alt="" width="168" height="168" />
             <div class="detail__info">
               <span class="meta" id="detail-owner"></span>
-              <h1 class="detail__title" id="detail-title"></h1>
+              <h1 class="detail__title" id="detail-title" translate="no"></h1>
               <div class="detail__actions">
                 <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
@@ -463,8 +476,8 @@
         <img class="nowpanel__cover" id="nowpanel-cover" alt="" />
         <div class="nowpanel__info">
           <div class="nowpanel__text">
-            <div class="nowpanel__title" id="nowpanel-title"></div>
-            <div class="nowpanel__artist" id="nowpanel-artist"></div>
+            <div class="nowpanel__title" id="nowpanel-title" translate="no"></div>
+            <div class="nowpanel__artist" id="nowpanel-artist" translate="no"></div>
           </div>
           <button class="like" id="nowpanel-like" type="button" aria-label="Me gusta" aria-pressed="false">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
@@ -484,11 +497,11 @@
         <header class="lyrics__head">
           <div class="lyrics__titles">
             <h2 class="lyrics__title">Letra</h2>
-            <span class="lyrics__song" id="lyrics-song"></span>
+            <span class="lyrics__song" id="lyrics-song" translate="no"></span>
           </div>
           <button type="button" class="queue__close lyrics__close" aria-label="Cerrar letra">✕</button>
         </header>
-        <div class="lyrics__body" id="lyrics-body"></div>
+        <div class="lyrics__body" id="lyrics-body" translate="no"></div>
         <p class="meta lyrics__meta" id="lyrics-meta"></p>
         <div class="lyrics__ctl" data-state="paused">
           <button type="button" class="lyrics__play" aria-label="Reproducir">
@@ -527,8 +540,8 @@
         <div class="bar__now" id="bar-now">
           <img class="bar__cover" id="bar-cover" alt="" width="48" height="48" />
           <div class="bar__text">
-            <div class="bar__title" id="bar-title"></div>
-            <div class="bar__artist" id="bar-artist"></div>
+            <div class="bar__title" id="bar-title" translate="no"></div>
+            <div class="bar__artist" id="bar-artist" translate="no"></div>
           </div>
           <button class="like" id="ctl-like" type="button" aria-label="Me gusta" aria-pressed="false" title="Me gusta (L)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
@@ -596,19 +609,19 @@
       <div class="fs__brand"><img src="/icon.png" alt="" width="28" height="28" draggable="false" /><span>Muiska</span><span class="meta fs__where" id="fs-where"></span></div>
       <div class="fs__left">
         <img class="fs__cover" id="fs-cover" alt="" />
-        <div class="fs__title" id="fs-title"></div>
-        <div class="fs__artist" id="fs-artist"></div>
+        <div class="fs__title" id="fs-title" translate="no"></div>
+        <div class="fs__artist" id="fs-artist" translate="no"></div>
         <button type="button" class="fs__next" id="fs-next" title="Saltar a esta">
           <span class="fs__ring" id="fs-next-ring" aria-hidden="true"></span>
           <img class="fs__next-cover" id="fs-next-cover" alt="" />
           <span class="fs__next-text">
             <span class="meta fs__next-when" id="fs-next-when">A CONTINUACIÓN</span>
-            <span class="fs__next-title" id="fs-next-title"></span>
-            <span class="fs__next-artist" id="fs-next-artist"></span>
+            <span class="fs__next-title" id="fs-next-title" translate="no"></span>
+            <span class="fs__next-artist" id="fs-next-artist" translate="no"></span>
           </span>
         </button>
       </div>
-      <div class="fs__lyrics" id="fs-lyrics"></div>
+      <div class="fs__lyrics" id="fs-lyrics" translate="no"></div>
       <label class="fs__vol" title="Volumen">
         <input type="range" id="fs-vol" min="0" max="1" step="0.01" aria-label="Volumen" />
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zm12.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>

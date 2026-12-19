@@ -3,9 +3,10 @@
 // Todo el texto que viene de un tema se pinta con textContent (nunca como HTML).
 
 import { errMessage } from "../api";
+import { onLang, t } from "../i18n";
 import { openMenu, type MenuItem } from "../menu";
 import { IS_ANDROID } from "../native-audio";
-import { PREVIEW_ID, optionValue, themeUrl, themesApi, type Manifest, type SettingDef, type ThemeFiles, type ThemeInfo } from "./api";
+import { PREVIEW_ID, optionValue, themeText, themeUrl, themesApi, type Manifest, type SettingDef, type ThemeFiles, type ThemeInfo } from "./api";
 import { ThemeHost, type LogEntry } from "./host";
 import type { ThemeManager } from "./manager";
 import { TEMPLATES, slugify, type FieldDef, type Template } from "./templates";
@@ -134,19 +135,19 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     c.classList.toggle("is-active", activeId === id);
     c.classList.toggle("is-broken", !!info && !m);
     const pick = button("", "tcard__pick");
-    pick.setAttribute("aria-label", `Usar ${m?.name ?? info?.id ?? "Muiska"}`);
+    pick.setAttribute("aria-label", t("Usar {0}", { 0: themeText(m, m?.name ?? info?.id ?? "Muiska") }));
     pick.addEventListener("click", () => {
       if (info && !m) return toast(info.error ?? "Tema dañado");
       if (activeId === id) return;
       void manager.activate(id).catch(fail);
     });
-    const name = el("h4", "tcard__name", m?.name ?? info?.id ?? "Muiska");
+    const name = el("h4", "tcard__name", themeText(m, m?.name ?? info?.id ?? "Muiska"));
     const meta = el(
       "p",
       "tcard__meta meta",
       info ? (m ? [KIND_LABEL[m.kind], m.version && `V${m.version}`, info.bundled ? "INCLUIDO" : m.author && m.author.toUpperCase()].filter(Boolean).join(" · ") : "NO VÁLIDO") : "TEMA BASE",
     );
-    const desc = el("p", "tcard__desc", info ? (m?.description || info.error || "") : "La interfaz de siempre, con el acento de la carátula.");
+    const desc = el("p", "tcard__desc", info ? (themeText(m, m?.description ?? "") || info.error || "") : "La interfaz de siempre, con el acento de la carátula.");
     const foot = el("div", "tcard__foot");
     if (activeId === id) foot.append(el("span", "tcard__badge meta", "EN USO"));
     if (m?.settings?.length) foot.append(button("Opciones", "btn-ghost btn-ghost--sm", () => openOptions(info!)));
@@ -250,19 +251,22 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     if (!mount.isConnected || mount.closest("[hidden]")) return;
     renderList();
   });
+  onLang(() => renderList());
 
   // ---------- Opciones de un tema ----------
-  function settingControl(def: SettingDef, value: unknown, set: (v: unknown) => void): HTMLElement {
+  function settingControl(def: SettingDef, value: unknown, set: (v: unknown) => void, m?: Manifest | null): HTMLElement {
+    const tx = (s: string) => themeText(m, s);
     const row = el("div", "setting");
+    row.setAttribute("translate", "no");
     const text = el("div", "setting__text");
-    text.append(el("div", "setting__label", def.label || def.id));
-    if (def.hint) text.append(el("p", "setting__hint", def.hint));
+    text.append(el("div", "setting__label", tx(def.label || def.id)));
+    if (def.hint) text.append(el("p", "setting__hint", tx(def.hint)));
     row.append(text);
     if (def.type === "toggle") {
       const sw = button("", "switch");
       sw.setAttribute("role", "switch");
       sw.setAttribute("aria-checked", String(!!value));
-      sw.setAttribute("aria-label", def.label || def.id);
+      sw.setAttribute("aria-label", tx(def.label || def.id));
       sw.addEventListener("click", () => {
         const on = sw.getAttribute("aria-checked") !== "true";
         sw.setAttribute("aria-checked", String(on));
@@ -281,7 +285,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
         seg.setAttribute("role", "radiogroup");
         for (const opt of def.options) {
           const v = optionValue(opt);
-          const b = button(typeof opt === "string" ? opt : (opt.label ?? opt.value), "");
+          const b = button(tx(typeof opt === "string" ? opt : (opt.label ?? opt.value)), "");
           b.setAttribute("role", "radio");
           b.setAttribute("aria-checked", String(v === value));
           b.addEventListener("click", () => {
@@ -294,7 +298,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
       } else {
         const sel = el("select", "tselect");
         for (const opt of def.options) {
-          const op = el("option", "", typeof opt === "string" ? opt : (opt.label ?? opt.value));
+          const op = el("option", "", tx(typeof opt === "string" ? opt : (opt.label ?? opt.value)));
           op.value = optionValue(opt);
           sel.append(op);
         }
@@ -334,13 +338,13 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const paint = () => {
       const values = manager.settingsOf(m);
       body.replaceChildren(
-        el("p", "tsheet__lead", m.description || "Opciones de este tema."),
-        ...(m.settings ?? []).map((d) => settingControl(d, values[d.id], (v) => manager.setSetting(info.id, d.id, v))),
+        el("p", "tsheet__lead", themeText(m, m.description) || "Opciones de este tema."),
+        ...(m.settings ?? []).map((d) => settingControl(d, values[d.id], (v) => manager.setSetting(info.id, d.id, v), m)),
       );
       if (manager.active()?.id !== info.id) body.append(el("p", "setting__hint tsheet__note", "Este tema no está en uso: los cambios se verán cuando lo actives."));
     };
     paint();
-    openSheet(`Opciones · ${m.name}`, body, [
+    openSheet(t("Opciones · {0}", { 0: themeText(m, m.name) }), body, [
       button("Restablecer", "btn-ghost", () => {
         manager.resetSettings(info.id);
         paint();

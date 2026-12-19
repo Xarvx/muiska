@@ -55,10 +55,11 @@ pub struct Charts {
 const RADIO_MAX: usize = 50;
 
 impl YtMusic {
-    /// Consultas de descubrimiento en español (nombres de géneros, secciones, listas).
-    /// El emparejado de pistas sigue con el idioma por defecto, que es el que mejor se prueba.
+    /// Consultas de descubrimiento en el idioma de la interfaz (nombres de géneros, secciones,
+    /// listas). El emparejado de pistas sigue con el idioma por defecto, que es el que mejor se prueba.
     fn es(&self) -> rustypipe::client::RustyPipeQuery {
-        self.rp.query().lang(rustypipe::param::Language::Es)
+        use rustypipe::param::Language;
+        self.rp.query().lang(if super::content_lang() == "en" { Language::En } else { Language::Es })
     }
 
     /// Pistas parecidas a `video_id` (la «radio» de la canción). La primera es la propia semilla.
