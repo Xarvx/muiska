@@ -30,6 +30,8 @@ import { setupLyrics } from "./lyrics";
 import { setupFullscreen } from "./fullscreen";
 import { setupRemote } from "./remote";
 import { setupDevices } from "./devices";
+import { setupThemes, type ThemeManager } from "./themes/manager";
+import { setupThemeUi } from "./themes/ui";
 import {
   badgeSlot,
   download,
@@ -111,6 +113,9 @@ const els = {
 };
 
 const player = new Player();
+/** Motor de temas (se crea al final, cuando todo lo que usa ya existe). */
+let themeMgr: ThemeManager | null = null;
+let themeUi: ReturnType<typeof setupThemeUi> | null = null;
 
 let playlists: PlaylistSummary[] = [];
 /** Lo que muestra la vista de detalle (playlist importada, álbum, artista…). */
@@ -817,6 +822,7 @@ let settingsPage: string | null = null;
 function openSettingsPage(page: string | null) {
   settingsPage = page;
   if (page === "devices") void devices.load();
+  if (page === "appearance") themeUi?.render();
   $("settings-home").hidden = page !== null;
   document.querySelectorAll<HTMLElement>(".spage").forEach((p) => (p.hidden = p.dataset.page !== page));
   document.querySelector<HTMLElement>("#view-settings .view__head")!.hidden = page !== null;
@@ -1071,6 +1077,7 @@ async function loadLiked() {
   liked = await api.ensureLiked();
   likedRows = await api.playlistTracks(liked.id);
   syncHeart();
+  themeMgr?.likesChanged();
 }
 
 function syncHeart() {
@@ -1886,6 +1893,7 @@ $("detail-shuffle").addEventListener("click", () => {
 async function refresh() {
   playlists = await api.listPlaylists();
   renderPlaylists();
+  themeMgr?.playlistsChanged();
 }
 
 els.form.addEventListener("submit", async (e) => {
@@ -2015,7 +2023,9 @@ const fullscreen = setupFullscreen({
   onVolume: () => {
     els.vol.value = String(player.volume);
     syncVol();
+    themeMgr?.volumeChanged();
   },
+  intercept: () => themeMgr?.openPlayer() ?? false,
 });
 
 const remote = setupRemote({
@@ -2127,6 +2137,7 @@ els.vol.addEventListener("input", () => {
   player.setVolume(Number(els.vol.value));
   syncVol();
   fullscreen.syncVolume();
+  themeMgr?.volumeChanged();
 });
 
 // ---------- Atajos de escritorio ----------
@@ -2158,11 +2169,13 @@ document.addEventListener("keydown", (e) => {
     player.setVolume(player.volume + 0.05);
     els.vol.value = String(player.volume);
     syncVol();
+    themeMgr?.volumeChanged();
   } else if (e.ctrlKey && e.key === "ArrowDown") {
     e.preventDefault();
     player.setVolume(player.volume - 0.05);
     els.vol.value = String(player.volume);
     syncVol();
+    themeMgr?.volumeChanged();
   }
 });
 
@@ -2378,6 +2391,7 @@ function settleOpen() {
 
 function openNowPlaying() {
   if (npOpen() || !player.current || !isMobile()) return;
+  if (themeMgr?.openPlayer()) return;
   const top = els.bar.getBoundingClientRect().top;
   expandFrom(top);
   void els.bar.offsetHeight; // fija el punto de partida antes de animar
@@ -2400,6 +2414,8 @@ function closeNowPlaying() {
  * Android salga de la app. MainActivity.kt llama a `window.__muiskaBack()`.
  */
 function handleBack(): boolean {
+  if (themeUi?.handleBack()) return true;
+  if (themeMgr?.handleBack()) return true;
   if (fullscreen.isOpen()) {
     void fullscreen.toggle(false);
     return true;
@@ -2436,6 +2452,7 @@ function handleBack(): boolean {
     showView("home");
     return true;
   }
+  if (themeMgr?.nativeHome()) return true;
   return false;
 }
 (window as unknown as { __muiskaBack: () => boolean }).__muiskaBack = handleBack;
@@ -2612,3 +2629,47 @@ $("ctl-nowpanel").addEventListener("click", () => setSetting("nowPanel", !settin
 $("nowpanel-close").addEventListener("click", () => setSetting("nowPanel", false));
 $("nowpanel-queue").addEventListener("click", () => toggleQueue());
 syncNowPanel();
+
+// ---------- Temas (Ajustes → Apariencia → Temas; docs/temas/README.md) ----------
+themeMgr = setupThemes({
+  player,
+  playlists: () => playlists,
+  isLiked: (t) => isLiked(t),
+  toggleLike: (t) => toggleLike(t),
+  setVolume: (v) => {
+    player.setVolume(v);
+    els.vol.value = String(player.volume);
+    syncVol();
+    fullscreen.syncVolume();
+  },
+  toast: (text) => toast(text, "ok"),
+  openNative: (section) => {
+    switch (section) {
+      case "search":
+      case "library":
+      case "profile":
+      case "settings":
+      case "home":
+        showView(section);
+        break;
+      case "queue":
+        if (els.queue.hidden) toggleQueue(true);
+        break;
+      case "lyrics":
+        if (!lyricsPanel.isOpen()) lyricsPanel.toggle(true);
+        break;
+      case "nowplaying":
+        if (isMobile()) {
+          els.bar.classList.add("is-expanded");
+          settleOpen();
+        }
+        break;
+    }
+  },
+  // Las teclas que el tema no usó llegan a los atajos normales de la app.
+  key: (k) => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k.key, code: k.code, ctrlKey: k.ctrl, shiftKey: k.shift, altKey: k.alt, metaKey: k.meta, bubbles: true }));
+  },
+});
+themeUi = setupThemeUi({ manager: themeMgr, mount: $("themes-block"), toast });
+void themeMgr.init();

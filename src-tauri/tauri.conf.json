@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: cover: http://cover.localhost https://i.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.googleusercontent.com; media-src 'self' stream: http://stream.localhost blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: cover: http://cover.localhost theme: http://theme.localhost https://i.scdn.co https://*.spotifycdn.com https://*.ytimg.com https://*.googleusercontent.com; media-src 'self' stream: http://stream.localhost blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data: theme: http://theme.localhost; frame-src theme: http://theme.localhost; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

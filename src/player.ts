@@ -137,6 +137,12 @@ export class Player {
     return this.audio.currentTime || 0;
   }
 
+  /** Datos del último flujo preparado (códec, bitrate…), para quien se suscribe tarde. */
+  private lastPrepared: PreparedTrack | null = null;
+  get streamInfo(): PreparedTrack | null {
+    return this.lastPrepared;
+  }
+
   get current(): TrackRow | null {
     return this.queue[this.index] ?? this.ghost;
   }
@@ -366,6 +372,7 @@ export class Player {
     this.index = this.queue[n.index] === n.track ? n.index : Math.max(0, this.queue.indexOf(n.track));
     this.consecutiveFailures = 0;
     this.emit("trackChange", { track: n.track, index: this.index, context: this.context });
+    this.lastPrepared = n.prepared;
     this.emit("streamInfo", n.prepared);
     this.emitQueue();
     this.emitState();
@@ -401,6 +408,7 @@ export class Player {
       track.matchScore = prepared.score;
       if (prepared.coverUrl) track.coverUrl = prepared.coverUrl;
       this.updateMediaMetadata(track);
+      this.lastPrepared = prepared;
       this.emit("streamInfo", prepared);
       if (this.nativeAudio) {
         if (!prepared.streamUrl) throw new Error("Sin URL de audio");

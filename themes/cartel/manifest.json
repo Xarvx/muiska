@@ -1,0 +1,17 @@
+{
+  "id": "cartel",
+  "name": "Cartel",
+  "version": "1.0.0",
+  "author": "KXTudios",
+  "description": "La canción como un cartel suizo: título enorme ajustado al espacio, carátula en semitono, la letra en grande y la cola como cinta.",
+  "api": 1,
+  "kind": "player",
+  "entry": "index.html",
+  "preview": "preview.svg",
+  "settings": [
+    { "id": "paleta", "type": "select", "label": "Paleta", "default": "caratula", "options": [{ "value": "caratula", "label": "Carátula" }, { "value": "papel", "label": "Papel" }, { "value": "tinta", "label": "Tinta" }] },
+    { "id": "mayusculas", "type": "toggle", "label": "Título en mayúsculas", "default": true },
+    { "id": "semitono", "type": "toggle", "label": "Carátula en semitono", "hint": "Trama de puntos como en la imprenta.", "default": true },
+    { "id": "cinta", "type": "toggle", "label": "Cinta «a continuación»", "default": true }
+  ]
+}

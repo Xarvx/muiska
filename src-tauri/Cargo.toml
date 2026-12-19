@@ -37,6 +37,9 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 # YouTube Music (InnerTube): solo búsqueda. El audio lo resuelve yt-dlp (sidecar).
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots"] }
 if-addrs = "0.16.0"
+# Temas incluidos dentro del binario y paquetes .muiska-tema.
+include_dir = "0.7"
+base64 = "0.22"
 
 # rquickjs-sys (lo usa rustypipe) no trae bindings pregenerados para Android:
 # se generan con bindgen usando la libclang del NDK (ver scripts/android-build.ps1).

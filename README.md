@@ -14,6 +14,7 @@ Sin cuentas, sin API keys y sin anuncios: tu biblioteca vive en tu equipo.
 - **Descargas** para escuchar sin conexión.
 - **Pantalla completa** en escritorio: carátula, letra al centro y aviso de la siguiente canción con cuenta atrás.
 - **Red local**: vincula tus dispositivos con un código y pasa la música del PC al teléfono (o al revés), haz que suene en varios a la vez o usa uno como control remoto.
+- **Temas**: cambia colores con una plantilla o crea tu propio reproductor (o la interfaz entera) con HTML, CSS y JavaScript sobre una API segura. Incluye tres temas de ejemplo: Vinilo, Terminal y Cartel. [Guía para crear temas](docs/temas/README.md).
 - **Respaldo** de la biblioteca en un archivo para llevarla a otro dispositivo.
 - Interfaz teñida con el color de la carátula, con tema claro/oscuro y atajos de teclado.
 
@@ -41,6 +42,7 @@ Descarga el instalador de la última versión en [Releases](../../releases):
 | Audio en escritorio | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (se descarga y actualiza solo) |
 | Audio en Android | servicio nativo en Kotlin con Media3 + [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) |
 | Red local | descubrimiento UDP + control TCP con vinculación por código |
+| Temas | iframe aislado (sandbox + CSP) servido por un protocolo propio, con `window.MuiskaAPI` como único puente |
 
 ## Desarrollo
 

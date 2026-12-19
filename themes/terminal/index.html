@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Terminal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="crt">
+    <header class="top">
+      <span>muiska <span class="dim">─ tty1</span></span>
+      <span class="dim" id="status">conectando…</span>
+      <span id="clock">--:--</span>
+    </header>
+
+    <nav class="tabs" id="tabs" role="tablist">
+      <button role="tab" data-pane="lib" aria-selected="true">[1] biblioteca</button>
+      <button role="tab" data-pane="list">[2] pistas</button>
+      <button role="tab" data-pane="side">[3] letra</button>
+    </nav>
+
+    <section class="pane pane--lib" id="pane-lib" data-pane="lib" tabindex="0">
+      <h2 class="pane__title">biblioteca</h2>
+      <ul class="rows" id="lib"></ul>
+    </section>
+
+    <section class="pane pane--list" id="pane-list" data-pane="list" tabindex="0">
+      <h2 class="pane__title" id="list-title">pistas</h2>
+      <ul class="rows" id="list"></ul>
+    </section>
+
+    <section class="pane pane--side" id="pane-side" data-pane="side" tabindex="0">
+      <h2 class="pane__title" id="side-title">letra</h2>
+      <div class="side" id="side"></div>
+    </section>
+
+    <section class="now" aria-live="polite">
+      <p class="now__line"><span id="state-icon">■</span> <b id="now-title">nada sonando</b> <span class="dim" id="now-artist"></span><span class="now__tech dim" id="now-tech"></span></p>
+      <p class="now__line"><span id="bar" class="bar" title="clic para saltar"></span> <span id="time">0:00 / 0:00</span></p>
+      <p class="now__line dim"><span id="flags"></span>  <span id="vol"></span></p>
+    </section>
+
+    <div class="prompt" id="prompt">
+      <label for="cmd">muiska&gt;</label>
+      <input id="cmd" spellcheck="false" autocapitalize="off" placeholder="escribe «ayuda» o busca una canción" autocomplete="off" />
+    </div>
+  </div>
+  <script src="theme.js"></script>
+</body>
+</html>

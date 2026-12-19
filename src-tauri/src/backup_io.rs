@@ -32,13 +32,43 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+/// Qué se guarda/abre: título del diálogo y filtro de extensiones (solo escritorio).
+pub struct Kind {
+    pub save_title: &'static str,
+    pub open_title: &'static str,
+    pub filter: &'static str,
+    pub exts: &'static [&'static str],
+}
+
+pub const BACKUP: Kind = Kind {
+    save_title: "Guardar respaldo de Muiska",
+    open_title: "Abrir respaldo de Muiska",
+    filter: "Respaldo de Muiska",
+    exts: &["json", "muiska"],
+};
+
+pub const THEME: Kind = Kind {
+    save_title: "Exportar tema de Muiska",
+    open_title: "Importar tema de Muiska",
+    filter: "Tema de Muiska",
+    exts: &["muiska-tema", "json"],
+};
+
 pub async fn save(window: &tauri::WebviewWindow, name: &str, content: String) -> AppResult<Option<String>> {
+    save_as(window, &BACKUP, name, content).await
+}
+
+pub async fn open(window: &tauri::WebviewWindow) -> AppResult<Option<String>> {
+    open_as(window, &BACKUP).await
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub async fn save_as(window: &tauri::WebviewWindow, kind: &Kind, name: &str, content: String) -> AppResult<Option<String>> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_parent(window)
-        .set_title("Guardar respaldo de Muiska")
+        .set_title(kind.save_title)
         .set_file_name(name)
-        .add_filter("Respaldo de Muiska", &["json"])
+        .add_filter(kind.filter, &kind.exts[..1])
         .save_file()
         .await
     else {
@@ -50,11 +80,11 @@ pub async fn save(window: &tauri::WebviewWindow, name: &str, content: String) ->
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub async fn open(window: &tauri::WebviewWindow) -> AppResult<Option<String>> {
+pub async fn open_as(window: &tauri::WebviewWindow, kind: &Kind) -> AppResult<Option<String>> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_parent(window)
-        .set_title("Abrir respaldo de Muiska")
-        .add_filter("Respaldo de Muiska", &["json", "muiska"])
+        .set_title(kind.open_title)
+        .add_filter(kind.filter, kind.exts)
         .pick_file()
         .await
     else {
@@ -79,13 +109,13 @@ struct Picked {
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub async fn save(_window: &tauri::WebviewWindow, name: &str, content: String) -> AppResult<Option<String>> {
+pub async fn save_as(_window: &tauri::WebviewWindow, _kind: &Kind, name: &str, content: String) -> AppResult<Option<String>> {
     let r: Picked = crate::native::call("saveDocument", serde_json::json!({ "name": name, "content": content })).await?;
     Ok(if r.cancelled { None } else { Some(r.name.unwrap_or_else(|| name.to_owned())) })
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
-pub async fn open(_window: &tauri::WebviewWindow) -> AppResult<Option<String>> {
+pub async fn open_as(_window: &tauri::WebviewWindow, _kind: &Kind) -> AppResult<Option<String>> {
     let r: Picked = crate::native::call("openDocument", serde_json::json!({ "maxBytes": MAX_BYTES })).await?;
     if r.cancelled {
         return Ok(None);

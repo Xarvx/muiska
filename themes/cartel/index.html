@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Cartel</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="poster">
+    <header class="band mono">
+      <span>MUISKA</span>
+      <span id="no">Nº —</span>
+      <span id="ctx" class="band__ctx"></span>
+      <span id="tech"></span>
+    </header>
+
+    <figure class="art">
+      <img id="cover" alt="" />
+      <span class="art__dots" aria-hidden="true"></span>
+      <span class="art__num" id="num" aria-hidden="true">00</span>
+    </figure>
+
+    <section class="head">
+      <h1 class="title" id="title">Nada suena</h1>
+      <p class="artist" id="artist">Elige una canción en Muiska</p>
+    </section>
+
+    <section class="verse" id="verse">
+      <p class="verse__prev" id="prev-line"></p>
+      <p class="verse__now" id="now-line"></p>
+    </section>
+
+    <section class="rule">
+      <div class="rule__track" id="track" role="slider" aria-label="Posición" tabindex="0"><div class="rule__fill" id="fill"></div></div>
+      <div class="rule__meta mono"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+    </section>
+
+    <nav class="ctl mono" aria-label="Controles">
+      <button id="b-prev">← ANT</button>
+      <button id="b-play" class="ctl__main"><span class="i-play">REPRODUCIR</span><span class="i-pause">PAUSA</span></button>
+      <button id="b-next">SIG →</button>
+      <button id="b-like" aria-pressed="false" aria-label="Me gusta">♥</button>
+    </nav>
+
+    <footer class="ticker mono" id="ticker" aria-label="A continuación"><div class="ticker__run" id="ticker-run"></div></footer>
+  </div>
+  <script src="theme.js"></script>
+</body>
+</html>

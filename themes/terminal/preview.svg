@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" font-family="Consolas, monospace" font-size="9">
+  <rect width="320" height="180" fill="#07110b"/>
+  <g fill="#6dff9c">
+    <text x="10" y="16">muiska ─ tty1</text><text x="282" y="16">21:43</text>
+    <rect x="10" y="22" width="300" height="1" fill-opacity=".25"/>
+    <text x="10" y="38" fill-opacity=".55">BIBLIOTECA</text>
+    <rect x="8" y="44" width="88" height="12" fill-opacity=".2"/>
+    <text x="10" y="53">♥ Me gusta</text><text x="10" y="67" fill-opacity=".6">· Noches</text><text x="10" y="81" fill-opacity=".6">· Viaje</text>
+    <text x="108" y="38" fill-opacity=".55">PISTAS</text>
+    <rect x="106" y="44" width="200" height="12"/>
+    <text x="108" y="53" fill="#07110b">01 Canción que suena — Artista</text>
+    <text x="108" y="67" fill-opacity=".7">02 Otra pista — Alguien</text>
+    <text x="108" y="81" fill-opacity=".7">03 La siguiente — Banda</text>
+    <rect x="10" y="118" width="300" height="1" fill-opacity=".25"/>
+    <text x="10" y="132">▶ Canción que suena — Artista</text>
+    <text x="10" y="146">[██████████░░░░░░░░░░] 1:23 / 3:12</text>
+    <text x="10" y="170">muiska&gt; _</text>
+  </g>
+  <g fill="#000" fill-opacity=".18"><rect y="0" width="320" height="1"/><rect y="3" width="320" height="1"/><rect y="6" width="320" height="1"/></g>
+</svg>

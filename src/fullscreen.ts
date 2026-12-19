@@ -37,7 +37,7 @@ const mmss = (sec: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; onVolume: () => void }) {
+export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; onVolume: () => void; intercept?: () => boolean }) {
   const local = o.player as unknown as Source;
   let player: Source = local;
   const bound = new Set<Source>();
@@ -75,6 +75,8 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
 
   /** `source`/`label`: mostrar otro equipo (control remoto) en lugar del local. */
   async function toggle(want = !open, source?: Source, label = "") {
+    // Un tema de reproductor activo sustituye esta pantalla (solo para el reproductor local).
+    if (want && !open && !source && o.intercept?.()) return;
     if (want && source && source !== player) {
       if (player !== local) player.detach?.();
       player = source;

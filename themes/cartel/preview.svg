@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180" font-family="Arial, Helvetica, sans-serif">
+  <defs><pattern id="d" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="2.5" cy="2.5" r="1.5" fill="#e4572e"/></pattern></defs>
+  <rect width="320" height="180" fill="#d9c9a8"/>
+  <text x="12" y="16" font-family="Consolas, monospace" font-size="7" fill="#111318">MUISKA   Nº 03/12   LADO A</text>
+  <rect x="12" y="21" width="296" height="2" fill="#111318"/>
+  <rect x="12" y="30" width="104" height="104" fill="#111318"/>
+  <rect x="12" y="30" width="104" height="104" fill="url(#d)" opacity=".85"/>
+  <text x="114" y="132" font-size="48" font-weight="700" fill="none" stroke="#d9c9a8" stroke-width="1.2" text-anchor="end">03</text>
+  <text x="128" y="64" font-size="38" font-weight="700" letter-spacing="-2" fill="#111318">TÍTULO</text>
+  <text x="128" y="96" font-size="38" font-weight="700" letter-spacing="-2" fill="#111318">ENORME</text>
+  <text x="128" y="114" font-size="11" fill="#111318"><tspan fill="#e4572e">— </tspan>Artista</text>
+  <rect x="12" y="142" width="296" height="2" fill="#111318"/>
+  <rect x="12" y="148" width="296" height="6" fill="#111318" fill-opacity=".12"/>
+  <rect x="12" y="148" width="120" height="6" fill="#111318"/>
+  <rect y="164" width="320" height="16" fill="#111318"/>
+  <text x="12" y="175" font-family="Consolas, monospace" font-size="7" fill="#d9c9a8">A CONTINUACIÓN   OTRA CANCIÓN — ALGUIEN   ✳   LA SIGUIENTE — BANDA</text>
+</svg>

@@ -374,3 +374,69 @@ pub fn lan_send(state: State<'_, AppState>, id: String, msg: serde_json::Value) 
 pub fn lan_forget(state: State<'_, AppState>, id: String) {
     state.lan.forget(&id);
 }
+
+// ---------- Temas (solo la interfaz del núcleo; los temas no ven estos comandos) ----------
+
+#[tauri::command]
+pub fn theme_list() -> AppResult<Vec<crate::themes::ThemeInfo>> {
+    crate::themes::list()
+}
+
+/// Archivos de texto de un tema (editor y CSS de los temas que retocan la interfaz).
+#[tauri::command]
+pub fn theme_files(id: String) -> AppResult<std::collections::BTreeMap<String, String>> {
+    crate::themes::files(&id)
+}
+
+#[tauri::command]
+pub fn theme_read(id: String, path: String) -> AppResult<String> {
+    crate::themes::read_text(&id, &path)
+}
+
+/// Guarda archivos de texto en un tema propio; `create` falla si el id ya existe.
+#[tauri::command]
+pub fn theme_save(id: String, files: std::collections::BTreeMap<String, String>, create: Option<bool>) -> AppResult<crate::themes::ThemeInfo> {
+    crate::themes::save(&id, &files, create.unwrap_or(false))
+}
+
+/// Vista previa del editor de plantillas: siempre en la misma carpeta oculta.
+#[tauri::command]
+pub fn theme_preview(files: std::collections::BTreeMap<String, String>) -> AppResult<()> {
+    crate::themes::save(crate::themes::PREVIEW_ID, &files, false).map(|_| ())
+}
+
+#[tauri::command]
+pub fn theme_delete(id: String) -> AppResult<()> {
+    crate::themes::delete(&id)
+}
+
+#[tauri::command]
+pub fn theme_duplicate(id: String, name: Option<String>) -> AppResult<crate::themes::ThemeInfo> {
+    crate::themes::duplicate(&id, name.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+pub async fn theme_export(window: tauri::WebviewWindow, id: String) -> AppResult<Option<String>> {
+    let (name, text) = crate::themes::export(&id)?;
+    crate::backup_io::save_as(&window, &crate::backup_io::THEME, &name, text).await
+}
+
+#[tauri::command]
+pub async fn theme_import(window: tauri::WebviewWindow) -> AppResult<Option<crate::themes::ThemeInfo>> {
+    let Some(text) = crate::backup_io::open_as(&window, &crate::backup_io::THEME).await? else { return Ok(None) };
+    crate::themes::import(&text).map(Some)
+}
+
+/// Escritorio: abre la carpeta de temas en el explorador de archivos.
+#[tauri::command]
+pub fn theme_open_folder(app: tauri::AppHandle) -> AppResult<String> {
+    use tauri::Manager;
+    let dir = app.path().app_data_dir().map_err(|e| crate::error::AppError::Other(e.to_string()))?.join("themes");
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    #[cfg(all(unix, not(target_os = "android"), not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(&dir).spawn();
+    Ok(dir.to_string_lossy().into_owned())
+}

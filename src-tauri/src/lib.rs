@@ -13,6 +13,7 @@ pub mod lyrics;
 pub mod recs;
 pub mod downloads;
 pub mod spotify;
+pub mod themes;
 pub mod ytdlp;
 pub mod ytm;
 
@@ -61,11 +62,13 @@ pub fn run() {
         .plugin(native::plugin())
         .register_asynchronous_uri_scheme_protocol(audio_proxy::SCHEME, audio_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(cover_proxy::SCHEME, cover_proxy::handle)
+        .register_asynchronous_uri_scheme_protocol(themes::SCHEME, themes::handle)
         .setup(|app| {
             // $APPDATA/studio.kxtudios.muiska/ en Windows, ~/.local/share/… en Linux.
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             downloads::init(&dir);
+            themes::init(&dir);
 
             let db = tauri::async_runtime::block_on(db::open(&dir.join("muiska.db")))?;
             let http = spotify::http_client()?;
@@ -158,6 +161,16 @@ pub fn run() {
             commands::lan_connect,
             commands::lan_send,
             commands::lan_forget,
+            commands::theme_list,
+            commands::theme_files,
+            commands::theme_read,
+            commands::theme_save,
+            commands::theme_preview,
+            commands::theme_delete,
+            commands::theme_duplicate,
+            commands::theme_export,
+            commands::theme_import,
+            commands::theme_open_folder,
         ])
         .run(tauri::generate_context!())
         .expect("error al iniciar Muiska");
