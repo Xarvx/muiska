@@ -1,6 +1,6 @@
 [package]
 name = "muiska"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cliente de música multiplataforma: playlists de Spotify, audio de YouTube Music"
 authors = ["kxtudios"]
 license = "GPL-3.0-or-later"

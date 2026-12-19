@@ -197,12 +197,22 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
   // Sin este bloqueo, muchos teléfonos descartan los paquetes broadcast del Wi-Fi para ahorrar
   // batería y los otros Muiska de la red no aparecen. Solo se mantiene con la red local activa.
   private var mcLock: android.net.wifi.WifiManager.MulticastLock? = null
+  private val LOCAL_NET = "android.permission.ACCESS_LOCAL_NETWORK"
 
   @Command
   fun lanLock(invoke: Invoke) {
     val on = invoke.getArgs().optBoolean("on", false)
     try {
       val wm = activity.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+      // Android 17 (API 37) bloquea la red local a las apps que no tienen ACCESS_LOCAL_NETWORK:
+      // las conexiones TCP se agotan y los paquetes UDP no llegan. Se pide al activar la red local.
+      if (on && android.os.Build.VERSION.SDK_INT >= 37 &&
+        androidx.core.content.ContextCompat.checkSelfPermission(activity, LOCAL_NET) !=
+          android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        activity.runOnUiThread {
+          androidx.core.app.ActivityCompat.requestPermissions(activity, arrayOf(LOCAL_NET), 4782)
+        }
+      }
       if (on && mcLock == null) {
         mcLock = wm.createMulticastLock("muiska-lan").apply {
           setReferenceCounted(false)
