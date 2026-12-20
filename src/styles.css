@@ -290,11 +290,19 @@ svg { display: block; fill: currentColor; }
 
 /* Indicador de reproducción: tres barras en lugar del número */
 .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
-.eq i { width: 3px; background: var(--accent); animation: eq 0.9s var(--ease) infinite alternate; }
-.eq i:nth-child(2) { animation-delay: -0.3s; }
-.eq i:nth-child(3) { animation-delay: -0.6s; }
+/* Por pasos y con transform: solo se pinta cuando cambia el nivel (unas 4 veces por
+   segundo). Animar `height` de forma continua recalculaba el diseño a 60 fps. */
+.eq i {
+  width: 3px; height: 12px;
+  background: var(--accent);
+  transform-origin: 50% 100%;
+  animation: eq 0.84s steps(3, jump-none) infinite alternate;
+}
+.eq i:nth-child(2) { animation-duration: 1.08s; animation-delay: -0.4s; }
+.eq i:nth-child(3) { animation-duration: 0.72s; animation-delay: -0.2s; }
 .eq.is-paused i { animation-play-state: paused; }
-@keyframes eq { from { height: 3px; } to { height: 12px; } }
+html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
+@keyframes eq { from { transform: scaleY(0.25); } to { transform: scaleY(1); } }
 .trk__n, .trk__dur { font: 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .trk__n { text-align: right; }
 .trk__main { min-width: 0; }

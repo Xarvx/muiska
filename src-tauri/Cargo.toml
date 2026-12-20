@@ -51,6 +51,10 @@ rquickjs-sys = { version = "0.9", features = ["bindgen"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 
+# Ocultar el WebView2 al minimizar (deja de pintar y de animar; el audio sigue).
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+
 [profile.release]
 codegen-units = 1
 lto = true

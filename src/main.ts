@@ -1989,15 +1989,33 @@ player.on("playStateChange", ({ isPlaying, isLoading }) => {
 });
 
 let seeking = false;
-player.on("timeUpdate", ({ currentTime, duration, buffered }) => {
-  if (seeking) return;
+// Llega ~4 veces por segundo: solo se toca el DOM si algo cambió de verdad, y nada
+// mientras la ventana está minimizada (el WebView queda oculto; ver visibility.rs).
+const shown = { fill: "", buf: "", cur: "", dur: "" };
+const setIfChanged = (k: keyof typeof shown, v: string, apply: (v: string) => void) => {
+  if (shown[k] !== v) apply((shown[k] = v));
+};
+function paintBarTime(currentTime: number, duration: number, buffered: number) {
   const pct = duration > 0 ? (currentTime / duration) * 100 : 0;
-  els.seekFill.style.width = `${pct}%`;
-  els.seekBuf.style.width = `${duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0}%`;
-  els.tCur.textContent = mmss(currentTime);
-  els.tDur.textContent = mmss(duration);
-  els.seek.setAttribute("aria-valuemax", String(Math.round(duration)));
-  els.seek.setAttribute("aria-valuenow", String(Math.round(currentTime)));
+  setIfChanged("fill", `${pct.toFixed(2)}%`, (v) => (els.seekFill.style.width = v));
+  setIfChanged("buf", `${duration > 0 ? Math.min(100, (buffered / duration) * 100).toFixed(1) : 0}%`, (v) => (els.seekBuf.style.width = v));
+  setIfChanged("cur", mmss(currentTime), (v) => {
+    els.tCur.textContent = v;
+    els.seek.setAttribute("aria-valuenow", String(Math.round(currentTime)));
+  });
+  setIfChanged("dur", mmss(duration), (v) => {
+    els.tDur.textContent = v;
+    els.seek.setAttribute("aria-valuemax", String(Math.round(duration)));
+  });
+}
+let lastTime = { currentTime: 0, duration: 0, buffered: 0 };
+player.on("timeUpdate", (t) => {
+  lastTime = t;
+  if (seeking || document.hidden) return;
+  paintBarTime(t.currentTime, t.duration, t.buffered);
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !seeking) paintBarTime(lastTime.currentTime, lastTime.duration, lastTime.buffered);
 });
 
 player.on("trackFailed", ({ track, message }) => {
@@ -2135,6 +2153,7 @@ els.seek.addEventListener("pointerdown", (e) => {
   els.seek.onpointermove = move;
   els.seek.onpointerup = (ev) => {
     seeking = false;
+    shown.fill = shown.cur = ""; // el arrastre pintó por su cuenta
     els.seek.onpointermove = els.seek.onpointerup = null;
     player.seek(seekRatio(ev.clientX) * durationSec());
   };

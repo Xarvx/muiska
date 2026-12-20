@@ -20,6 +20,13 @@ const EXE: &str = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
 const TIMEOUT: Duration = Duration::from_secs(45);
 /// Opus (WebM) primero; AAC (M4A) como respaldo.
 const FORMAT: &str = "bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio";
+/// yt-dlp a la vez como mucho: la pista que arranca más las dos precargadas. Saltar
+/// muchas canciones seguidas ya no amontona procesos de Python.
+const MAX_RUNNING: usize = 3;
+/// Windows: CREATE_NO_WINDOW (sin consola parpadeando) | BELOW_NORMAL_PRIORITY_CLASS
+/// (un juego o lo que esté en primer plano tiene preferencia; tarda lo mismo con CPU libre).
+#[cfg(windows)]
+const CREATION_FLAGS: u32 = 0x0800_0000 | 0x0000_4000;
 
 pub struct YtDlp {
     /// Puede cambiar en caliente cuando el actualizador instala una versión nueva.
@@ -28,6 +35,7 @@ pub struct YtDlp {
     /// Carpeta de copias gestionadas por el actualizador (`$APPDATA/…/yt-dlp/`).
     pub(crate) managed_root: Option<PathBuf>,
     pub(crate) updating: tokio::sync::Mutex<()>,
+    running: tokio::sync::Semaphore,
 }
 
 /// Subconjunto del JSON de `yt-dlp -J`.
@@ -102,7 +110,7 @@ impl YtDlp {
             .chain(exe_dir.iter().map(|d| d.join(EXE)))
             .chain(dev_binary());
         let bin = candidates.into_iter().find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from(EXE));
-        Self { bin: std::sync::RwLock::new(bin), cache_dir, managed_root, updating: Default::default() }
+        Self { bin: std::sync::RwLock::new(bin), cache_dir, managed_root, updating: Default::default(), running: tokio::sync::Semaphore::new(MAX_RUNNING) }
     }
 
     pub fn binary(&self) -> PathBuf {
@@ -130,8 +138,9 @@ impl YtDlp {
             .kill_on_drop(true);
         #[cfg(windows)]
         {
-            cmd.creation_flags(0x0800_0000);
+            cmd.creation_flags(CREATION_FLAGS);
         }
+        let _slot = self.running.acquire().await.map_err(|e| AppError::Other(e.to_string()))?;
         let out = tokio::time::timeout(TIMEOUT, cmd.output())
             .await
             .map_err(|_| AppError::YouTube("yt-dlp tardó demasiado buscando".into()))??;
@@ -162,10 +171,10 @@ impl YtDlp {
             .kill_on_drop(true);
         #[cfg(windows)]
         {
-            // CREATE_NO_WINDOW: sin ventanas de consola parpadeando.
-            cmd.creation_flags(0x0800_0000);
+            cmd.creation_flags(CREATION_FLAGS);
         }
 
+        let _slot = self.running.acquire().await.map_err(|e| AppError::Other(e.to_string()))?;
         let out = tokio::time::timeout(TIMEOUT, cmd.output())
             .await
             .map_err(|_| AppError::YouTube(format!("{video_id}: yt-dlp tardó más de {}s", TIMEOUT.as_secs())))?

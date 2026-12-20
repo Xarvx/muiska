@@ -16,6 +16,7 @@ pub mod spotify;
 pub mod themes;
 pub mod ytdlp;
 pub mod ytm;
+mod visibility;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -63,6 +64,11 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(audio_proxy::SCHEME, audio_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(cover_proxy::SCHEME, cover_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(themes::SCHEME, themes::handle)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Resized(_) = event {
+                visibility::sync(window);
+            }
+        })
         .setup(|app| {
             // $APPDATA/studio.kxtudios.muiska/ en Windows, ~/.local/share/… en Linux.
             let dir = app.path().app_data_dir()?;
