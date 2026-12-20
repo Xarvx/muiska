@@ -32,6 +32,8 @@ Descarga el instalador de la última versión en [Releases](../../releases):
 - **Windows**: `Muiska_x.y.z_x64-setup.exe` (o el `.msi`).
 - **Android**: `muiska-x.y.z-arm64.apk` (arm64).
 
+Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
+
 ## Cómo funciona
 
 | Parte | Tecnología |

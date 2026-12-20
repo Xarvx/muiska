@@ -1,0 +1,52 @@
+# Cambios
+
+Las descargas de cada versión están en [Releases](../../releases).
+
+## 0.3.0 — 19 de diciembre de 2026
+
+### Fallos corregidos
+
+- **Muiska ralentizaba otros programas, como los juegos, mientras sonaba música (Windows).**
+  Las tres barras animadas que marcan la canción que suena se redibujaban 60 veces por segundo
+  y recalculaban la disposición de la ventana en cada fotograma. Solo con una pista sonando
+  consumían cerca del 74 % de un núcleo del procesador entre el WebView y la GPU. Se notaba
+  sobre todo al cambiar de canción, que es cuando aparecen las barras en la fila nueva.
+  Ahora avanzan por pasos y solo se redibujan cuando cambia su altura: unas cuatro veces por
+  segundo, alrededor del 4 % en el mismo equipo.
+- **Muiska seguía dibujando con la ventana minimizada (Windows).** El WebView de Windows no se
+  enteraba de que su ventana estaba minimizada y seguía pintando animaciones, incluidas las de
+  los temas. Ahora se marca como oculto al minimizar: deja de dibujar y la música sigue
+  sonando. Consumo medido con una pista sonando: del 74 % al 1 %.
+- **Picos de procesador al cambiar de canción (escritorio).** yt-dlp, que obtiene el audio de
+  cada canción nueva, corre ahora con prioridad baja, para que lo que tengas en primer plano
+  vaya primero. Además, como mucho corren 3 a la vez: saltar muchas canciones seguidas ya no
+  amontona procesos.
+- **La barra de progreso trabajaba de más.** Ahora solo se actualiza cuando cambia el valor, y
+  nada mientras la ventana está oculta.
+- **Borrar un tema fallaba a veces en Windows** («os error 32», archivo en uso). Ahora se
+  reintenta hasta poder borrarlo.
+- **Los temas no respetaban la muesca ni la barra de gestos del móvil.** Ahora reciben los
+  márgenes seguros como variables CSS (`--muiska-safe-top`, `--muiska-safe-right`,
+  `--muiska-safe-bottom`, `--muiska-safe-left`).
+- **El contador de la cola decía «1 PISTAS».** Ahora usa el singular.
+
+### Novedades
+
+- **Temas personalizados.** Se pueden crear temas completos con HTML, CSS y JavaScript que
+  controlan el reproductor solo mediante la API segura `window.MuiskaAPI`, sin acceso al
+  sistema. Incluye un editor con plantillas, la importación y exportación de `.muiska-tema`
+  y tres temas de ejemplo: Vinilo, Terminal y Cartel. La guía está en
+  [docs/temas](docs/temas/README.md).
+- **Idiomas: español e inglés.** Se elige en Ajustes → Apariencia → Idioma; «Sistema» sigue al
+  idioma del dispositivo. El cambio se aplica en vivo e incluye los errores, las etiquetas
+  para lectores de pantalla y el contenido de Inicio de YouTube Music. Los temas también
+  pueden traducirse. Cómo añadir un idioma: [docs/idiomas.md](docs/idiomas.md).
+- El ajuste claro/oscuro pasa a llamarse «Modo», para no confundirlo con los temas.
+
+## 0.2.1 — 19 de diciembre de 2026
+
+### Fallos corregidos
+
+- En Android 17 el teléfono no encontraba a otros equipos en la red local: Android exige ahora
+  el permiso «Dispositivos cercanos / red local». Muiska lo pide al activar «Visible en la red
+  local».
