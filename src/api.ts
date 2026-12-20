@@ -199,6 +199,7 @@ export const api = {
     invoke<void>("download_tracks", { items }),
   listDownloads: () => invoke<Download[]>("list_downloads"),
   deleteDownloads: (videoIds: string[]) => invoke<number>("delete_downloads", { videoIds }),
+  cancelDownloads: (keys: string[]) => invoke<number>("cancel_downloads", { keys }),
   lyrics: (
     query: { title: string; artists: string; album: string | null; durationMs: number; videoId: string | null },
     force = false,

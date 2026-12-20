@@ -7,7 +7,7 @@ import { api, type Download, type TrackRow } from "./api";
 interface Progress {
   key: string;
   videoId: string | null;
-  state: "queued" | "downloading" | "done" | "error";
+  state: "queued" | "downloading" | "done" | "error" | "cancelled";
   received: number;
   total: number | null;
   error: string | null;
@@ -29,6 +29,19 @@ export function isDownloaded(t: TrackRow): boolean {
   if (t.id > 0 && doneTracks.has(t.id)) return true;
   const v = videoOf(t);
   return !!v && done.has(v);
+}
+
+/** En cola o bajando ahora mismo. */
+export function isDownloading(t: TrackRow): boolean {
+  const s = live.get(dlKey(t))?.state;
+  return s === "queued" || s === "downloading";
+}
+
+/** Cancela las descargas en marcha de estas pistas. Devuelve cuántas. */
+export async function cancelDownloads(tracks: readonly TrackRow[]) {
+  const keys = tracks.filter(isDownloading).map(dlKey);
+  if (!keys.length) return 0;
+  return api.cancelDownloads(keys);
 }
 
 export function onDownloads(fn: () => void) {
@@ -133,7 +146,14 @@ void listen<Progress>("download-progress", (e) => {
     void refreshDownloads();
     return;
   }
+  if (p.state === "cancelled") {
+    live.delete(p.key);
+    paint();
+    notify();
+    return;
+  }
+  const before = live.get(p.key)?.state;
   live.set(p.key, p);
-  if (p.state === "error") notify();
+  if (before !== p.state) notify(); // cola → bajando → error: el botón de la lista cambia
   paint();
 });

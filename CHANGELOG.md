@@ -2,6 +2,29 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## Sin publicar
+
+### Fallos corregidos
+
+- **Muiska seguía dibujando cuando un juego o un video a pantalla completa lo tapaba sin
+  minimizarlo (Windows).** Ahora detecta esa ventana en su mismo monitor y deja de dibujar
+  hasta que se quita.
+- **Los temas ignoraban el ajuste de animaciones.** Con «Sutiles» o «Ninguna», Vinilo deja
+  de girar el disco, Cartel para el ticker y Terminal el parpadeo.
+- **Un tema que se cerraba dejaba un oyente de ajustes registrado.** Ahora se quita al
+  cerrarlo.
+- **«BUSCANDO…» no se traducía al inglés.**
+
+### Novedades
+
+- **Cancelar descargas:** «Cancelar descarga» en el menú de la pista, o el botón de la lista
+  mientras baja.
+- **La barra explica las esperas:** «PREPARANDO AUDIO…» si una canción tarda más de 4 s en
+  prepararse y «YOUTUBE TARDA…» a partir de 15 s.
+- **API de temas:** `MuiskaAPI.ui.enterFullscreen()`, `exitFullscreen()` e `isFullscreen`,
+  `state.fullscreen`, `state.motion`, los eventos `fullscreenChange` y `motionChange` y los
+  atributos `data-fullscreen` y `data-motion`.
+
 ## 0.3.0 — 19 de diciembre de 2026
 
 ### Fallos corregidos

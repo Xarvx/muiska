@@ -275,7 +275,9 @@ Es una **instantánea inmutable**: cada cambio la sustituye por otra nueva. Lée
 | `theme` | `{ scheme, accent, accentInk, coverColor }` | Esquema `"dark"`/`"light"`, acento final, tinta sobre el acento y color crudo de la carátula. |
 | `platform` | `"desktop" \| "android"` | Dónde corre Muiska. |
 | `visible` | `boolean` | ¿Se ve el tema ahora mismo? |
+| `fullscreen` | `boolean` | PC: ¿la ventana está a pantalla completa? En Android siempre `false`. También como `data-fullscreen` en `<html>`. |
 | `locale` | `string` | Idioma de la interfaz de Muiska: `"es"`, `"en"`… Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
+| `motion` | `"full"` / `"subtle"` / `"off"` | Ajustes → Apariencia → Animaciones. Con `subtle` evita bucles infinitos (discos que giran, textos que se desplazan); con `off`, cualquier animación. Cada animación sin fin gasta CPU y GPU mientras se ve. También como `data-motion` en `<html>`. |
 
 **`Track`**
 
@@ -340,6 +342,8 @@ await MuiskaAPI.controls.playTracks(tracks, 0, "Lofi");
 | `openNative(sección)` | Muestra la interfaz normal en `"home"`, `"search"`, `"library"`, `"profile"`, `"settings"`, `"queue"`, `"lyrics"` o `"nowplaying"`. |
 | `toast(texto)` | Mensaje breve de la app (máx. 140 caracteres; como mucho uno cada 1,5 s). |
 | `toggleFullscreen()` | PC: alterna la pantalla completa de la ventana. |
+| `enterFullscreen()` / `exitFullscreen()` | PC: pone o quita la pantalla completa. Si la pone tu tema, sigue puesta al cerrarlo. |
+| `isFullscreen` | Propiedad: igual que `state.fullscreen`. |
 
 ### 7.5 `MuiskaAPI.storage`: guardar cosas del tema
 
@@ -397,7 +401,9 @@ Cuando llega un evento, `MuiskaAPI.state` **ya está actualizado**.
 | `themeChange` | `{ scheme, accent, accentInk, coverColor }` | Cambió el esquema o el acento, p. ej. por una carátula nueva. |
 | `settingsChange` | valores | El usuario cambió una opción de tu tema. |
 | `visibilityChange` | `{ visible }` | Tu tema se muestra o se oculta. |
+| `fullscreenChange` | `{ fullscreen }` | La ventana entró o salió de pantalla completa (F11, tu tema, el sistema). |
 | `localeChange` | `{ locale }` | El usuario cambió el idioma de Muiska. |
+| `motionChange` | `{ motion }` | El usuario cambió el ajuste de animaciones. |
 
 ---
 
@@ -429,12 +435,17 @@ Muiska rellena la raíz (`<html>`) de tu tema con variables y atributos que se m
 | `data-scheme` | `"dark"` / `"light"` |
 | `data-platform` | `"desktop"` / `"android"` |
 | `data-visible` | `"true"` / `"false"` |
+| `data-fullscreen` | `"true"` / `"false"` |
+| `data-motion` | `"full"` / `"subtle"` / `"off"`: lo que eligió el usuario en Ajustes → Apariencia → Animaciones. |
 | `data-setting-<id>` | Valor de tus opciones de tipo toggle y select, p. ej. `data-setting-madera="nogal"`. |
 
 ```css
 /* El disco gira solo mientras suena, sin una línea de JS. */
 .disco { animation: girar 2s linear infinite paused; }
 html[data-playing="true"] .disco { animation-play-state: running; }
+
+/* Respeta al usuario que pidió menos movimiento: nada de bucles infinitos. */
+html[data-motion="subtle"] .disco, html[data-motion="off"] .disco { animation: none; }
 
 /* Una opción «color» del manifest, usada directamente. */
 .boton { background: var(--setting-color); }

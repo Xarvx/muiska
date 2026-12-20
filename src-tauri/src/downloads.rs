@@ -46,6 +46,8 @@ pub fn dir() -> Option<&'static Path> {
 #[derive(Default)]
 pub struct Jobs {
     active: Mutex<HashSet<String>>,
+    /// Claves que el usuario canceló; cada descarga lo mira entre trozos.
+    cancelled: Mutex<HashSet<String>>,
     gate: OnceLock<Semaphore>,
 }
 
@@ -53,7 +55,27 @@ impl Jobs {
     fn gate(&self) -> &Semaphore {
         self.gate.get_or_init(|| Semaphore::new(PARALLEL))
     }
+
+    fn is_cancelled(&self, key: &str) -> bool {
+        self.cancelled.lock().unwrap().contains(key)
+    }
+
+    /// Cancela descargas en cola o en marcha; sin claves, todas. Devuelve cuántas.
+    pub fn cancel(&self, keys: &[String]) -> usize {
+        let active = self.active.lock().unwrap();
+        let mut cancelled = self.cancelled.lock().unwrap();
+        let mut n = 0;
+        for k in active.iter().filter(|k| keys.is_empty() || keys.contains(k)) {
+            if cancelled.insert(k.clone()) {
+                n += 1;
+            }
+        }
+        n
+    }
 }
+
+/// Señal interna: el usuario canceló (no es un error que mostrar).
+const CANCELLED: &str = "\u{0}cancelada";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,10 +148,13 @@ pub fn enqueue(app: &AppHandle, items: Vec<Item>) {
             let state = app.state::<AppState>();
             let res = {
                 let _permit = state.downloads.gate().acquire().await;
-                run(&app, &state, &key, &it).await
+                if state.downloads.is_cancelled(&key) { Err(AppError::Other(CANCELLED.into())) } else { run(&app, &state, &key, &it).await }
             };
             state.downloads.active.lock().unwrap().remove(&key);
-            if let Err(e) = res {
+            state.downloads.cancelled.lock().unwrap().remove(&key);
+            if matches!(&res, Err(AppError::Other(m)) if m == CANCELLED) {
+                let _ = app.emit("download-progress", Progress { key: &key, video_id: it.video_id.as_deref(), state: "cancelled", received: 0, total: None, error: None });
+            } else if let Err(e) = res {
                 eprintln!("[descargas] {}: {e}", it.title);
                 let _ = app.emit(
                     "download-progress",
@@ -164,6 +189,11 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
     loop {
         if total.is_some_and(|t| pos >= t) {
             break;
+        }
+        if state.downloads.is_cancelled(key) {
+            drop(f);
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(AppError::Other(CANCELLED.into()));
         }
         // `fetch_chunk` ya reintenta; además, ante una racha de 403 se espera y se vuelve a probar.
         let mut tries = 0;

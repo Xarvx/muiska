@@ -96,6 +96,8 @@ pub fn run() {
                 });
             }
             app.manage(AppState::new(db, http, ytm, ytdlp, lan));
+            // Windows: deja de pintar si un juego o video a pantalla completa tapa a Muiska.
+            visibility::watch(app.handle().clone());
 
             // Caché de carátulas con tope (las menos usadas se borran primero).
             let covers = dir.join("covers");
@@ -128,6 +130,7 @@ pub fn run() {
             commands::download_tracks,
             commands::list_downloads,
             commands::delete_downloads,
+            commands::cancel_downloads,
             commands::get_playlist_tracks,
             commands::prepare_track,
             commands::search_ytm,

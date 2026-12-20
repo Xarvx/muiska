@@ -602,6 +602,19 @@ export const en: Record<string, string> = {
   "storage: se superan los 64 KB del tema": "storage: the theme's 64 KB are exceeded",
   "«i18n» es demasiado grande (máximo 32 idiomas y 400 textos por idioma)": "“i18n” is too large (32 languages and 400 texts per language max)",
 
+  // ---------- Player: slow preparation, download cancel (0.3.1) ----------
+  "BUSCANDO…": "SEARCHING…",
+  "PREPARANDO AUDIO…": "PREPARING AUDIO…",
+  "YOUTUBE TARDA…": "YOUTUBE IS SLOW…",
+  "Obteniendo el audio de YouTube (la primera vez de cada canción tarda unos segundos)": "Getting the audio from YouTube (the first time for each song takes a few seconds)",
+  "YouTube está tardando en responder; se reintenta solo": "YouTube is taking a while to respond; it retries on its own",
+  "Cancelar descarga": "Cancel download",
+  "Descarga cancelada": "Download cancelled",
+  "Cancelar las descargas en curso": "Cancel ongoing downloads",
+  "1 descarga cancelada": "1 download cancelled",
+  "{0} descargas canceladas": "{0} downloads cancelled",
+  "↓ Descargando {0}…": "↓ Downloading {0}…",
+
   // ---------- Generic joins (each part is translated if it's a known text) ----------
   "{0} · {1} · {2}": "{0} · {1} · {2}",
   "{0} · {1}": "{0} · {1}",

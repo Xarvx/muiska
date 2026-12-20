@@ -18,7 +18,7 @@ const ACTIVE_KEY = "muiska.theme.active";
 const settingsKey = (id: string) => `muiska.theme.settings.${id}`;
 const CONFIRM_SECONDS = 15;
 
-export interface ManagerDeps extends Omit<HostDeps, "close" | "openNative" | "key" | "toggleFullscreen"> {
+export interface ManagerDeps extends Omit<HostDeps, "close" | "openNative" | "key" | "toggleFullscreen" | "setFullscreen" | "isFullscreen"> {
   /** Mostrar una sección de la interfaz normal. */
   openNative(section: string): void;
   /** Atajos de la app para las teclas que el tema no usó. */
@@ -167,6 +167,12 @@ export function setupThemes(deps: ManagerDeps) {
       const w = getCurrentWindow();
       void w.isFullscreen().then((f) => w.setFullscreen(!f));
     },
+    setFullscreen: (on) => {
+      if (IS_ANDROID) return;
+      wentFullscreen = false; // el tema decidió: al cerrarlo no se deshace
+      void getCurrentWindow().setFullscreen(on);
+    },
+    isFullscreen: () => (IS_ANDROID ? Promise.resolve(false) : getCurrentWindow().isFullscreen()),
     key: (k) => onKey(k),
   };
 

@@ -192,6 +192,9 @@ html[data-playing="true"] .i-pause { display: block; }
   .up { display: none; }
   h1 { font-size: clamp(28px, 8vw, 44px); }
 }
+/* Ajustes → Animaciones «Sutiles» o «Ninguna» (data-motion lo pone MuiskaAPI). */
 @media (prefers-reduced-motion: reduce) {
   .record, .sheen { animation: none; }
 }
+html[data-motion="subtle"] .record, html[data-motion="subtle"] .sheen,
+html[data-motion="off"] .record, html[data-motion="off"] .sheen { animation: none; }

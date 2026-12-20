@@ -39,6 +39,8 @@ import {
   downloadList,
   downloadsSize,
   isDownloaded,
+  isDownloading,
+  cancelDownloads,
   onDownloads,
   refreshDownloads,
   removeAllDownloads,
@@ -1210,9 +1212,11 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
   }
   if (t.id > 0 || t.videoId) {
     items.push(
-      isDownloaded(t)
-        ? { label: "Borrar descarga", run: () => void removeDownloads([t]).then(() => toast("Descarga borrada")) }
-        : { label: "Descargar", run: () => void startDownload([t]) },
+      isDownloading(t)
+        ? { label: "Cancelar descarga", run: () => void cancelDownloads([t]).then(() => toast("Descarga cancelada")) }
+        : isDownloaded(t)
+          ? { label: "Borrar descarga", run: () => void removeDownloads([t]).then(() => toast("Descarga borrada")) }
+          : { label: "Descargar", run: () => void startDownload([t]) },
     );
   }
   if (o.removeIndex != null) {
@@ -1395,11 +1399,20 @@ async function startDownload(tracks: readonly TrackRow[]) {
 function syncDownloadButton() {
   if (els.dDownload.hidden) return;
   const all = detailTracks.length > 0 && detailTracks.every(isDownloaded);
-  els.dDownload.textContent = all ? "✓ Descargada" : "↓ Descargar";
+  const busy = detailTracks.filter(isDownloading).length;
+  els.dDownload.textContent = busy ? `↓ Descargando ${busy}…` : all ? "✓ Descargada" : "↓ Descargar";
   els.dDownload.classList.toggle("is-done", all);
 }
 
 els.dDownload.addEventListener("click", () => {
+  if (detailTracks.some(isDownloading)) {
+    const at = els.dDownload.getBoundingClientRect();
+    openMenu(
+      [{ label: "Cancelar las descargas en curso", danger: true, run: () => void cancelDownloads(detailTracks).then((n) => toast(n === 1 ? "1 descarga cancelada" : `${n} descargas canceladas`)) }],
+      { x: at.left, y: at.bottom + 4 },
+    );
+    return;
+  }
   if (detailTracks.every(isDownloaded)) {
     const at = els.dDownload.getBoundingClientRect();
     openMenu(
@@ -1943,6 +1956,7 @@ player.on("trackChange", ({ track, context }) => {
   els.barTitle.textContent = track?.title ?? "";
   els.barArtist.textContent = track?.artists ?? "";
   els.barCodec.textContent = "BUSCANDO…";
+  slowHints();
   setBarCover(track?.coverUrl ?? context?.coverUrl ?? null);
   document.title = track ? `${track.title} · ${track.artists}` : "Muiska";
   $("titlebar-title").textContent = track ? `${track.title} · ${track.artists}` : "MUISKA";
@@ -1956,6 +1970,29 @@ player.on("trackChange", ({ track, context }) => {
   }
 });
 
+// Si preparar la pista tarda (yt-dlp sin caché, red lenta), se dice qué está pasando
+// en vez de dejar solo el giro del botón.
+let slowTimers: number[] = [];
+function clearSlowHints() {
+  slowTimers.forEach((id) => window.clearTimeout(id));
+  slowTimers = [];
+}
+function slowHints() {
+  clearSlowHints();
+  const hint = (ms: number, text: string, title: string) =>
+    window.setTimeout(() => {
+      if (els.bar.dataset.state !== "loading") return;
+      els.barCodec.textContent = text;
+      els.barCodec.title = title;
+    }, ms);
+  slowTimers = [
+    hint(4000, "PREPARANDO AUDIO…", "Obteniendo el audio de YouTube (la primera vez de cada canción tarda unos segundos)"),
+    hint(15000, "YOUTUBE TARDA…", "YouTube está tardando en responder; se reintenta solo"),
+  ];
+}
+player.on("trackFailed", clearSlowHints);
+player.on("error", clearSlowHints);
+
 function setBarCover(url: string | null) {
   const next = coverSrc(url);
   if (els.barCover.getAttribute("src") === next) return;
@@ -1968,6 +2005,7 @@ function setBarCover(url: string | null) {
 }
 
 player.on("streamInfo", (s) => {
+  clearSlowHints();
   if (s.coverUrl) {
     setBarCover(s.coverUrl);
     // Actualiza la miniatura de la fila sin re-renderizar la lista.

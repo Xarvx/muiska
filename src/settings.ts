@@ -84,6 +84,7 @@ export function setSetting<K extends keyof Settings>(key: K, value: Settings[K])
 
 export function onSettings(f: (s: Settings, changed: keyof Settings | null) => void) {
   listeners.add(f);
+  return () => void listeners.delete(f);
 }
 
 apply();

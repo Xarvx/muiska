@@ -94,8 +94,12 @@ declare namespace Muiska {
     readonly theme: ThemeColors;
     readonly platform: "desktop" | "android";
     readonly visible: boolean;
+    /** PC: la ventana está a pantalla completa (Android: siempre false). */
+    readonly fullscreen: boolean;
     /** Idioma de la interfaz de Muiska: "es", "en"… (también en `<html lang>`). */
     readonly locale: string;
+    /** Ajustes → Apariencia → Animaciones (también en `<html data-motion>`). */
+    readonly motion: "full" | "subtle" | "off";
   }
 
   type SettingValue = boolean | string | number;
@@ -115,8 +119,11 @@ declare namespace Muiska {
     themeChange: ThemeColors;
     settingsChange: Readonly<Record<string, SettingValue>>;
     visibilityChange: { visible: boolean };
+    fullscreenChange: { fullscreen: boolean };
     /** El usuario cambió el idioma de Muiska. */
     localeChange: { locale: string };
+    /** El usuario cambió el ajuste de animaciones. */
+    motionChange: { motion: "full" | "subtle" | "off" };
   }
 
   interface API {
@@ -177,6 +184,10 @@ declare namespace Muiska {
       openNative(section?: Section): Promise<void>;
       toast(text: string): Promise<void>;
       toggleFullscreen(): Promise<void>;
+      enterFullscreen(): Promise<void>;
+      exitFullscreen(): Promise<void>;
+      /** Igual que `state.fullscreen`. */
+      readonly isFullscreen: boolean;
     };
 
     /** JSON propio del tema, máx. 64 KB. */

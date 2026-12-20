@@ -53,6 +53,12 @@ pub async fn list_downloads(state: State<'_, AppState>) -> AppResult<Vec<crate::
     crate::downloads::list(&state.db).await
 }
 
+/// Cancela descargas en cola o en marcha (claves `t:<id>` / `v:<videoId>`); sin claves, todas.
+#[tauri::command]
+pub fn cancel_downloads(state: State<'_, AppState>, keys: Vec<String>) -> usize {
+    state.downloads.cancel(&keys)
+}
+
 /// Borra descargas; sin ids, todas. Devuelve cuántas.
 #[tauri::command]
 pub async fn delete_downloads(state: State<'_, AppState>, video_ids: Vec<String>) -> AppResult<usize> {

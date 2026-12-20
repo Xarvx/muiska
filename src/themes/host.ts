@@ -8,6 +8,7 @@ import { api, coverSrc, toTrackRow, type PlaylistSummary, type TrackRow } from "
 import { parseLrc } from "../lyrics";
 import { IS_ANDROID } from "../native-audio";
 import { lang, onLang, t as tr } from "../i18n";
+import { onSettings, settings as appSettings } from "../settings";
 import type { Player, QueueContext } from "../player";
 import { THEME_TOKENS, onTheme, themeState } from "../theme";
 import { settingsCss, themeUrl, type Manifest } from "./api";
@@ -23,6 +24,10 @@ export interface HostDeps {
   openNative(section: string): void;
   toast(text: string): void;
   toggleFullscreen(): void;
+  /** Escritorio: poner o quitar la pantalla completa de la ventana. */
+  setFullscreen(on: boolean): void;
+  /** Escritorio: ¿la ventana está a pantalla completa? (Android: siempre false). */
+  isFullscreen(): Promise<boolean>;
   key(k: KeyMsg): void;
 }
 
@@ -304,6 +309,7 @@ export class ThemeHost {
       this.deps.toast(String(text ?? "").slice(0, 140));
     },
     "ui.toggleFullscreen": () => this.deps.toggleFullscreen(),
+    "ui.setFullscreen": (on) => this.deps.setFullscreen(Boolean(on)),
     "storage.set": (k, v) => {
       const key = String(k).slice(0, 100);
       const next = { ...this.storage, [key]: v };
@@ -397,6 +403,8 @@ export class ThemeHost {
       platform: IS_ANDROID ? "android" : "desktop",
       visible: this.visible,
       locale: lang(),
+      motion: appSettings.motion,
+      fullscreen: this.fullscreen,
     };
   }
 
@@ -454,12 +462,21 @@ export class ThemeHost {
       }),
     );
     // Girar el teléfono o cambiar el tamaño de la ventana cambia los márgenes seguros.
-    const onResize = () => !this.destroyed && this.post({ t: "css", css: safeArea() });
+    const onResize = () => {
+      if (this.destroyed) return;
+      this.post({ t: "css", css: safeArea() });
+      void this.syncFullscreen();
+    };
+    void this.syncFullscreen();
     window.addEventListener("resize", onResize);
     this.offs.push(() => window.removeEventListener("resize", onResize));
     this.offs.push(
       onLang((locale) => {
         if (!this.destroyed) this.patch({ locale }, [["localeChange", { locale }]]);
+      }),
+      // Ajustes → Apariencia → Animaciones: los temas también deberían respetarlo.
+      onSettings((s, changed) => {
+        if (changed === "motion" && !this.destroyed) this.patch({ motion: s.motion }, [["motionChange", { motion: s.motion }]]);
       }),
     );
     onTheme(() => {
@@ -510,6 +527,15 @@ export class ThemeHost {
   volumeChanged() {
     const volume = this.player.volume;
     this.patch({ volume }, [["volumeChange", { volume }]]);
+  }
+
+  /** La ventana entró o salió de pantalla completa (F11, el tema, el sistema…). */
+  private fullscreen = false;
+  private async syncFullscreen() {
+    const f = await this.deps.isFullscreen().catch(() => false);
+    if (this.destroyed || f === this.fullscreen) return;
+    this.fullscreen = f;
+    this.patch({ fullscreen: f }, [["fullscreenChange", { fullscreen: f }]]);
   }
 
   setVisible(v: boolean) {

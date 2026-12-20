@@ -61,6 +61,8 @@
     platform: "desktop",
     visible: true,
     locale: "es",
+    motion: "full",
+    fullscreen: false,
   });
   let settings = freeze({});
   let themeInfo = freeze({ id: "", name: "", version: "", kind: "player" });
@@ -183,6 +185,8 @@
     d.platform = state.platform;
     d.scheme = state.theme.scheme;
     document.documentElement.lang = state.locale;
+    d.motion = state.motion || "full";
+    d.fullscreen = String(!!state.fullscreen);
     d.shuffle = String(state.shuffle);
     d.repeat = state.repeat;
     d.visible = String(state.visible);
@@ -374,6 +378,13 @@
       toast: (text) => call("ui.toast", String(text)),
       /** Escritorio: alternar la pantalla completa de la ventana. */
       toggleFullscreen: () => call("ui.toggleFullscreen"),
+      /** Escritorio: poner (true) o quitar (false) la pantalla completa de la ventana. */
+      enterFullscreen: () => call("ui.setFullscreen", true),
+      exitFullscreen: () => call("ui.setFullscreen", false),
+      /** ¿La ventana está a pantalla completa? También en `state.fullscreen`. */
+      get isFullscreen() {
+        return !!state.fullscreen;
+      },
     },
 
     /** Almacenamiento propio del tema (JSON, máx. 64 KB en total). Lecturas síncronas. */
