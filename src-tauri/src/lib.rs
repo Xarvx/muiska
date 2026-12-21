@@ -135,6 +135,8 @@ pub fn run() {
             commands::prepare_track,
             commands::search_ytm,
             commands::open_collection,
+            commands::search_ytm_kind,
+            commands::find_artist,
             commands::prepare_video,
             commands::create_playlist,
             commands::rename_playlist,

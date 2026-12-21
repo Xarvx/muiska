@@ -97,6 +97,22 @@ pub async fn search_ytm(state: State<'_, AppState>, query: String) -> AppResult<
     state.ytm.search_all(q).await
 }
 
+/// Más resultados de un solo tipo: "tracks" | "albums" | "artists" | "playlists".
+#[tauri::command]
+pub async fn search_ytm_kind(state: State<'_, AppState>, kind: String, query: String, limit: usize) -> AppResult<SearchResults> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(SearchResults::default());
+    }
+    state.ytm.search_kind(&kind, q, limit).await
+}
+
+/// Artista de YouTube Music con este nombre exacto, si lo hay (Perfil → artistas).
+#[tauri::command]
+pub async fn find_artist(state: State<'_, AppState>, name: String) -> AppResult<Option<crate::ytm::browse::YtArtist>> {
+    state.ytm.find_artist(name.trim()).await
+}
+
 /// `kind`: "album" | "playlist" | "artist".
 #[tauri::command]
 pub async fn open_collection(state: State<'_, AppState>, kind: String, id: String) -> AppResult<Collection> {

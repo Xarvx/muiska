@@ -14,9 +14,17 @@ Las descargas de cada versión están en [Releases](../../releases).
 - **Un tema que se cerraba dejaba un oyente de ajustes registrado.** Ahora se quita al
   cerrarlo.
 - **«BUSCANDO…» no se traducía al inglés.**
+- **Las playlists de YouTube se cortaban en ~100 pistas.** Ahora se abren completas, hasta
+  1000.
+- **Los artistas del Perfil abrían una búsqueda.** Ahora abren su página de artista, si hay
+  uno con ese nombre exacto.
 
 ### Novedades
 
+- **Búsqueda más completa:** «VER TODO» en cada sección y «Ver más» al final de cada pestaña,
+  hasta 100 resultados. En Playlists se añaden también las de la comunidad.
+- **Guardar un álbum o una playlist de YouTube en tu biblioteca** con un clic: «＋ Nueva
+  playlist «nombre»» en «Guardar en playlist».
 - **Cancelar descargas:** «Cancelar descarga» en el menú de la pista, o el botón de la lista
   mientras baja.
 - **La barra explica las esperas:** «PREPARANDO AUDIO…» si una canción tarda más de 4 s en

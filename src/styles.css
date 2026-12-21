@@ -352,6 +352,16 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
 .view__title { font-size: clamp(28px, 4vw, 48px); font-weight: 700; letter-spacing: -0.045em; line-height: 0.95; }
 .block { padding: 8px 32px 28px; }
 .block__title { margin-bottom: 12px; }
+.block__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.block__more {
+  margin-bottom: 12px; padding: 4px 0;
+  background: none; border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--t-fast) var(--ease);
+}
+.block__more:hover, .block__more:focus-visible { color: var(--accent); outline: none; }
+.search__more { display: block; margin: 18px auto 0; }
 
 .cards {
   display: grid;

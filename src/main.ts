@@ -570,6 +570,19 @@ function timeAgo(sec: number) {
 }
 
 let profileGen = 0;
+/** Página del artista en YouTube Music si hay uno con ese nombre exacto; si no, se busca. */
+const artistIds = new Map<string, string | null>();
+async function openArtistByName(name: string) {
+  let id = artistIds.get(name);
+  if (id === undefined) {
+    toast(`Buscando a ${name}…`, "ok");
+    id = (await api.findArtist(name).catch(() => null))?.id ?? null;
+    artistIds.set(name, id);
+  }
+  if (id) await openCollection("artist", id);
+  else searchFor(name);
+}
+
 async function renderProfile() {
   renderIdentity();
   const gen = ++profileGen;
@@ -610,8 +623,11 @@ async function renderProfile() {
         sub: `${a.plays} ${a.plays === 1 ? "ESCUCHA" : "ESCUCHAS"}`,
         cover: a.coverUrl,
         round: true,
-        onOpen: () => searchFor(a.name),
-        menu: () => [{ label: `Buscar «${a.name}»`, run: () => searchFor(a.name) }],
+        onOpen: () => void openArtistByName(a.name),
+        menu: () => [
+          { label: "Abrir artista", run: () => void openArtistByName(a.name) },
+          { label: `Buscar «${a.name}»`, run: () => searchFor(a.name) },
+        ],
       }),
     ),
   );
@@ -1175,9 +1191,24 @@ const showMenuOf = (n: HTMLElement, at: MenuAnchor) => {
 };
 
 /** Submenú «Añadir a…» con las playlists propias y un campo para crear una nueva. */
-function addItems(rows: TrackRow[]): MenuItem[] {
+function addItems(rows: TrackRow[], saveAs?: string): MenuItem[] {
   const fail = (err: unknown) => toast(errMessage(err));
   const items: MenuItem[] = [{ title: true, label: rows.length === 1 ? "Añadir a" : `Añadir ${rows.length} pistas a` }];
+  // Álbum, playlist de YouTube o mix abiertos: un clic para tenerlos en la biblioteca.
+  const name = saveAs?.trim();
+  if (name && rows.length > 1) {
+    items.push(
+      {
+        label: `＋ Nueva playlist «${name}»`,
+        run: () =>
+          void api
+            .createPlaylist(name)
+            .then((p) => addRowsTo(p.id, rows))
+            .catch(fail),
+      },
+      { separator: true },
+    );
+  }
   for (const p of playlists.filter((x) => isLocal(x))) {
     items.push({ label: p.name, run: () => void addRowsTo(p.id, rows).catch(fail) });
   }
@@ -1194,8 +1225,8 @@ function addItems(rows: TrackRow[]): MenuItem[] {
   return items;
 }
 
-function openAddMenu(anchor: HTMLElement, rows: TrackRow[]) {
-  openMenu(addItems(rows), anchor);
+function openAddMenu(anchor: HTMLElement, rows: TrackRow[], saveAs?: string) {
+  openMenu(addItems(rows, saveAs), anchor);
 }
 
 function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeIndex?: number }): MenuItem[] {
@@ -1344,7 +1375,7 @@ function sectionMenu(): MenuItem[] {
     });
   } else if (view === "detail" && detailTracks.length) {
     here.push({ label: "Reproducir todo", run: () => playFromSelected(0) });
-    if (!isLocal(detailPlaylist)) here.push({ label: "Guardar en una playlist…", run: () => openAddMenu(els.dAdd, detailTracks) });
+    if (!isLocal(detailPlaylist)) here.push({ label: "Guardar en una playlist…", run: () => openAddMenu(els.dAdd, detailTracks, detailName()) });
     if (detailPlaylist?.source === "spotify") here.push({ label: "Sincronizar con Spotify", run: () => els.dSync.click() });
     if (detailKey !== DOWNLOADS_KEY) here.push({ label: "Descargar todo", run: () => void startDownload(detailTracks) });
   }
@@ -1373,7 +1404,9 @@ document.addEventListener("click", (e) => {
   }
 }, true);
 
-els.dAdd.addEventListener("click", () => openAddMenu(els.dAdd, detailTracks));
+/** Nombre del álbum/playlist abierto (para «Nueva playlist «…»»). */
+const detailName = () => document.getElementById("detail-title")?.textContent ?? "";
+els.dAdd.addEventListener("click", () => openAddMenu(els.dAdd, detailTracks, detailName()));
 
 /** «HACE 5 MIN», «HACE 3 D»… a partir de segundos Unix. */
 function ago(ts: number): string {
@@ -1638,6 +1671,11 @@ els.newPlForm.addEventListener("submit", async (e) => {
 type SearchTab = "all" | "tracks" | "albums" | "artists" | "playlists";
 let searchTab: SearchTab = "all";
 let lastResults: SearchResults | null = null;
+/** Consulta de `lastResults` y tipos que ya no dan más resultados. */
+let lastQuery = "";
+const exhausted = new Set<Exclude<SearchTab, "all">>();
+const MORE_STEP = 24;
+const MORE_MAX = 100;
 let searchRows: TrackRow[] = [];
 const searchCtx: QueueContext = { key: "search", coverUrl: null, name: "Búsqueda" };
 
@@ -1669,6 +1707,8 @@ async function runSearch() {
     const r = await api.search(q);
     if (seq !== searchSeq) return; // llegó tarde: ya hay otra búsqueda
     lastResults = r;
+    lastQuery = q;
+    exhausted.clear();
     els.searchStatus.textContent = "";
     renderResults();
   } catch (err) {
@@ -1686,9 +1726,19 @@ function renderResults() {
 
   const want = (k: Exclude<SearchTab, "all">) => searchTab === "all" || searchTab === k;
   const sections: HTMLElement[] = [];
-  const section = (title: string, body: HTMLElement) => {
+  const section = (title: string, body: HTMLElement, kind: Exclude<SearchTab, "all">) => {
     const wrap = el("div", "block");
-    wrap.append(el("h2", "block__title meta", title), body);
+    const head = el("div", "block__head");
+    head.append(el("h2", "block__title meta", title));
+    if (searchTab === "all") {
+      // Desde «Todo», cada sección lleva a su pestaña con la lista completa.
+      const all = el("button", "block__more meta", "VER TODO");
+      all.type = "button";
+      all.addEventListener("click", () => selectSearchTab(kind));
+      head.append(all);
+    }
+    wrap.append(head, body);
+    if (searchTab === kind) wrap.append(moreButton(kind));
     sections.push(wrap);
   };
   const grid = (items: HTMLElement[]) => {
@@ -1715,11 +1765,11 @@ function renderResults() {
     ol.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.target as HTMLElement).classList.contains("trk")) playSearch(Number((e.target as HTMLElement).dataset.index));
     });
-    section("Canciones", ol);
+    section("Canciones", ol, "tracks");
   }
-  if (want("albums") && r.albums.length) section("Álbumes", grid(r.albums.map(albumCard)));
-  if (want("artists") && r.artists.length) section("Artistas", grid(r.artists.map(artistCard)));
-  if (want("playlists") && r.playlists.length) section("Playlists", grid(r.playlists.map(playlistCard)));
+  if (want("albums") && r.albums.length) section("Álbumes", grid(r.albums.map(albumCard)), "albums");
+  if (want("artists") && r.artists.length) section("Artistas", grid(r.artists.map(artistCard)), "artists");
+  if (want("playlists") && r.playlists.length) section("Playlists", grid(r.playlists.map(playlistCard)), "playlists");
   els.searchResults.replaceChildren(...sections);
   highlightSearchPlaying();
 }
@@ -1740,13 +1790,42 @@ els.searchInput.addEventListener("input", () => {
   searchTimer = window.setTimeout(() => void runSearch(), 450);
   suggestTimer = window.setTimeout(() => void updateSuggest(), 140);
 });
+function selectSearchTab(kind: SearchTab) {
+  searchTab = kind;
+  els.searchTabs.querySelectorAll<HTMLElement>("button").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.kind === kind)));
+  renderResults();
+  document.getElementById("stage")?.scrollTo({ top: 0 });
+}
 els.searchTabs.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-kind]");
-  if (!b) return;
-  searchTab = b.dataset.kind as SearchTab;
-  els.searchTabs.querySelectorAll("button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  renderResults();
+  if (b) selectSearchTab(b.dataset.kind as SearchTab);
 });
+
+/** «Ver más» al final de una pestaña: pide la lista más larga de ese tipo. */
+function moreButton(kind: Exclude<SearchTab, "all">): HTMLElement {
+  const have = lastResults?.[kind].length ?? 0;
+  const b = el("button", "btn-ghost search__more", "Ver más");
+  b.type = "button";
+  b.hidden = exhausted.has(kind) || have >= MORE_MAX;
+  b.addEventListener("click", async () => {
+    const q = lastQuery;
+    b.disabled = true;
+    b.textContent = "Cargando…";
+    try {
+      const r = await api.searchKind(kind, q, Math.min(MORE_MAX, have + MORE_STEP));
+      if (q !== lastQuery || !lastResults) return;
+      const got = r[kind] as SearchResults[typeof kind];
+      if (got.length <= have) exhausted.add(kind);
+      else (lastResults[kind] as typeof got) = got;
+      renderResults();
+    } catch (err) {
+      toast(errMessage(err));
+      b.disabled = false;
+      b.textContent = "Ver más";
+    }
+  });
+  return b;
+}
 
 function renderTracks() {
   const editable = isLocal(detailPlaylist);

@@ -615,6 +615,14 @@ export const en: Record<string, string> = {
   "{0} descargas canceladas": "{0} downloads cancelled",
   "↓ Descargando {0}…": "↓ Downloading {0}…",
 
+  // ---------- Search more, save collection, artist page ----------
+  "VER TODO": "SEE ALL",
+  "Ver más": "Show more",
+  "＋ Nueva playlist «{0}»": "＋ New playlist “{0}”",
+  "Abrir artista": "Open artist",
+  "Buscando a {0}…": "Looking for {0}…",
+  "Tipo de búsqueda desconocido: {0}": "Unknown search type: {0}",
+
   // ---------- Generic joins (each part is translated if it's a known text) ----------
   "{0} · {1} · {2}": "{0} · {1} · {2}",
   "{0} · {1}": "{0} · {1}",

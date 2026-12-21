@@ -229,6 +229,9 @@ export const api = {
   movePlaylistTrack: (playlistId: number, from: number, to: number) =>
     invoke<void>("move_playlist_track", { playlistId, from, to }),
   search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
+  searchKind: (kind: "tracks" | "albums" | "artists" | "playlists", query: string, limit: number) =>
+    invoke<SearchResults>("search_ytm_kind", { kind, query, limit }),
+  findArtist: (name: string) => invoke<YtArtist | null>("find_artist", { name }),
   openCollection: (kind: CollectionKind, id: string) => invoke<Collection>("open_collection", { kind, id }),
   homeFeed: (force = false) => invoke<Feed>("home_feed", { force }),
   setContentLang: (lang: string) => invoke<boolean>("set_content_lang", { lang }),
