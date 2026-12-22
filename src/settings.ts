@@ -26,6 +26,10 @@ export interface Settings {
   nowPanel: boolean;
   /** Al acabarse la cola, seguir con una radio de la última canción. */
   autoplay: boolean;
+  /** Buscar versiones nuevas de Muiska en segundo plano. */
+  updates: boolean;
+  /** Escritorio: panel izquierdo reducido a iconos y carátulas. */
+  railCompact: boolean;
   /** Pantalla completa: segundos antes del final en que se anuncia la siguiente (0 = nunca). */
   upNext: "0" | "5" | "10" | "15";
   /** Idioma de la interfaz. */
@@ -34,7 +38,7 @@ export interface Settings {
 
 const KEY = "muiska.settings";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, upNext: "5", lang: "auto" };
+const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, updates: true, railCompact: false, upNext: "5", lang: "auto" };
 
 function load(): Settings {
   try {
@@ -50,7 +54,7 @@ function load(): Settings {
     delete (s as { tint?: unknown }).tint;
     if (!["cover", "custom"].includes(s.accent)) s.accent = DEFAULTS.accent;
     if (typeof s.accentColor !== "string" || !/^#[0-9a-f]{6}$/i.test(s.accentColor)) s.accentColor = BASE_ACCENT;
-    for (const k of ["prefetch", "nowPanel", "autoplay"] as const) s[k] = Boolean(s[k]);
+    for (const k of ["prefetch", "nowPanel", "autoplay", "updates", "railCompact"] as const) s[k] = Boolean(s[k]);
     return s;
   } catch {
     return { ...DEFAULTS };
@@ -71,6 +75,7 @@ export function motionMs(kind: keyof typeof BASE): number {
 function apply() {
   const root = document.documentElement;
   root.dataset.motion = settings.motion;
+  root.dataset.rail = settings.railCompact ? "compact" : "full";
   root.style.setProperty("--t-fast", `${motionMs("fast")}ms`);
   root.style.setProperty("--t-med", `${motionMs("med")}ms`);
 }

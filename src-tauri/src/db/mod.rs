@@ -5,6 +5,7 @@ mod history;
 mod local;
 mod media;
 mod playlists;
+mod safety;
 
 pub use media::{
     CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream,
@@ -16,6 +17,7 @@ pub use local::{
     NewTrack, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_track,
     rename_playlist, ensure_liked,
 };
+pub use safety::{Opened, daily as daily_copy, open_safe};
 pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist};
 
 use std::path::Path;
@@ -27,21 +29,47 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 
 use crate::error::AppResult;
 
-static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+fn migrator() -> sqlx::migrate::Migrator {
+    let mut m = sqlx::migrate!("./migrations");
+    // Volver a una versión anterior de la app no debe impedir abrir la biblioteca.
+    m.set_ignore_missing(true);
+    m
+}
+
+async fn migrate(pool: &SqlitePool) -> AppResult<()> {
+    migrator().run(pool).await?;
+    Ok(())
+}
+
+/// ¿La base existente necesita cambios de esquema de esta versión?
+async fn pending_migrations(pool: &SqlitePool) -> AppResult<bool> {
+    let known: Option<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'").fetch_optional(pool).await?;
+    if known.is_none() {
+        return Ok(false);
+    }
+    let done: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations").fetch_one(pool).await?;
+    Ok(migrator().iter().any(|m| m.version > done.unwrap_or(0)))
+}
 
 /// Abre (o crea) la base de datos en `path` y aplica migraciones pendientes.
 pub async fn open(path: &Path) -> AppResult<SqlitePool> {
-    let opts = SqliteConnectOptions::new()
-        .filename(path)
-        .create_if_missing(true);
-    connect(opts, 4).await
+    let pool = connect_file(path).await?;
+    migrate(&pool).await?;
+    Ok(pool)
+}
+
+async fn connect_file(path: &Path) -> AppResult<SqlitePool> {
+    connect(SqliteConnectOptions::new().filename(path).create_if_missing(true), 4).await
 }
 
 /// Base de datos en memoria, para pruebas.
 pub async fn open_in_memory() -> AppResult<SqlitePool> {
     let opts = SqliteConnectOptions::from_str("sqlite::memory:")?;
     // Una sola conexión: cada conexión `:memory:` es una base distinta.
-    connect(opts, 1).await
+    let pool = connect(opts, 1).await?;
+    migrate(&pool).await?;
+    Ok(pool)
 }
 
 async fn connect(opts: SqliteConnectOptions, max: u32) -> AppResult<SqlitePool> {
@@ -50,12 +78,7 @@ async fn connect(opts: SqliteConnectOptions, max: u32) -> AppResult<SqlitePool> 
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
         .busy_timeout(Duration::from_secs(5));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(max)
-        .connect_with(opts)
-        .await?;
-    MIGRATOR.run(&pool).await?;
-    Ok(pool)
+    Ok(SqlitePoolOptions::new().max_connections(max).connect_with(opts).await?)
 }
 
 pub(crate) fn now() -> i64 {

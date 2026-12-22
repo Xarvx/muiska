@@ -27,8 +27,15 @@ pub enum AppError {
     #[error("{0}")]
     Unsupported(String),
 
+    /// Sin conexión (o cortada): no es culpa de la pista, se reintenta cuando vuelva.
     #[error("Error de red: {0}")]
+    Offline(String),
+
+    #[error("Error de red: {}", net_message(.0))]
     Http(#[from] reqwest::Error),
+
+    #[error("La biblioteca está dañada: {0}")]
+    DbCorrupt(String),
 
     #[error("Error de base de datos: {0}")]
     Db(#[from] sqlx::Error),
@@ -43,6 +50,46 @@ pub enum AppError {
     Other(String),
 }
 
+/// Mensaje corto y sin la URL (las de audio llevan la IP y la firma del usuario).
+fn net_message(e: &reqwest::Error) -> String {
+    if let Some(s) = e.status() {
+        format!("el servidor respondió {s}")
+    } else if e.is_timeout() {
+        "el servidor tardó demasiado en responder".into()
+    } else if e.is_connect() {
+        "no hay conexión con el servidor".into()
+    } else if e.is_decode() {
+        "respuesta inesperada del servidor".into()
+    } else {
+        "se cortó la conexión".into()
+    }
+}
+
+/// Textos de yt-dlp, NewPipe y el sistema que significan «no hay internet».
+pub(crate) fn looks_offline(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    [
+        "error sending request",
+        "getaddrinfo failed",
+        "name or service not known",
+        "temporary failure in name resolution",
+        "nodename nor servname",
+        "failed to resolve",
+        "unable to resolve host",
+        "network is unreachable",
+        "no route to host",
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "winerror 10",
+        "timed out",
+        "timeout",
+        "net:",
+    ]
+    .iter()
+    .any(|p| m.contains(p))
+}
+
 impl AppError {
     fn kind(&self) -> &'static str {
         match self {
@@ -53,8 +100,11 @@ impl AppError {
             Self::YouTube(_) => "youtube",
             Self::VideoGone(_) => "videoGone",
             Self::Unsupported(_) => "unsupported",
+            Self::Offline(_) => "network",
+            // Un código HTTP de error es del servicio, no de la conexión.
+            Self::Http(e) if e.is_status() || e.is_decode() => "service",
             Self::Http(_) => "network",
-            Self::Db(_) | Self::Migrate(_) => "database",
+            Self::Db(_) | Self::Migrate(_) | Self::DbCorrupt(_) => "database",
             Self::Io(_) => "io",
             Self::Other(_) => "other",
         }

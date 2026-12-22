@@ -31,6 +31,12 @@ const ANNOUNCE_EVERY: Duration = Duration::from_secs(3);
 const STALE_AFTER: Duration = Duration::from_secs(10);
 const CODE_TTL: Duration = Duration::from_secs(120);
 const MAX_LINE: usize = 512 * 1024;
+/// Antes de identificarse, un equipo solo puede mandar un saludo corto.
+const MAX_HELLO: usize = 4 * 1024;
+/// Un código de 4 cifras no aguanta fuerza bruta: a los 5 fallos se anula.
+const MAX_CODE_TRIES: u32 = 5;
+const MAX_SEEN: usize = 64;
+const MAX_NAME: usize = 40;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +93,8 @@ struct Inner {
     seen: HashMap<String, Seen>,
     links: HashMap<String, mpsc::UnboundedSender<String>>,
     code: Option<(String, Instant)>,
+    /// Intentos fallidos con el código actual.
+    code_tries: u32,
     port: Option<u16>,
     /// Se incrementa al apagar: las tareas de una sesión anterior terminan solas.
     epoch: u64,
@@ -174,7 +182,11 @@ impl Lan {
     fn save(&self) {
         let s = self.lock().saved.clone();
         if let Ok(b) = serde_json::to_vec_pretty(&s) {
-            let _ = std::fs::write(&self.file, b);
+            // Escritura atómica: un corte no pierde las vinculaciones.
+            let tmp = self.file.with_extension("tmp");
+            if std::fs::write(&tmp, b).is_ok() {
+                let _ = std::fs::rename(&tmp, &self.file);
+            }
         }
     }
 
@@ -202,7 +214,7 @@ impl Lan {
         if n.is_empty() {
             return;
         }
-        self.lock().saved.name = n.chars().take(40).collect();
+        self.lock().saved.name = short_name(n);
         self.save();
     }
 
@@ -242,7 +254,9 @@ impl Lan {
     pub fn start_pairing(&self) -> String {
         let n = u16::from_str_radix(&random_hex(2), 16).unwrap_or(4321) % 9000 + 1000;
         let code = n.to_string();
-        self.lock().code = Some((code.clone(), Instant::now()));
+        let mut i = self.lock();
+        i.code = Some((code.clone(), Instant::now()));
+        i.code_tries = 0;
         code
     }
 
@@ -276,7 +290,7 @@ impl Lan {
         self.save();
         #[cfg(target_os = "android")]
         if let Err(e) = crate::native::call::<Value>("lanLock", json!({ "on": on })).await {
-            eprintln!("[lan] bloqueo de multicast: {e}");
+            crate::applog!("[lan] bloqueo de multicast: {e}");
         }
         if on {
             self.start(app.clone(), epoch).await?;
@@ -358,7 +372,15 @@ impl Lan {
             let mut buf = vec![0u8; 2048];
             while me.alive(epoch) {
                 let got = tokio::time::timeout(Duration::from_secs(2), udp.recv_from(&mut buf)).await;
-                let Ok(Ok((n, from))) = got else { continue };
+                let (n, from) = match got {
+                    Ok(Ok(x)) => x,
+                    Ok(Err(_)) => {
+                        // Windows repite aquí errores de envíos anteriores: sin girar en vacío.
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        continue;
+                    }
+                    Err(_) => continue,
+                };
                 let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) else { continue };
                 if v["muiska"].as_i64() != Some(1) {
                     continue;
@@ -370,8 +392,14 @@ impl Lan {
                         continue;
                     }
                     let addr = SocketAddr::new(from.ip(), port as u16);
-                    let fresh = i.seen.get(id).is_none_or(|s| s.at.elapsed() >= STALE_AFTER || s.name != name || s.addr != addr);
-                    i.seen.insert(id.to_owned(), Seen { name: name.to_owned(), platform: v["platform"].as_str().unwrap_or("").to_owned(), addr, at: Instant::now() });
+                    let fresh = i.seen.get(id).is_none_or(|s| s.at.elapsed() >= STALE_AFTER || s.name != short_name(name) || s.addr != addr);
+                    if !i.seen.contains_key(id) && i.seen.len() >= MAX_SEEN {
+                        i.seen.retain(|_, s| s.at.elapsed() < STALE_AFTER);
+                        if i.seen.len() >= MAX_SEEN {
+                            continue;
+                        }
+                    }
+                    i.seen.insert(id.to_owned(), Seen { name: short_name(name), platform: v["platform"].as_str().unwrap_or("").to_owned(), addr, at: Instant::now() });
                     if let Some(p) = i.saved.peers.iter_mut().find(|p| p.id == id) {
                         p.addr = Some(addr.to_string());
                     }
@@ -398,11 +426,11 @@ impl Lan {
     /// Conexión entrante: saludo con token o vinculación con código.
     async fn serve(&self, app: AppHandle, sock: TcpStream, epoch: u64) {
         let (r, mut w) = sock.into_split();
-        let mut lines = BufReader::new(r).lines();
-        let Ok(Ok(Some(first))) = tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await else { return };
+        let mut lines = Lines::new(r);
+        let Ok(Ok(Some(first))) = tokio::time::timeout(Duration::from_secs(10), lines.next(MAX_HELLO)).await else { return };
         let Ok(v) = serde_json::from_str::<Value>(&first) else { return };
         let peer_id = v["id"].as_str().unwrap_or_default().to_owned();
-        let peer_name = v["name"].as_str().unwrap_or("Dispositivo").to_owned();
+        let peer_name = short_name(v["name"].as_str().unwrap_or("Dispositivo"));
         let (my_id, my_name) = {
             let i = self.lock();
             (i.saved.id.clone(), i.saved.name.clone())
@@ -419,6 +447,11 @@ impl Lan {
                     let valid = i.code.as_ref().is_some_and(|(c, at)| c == code && at.elapsed() < CODE_TTL);
                     if valid {
                         i.code = None;
+                    } else if i.code.is_some() {
+                        i.code_tries += 1;
+                        if i.code_tries >= MAX_CODE_TRIES {
+                            i.code = None;
+                        }
                     }
                     valid
                 };
@@ -461,7 +494,7 @@ impl Lan {
         &self,
         app: AppHandle,
         peer: String,
-        mut lines: tokio::io::Lines<BufReader<tokio::net::tcp::OwnedReadHalf>>,
+        mut lines: Lines,
         mut w: tokio::net::tcp::OwnedWriteHalf,
         epoch: u64,
     ) {
@@ -476,12 +509,12 @@ impl Lan {
             }
         });
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(45), lines.next_line()).await;
+            let next = tokio::time::timeout(Duration::from_secs(45), lines.next(MAX_LINE)).await;
             if !self.alive(epoch) {
                 break;
             }
             match next {
-                Ok(Ok(Some(line))) if line.len() <= MAX_LINE => {
+                Ok(Ok(Some(line))) => {
                     if line == "ping" {
                         continue;
                     }
@@ -489,7 +522,6 @@ impl Lan {
                         let _ = app.emit("lan-message", json!({ "from": peer, "msg": msg }));
                     }
                 }
-                Ok(Ok(Some(_))) => continue,
                 Err(_) => {
                     // Silencio largo: se comprueba que el otro lado sigue ahí.
                     if tx.send("ping".into()).is_err() {
@@ -536,8 +568,8 @@ impl Lan {
         };
         let hello = json!({ "type": "pair", "id": my_id, "name": my_name, "code": code.trim() }).to_string() + "\n";
         w.write_all(hello.as_bytes()).await.map_err(|e| AppError::Other(e.to_string()))?;
-        let mut lines = BufReader::new(r).lines();
-        let reply = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+        let mut lines = Lines::new(r);
+        let reply = tokio::time::timeout(Duration::from_secs(10), lines.next(MAX_HELLO))
             .await
             .map_err(|_| AppError::Other("Sin respuesta".into()))?
             .map_err(|e| AppError::Other(e.to_string()))?
@@ -580,8 +612,8 @@ impl Lan {
         let (r, mut w) = sock.into_split();
         let hello = json!({ "type": "hello", "id": my_id, "name": my_name, "token": token }).to_string() + "\n";
         w.write_all(hello.as_bytes()).await.map_err(|e| AppError::Other(e.to_string()))?;
-        let mut lines = BufReader::new(r).lines();
-        let reply = tokio::time::timeout(Duration::from_secs(8), lines.next_line())
+        let mut lines = Lines::new(r);
+        let reply = tokio::time::timeout(Duration::from_secs(8), lines.next(MAX_HELLO))
             .await
             .map_err(|_| AppError::Other("Sin respuesta".into()))?
             .map_err(|e| AppError::Other(e.to_string()))?
@@ -607,6 +639,43 @@ impl Lan {
     }
 }
 
+fn short_name(n: &str) -> String {
+    n.trim().chars().take(MAX_NAME).collect()
+}
+
+/// Lector de líneas con tope: nadie en la red puede llenar la memoria con una línea sin fin.
+/// `next` se puede cancelar (tiempo de espera agotado) sin perder lo ya leído.
+struct Lines {
+    r: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    buf: Vec<u8>,
+}
+
+impl Lines {
+    fn new(r: tokio::net::tcp::OwnedReadHalf) -> Self {
+        Self { r: BufReader::new(r), buf: Vec::new() }
+    }
+
+    async fn next(&mut self, max: usize) -> std::io::Result<Option<String>> {
+        loop {
+            let part = self.r.fill_buf().await?;
+            if part.is_empty() {
+                return Ok(None);
+            }
+            let end = part.iter().position(|b| *b == b'\n');
+            let take = end.unwrap_or(part.len());
+            if self.buf.len() + take > max {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "línea demasiado larga"));
+            }
+            self.buf.extend_from_slice(&part[..take]);
+            self.r.consume(take + usize::from(end.is_some()));
+            if end.is_some() {
+                let line = std::mem::take(&mut self.buf);
+                return Ok(Some(String::from_utf8_lossy(&line).trim_end_matches('\r').to_owned()));
+            }
+        }
+    }
+}
+
 /// «192.168.1.5» → 192.168.1.5:47821; acepta también «ip:puerto».
 fn normalize_addr(addr: &str) -> AppResult<SocketAddr> {
     let a = addr.trim();
@@ -627,6 +696,22 @@ mod tests {
         assert_eq!(normalize_addr("192.168.1.5").unwrap().port(), CONTROL_PORT);
         assert_eq!(normalize_addr("10.0.0.2:5000").unwrap().port(), 5000);
         assert!(normalize_addr("hola").is_err());
+    }
+
+    #[tokio::test]
+    async fn lines_are_bounded() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (s, _) = l.accept().await.unwrap();
+        let mut lines = Lines::new(s.into_split().0);
+        c.write_all(b"hola\r\nadi").await.unwrap();
+        assert_eq!(lines.next(10).await.unwrap().as_deref(), Some("hola"));
+        // Una espera agotada a mitad de línea no pierde lo leído.
+        assert!(tokio::time::timeout(Duration::from_millis(50), lines.next(10)).await.is_err());
+        c.write_all(b"os\n").await.unwrap();
+        assert_eq!(lines.next(10).await.unwrap().as_deref(), Some("adios"));
+        c.write_all(&[b'x'; 64]).await.unwrap();
+        assert!(lines.next(10).await.is_err());
     }
 
     #[test]

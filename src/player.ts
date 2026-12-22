@@ -22,6 +22,19 @@ export interface PlayerEvents {
   modeChange: { shuffle: boolean; repeat: RepeatMode };
 }
 
+/** Lo que hace falta para seguir donde se dejó. */
+export interface Session {
+  queue: TrackRow[];
+  /** Orden original: índices en `queue`. */
+  base: number[];
+  index: number;
+  position: number;
+  context: QueueContext | null;
+}
+
+/** Unos 20 minutos esperando a que vuelva la conexión antes de rendirse. */
+const MAX_WAIT_TRIES = 44;
+
 export type RepeatMode = "off" | "all" | "one";
 
 type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
@@ -71,8 +84,19 @@ export class Player {
   /** Pista que suena pero ya no está en la cola (se quitó de la playlist en edición). */
   private ghost: TrackRow | null = null;
   private ghostAt = 0;
-  /** Generación de pista que ya gastó su reintento automático. */
+  /** Generación de pista a la que se refiere `retries` (reintentos automáticos gastados). */
   private retriedGen = -1;
+  private retries = 0;
+  /** La pista actual aún no está en la salida de audio: `play()` tiene que cargarla. */
+  private needsLoad = false;
+  /** Segundo desde el que empezará esa carga. */
+  private resumeAt = 0;
+  /** `false` si se pulsó pausa mientras se preparaba. */
+  private wanted = true;
+  /** Esperando a que vuelva la conexión. */
+  private waiting = false;
+  private waitTimer = 0;
+  private waitTries = 0;
   private consecutiveFailures = 0;
 
   constructor() {
@@ -88,39 +112,14 @@ export class Player {
     this.audio.addEventListener("pause", () => this.emitState());
     this.audio.addEventListener("playing", () => {
       this.consecutiveFailures = 0;
+      this.waitTries = 0;
       this.setLoading(false);
     });
     this.audio.addEventListener("waiting", () => this.setLoading(true));
     this.audio.addEventListener("ended", () => void this.onEnded());
-    this.audio.addEventListener("error", () => {
-      const track = this.current;
-      if (!track || !this.audio.src) return;
-      const code = this.audio.error?.code ?? 0;
-      // Cortes de red / URL revocada a mitad de pista: un reintento en la misma posición
-      // (el proxy re-resuelve la URL si hace falta) antes de rendirse y saltar.
-      if ((code === 2 || code === 4) && this.retriedGen !== this.generation) {
-        this.retriedGen = this.generation;
-        const at = this.audio.currentTime;
-        const nat = this.nativeAudio;
-        if (nat) {
-          // Android: la URL caducó o la revocaron (403) → pedir otra y seguir donde iba.
-          const gen = this.generation;
-          const videoId = track.videoId;
-          if (!videoId) return this.fail(track, "El audio no se pudo reproducir", "media");
-          this.setLoading(true);
-          api
-            .refreshStream(videoId)
-            .then((p) => gen === this.generation && p.streamUrl && nat.reload(p.streamUrl, at))
-            .catch((e) => gen === this.generation && this.fail(track, errMessage(e), errKind(e)));
-          return;
-        }
-        const src = this.audio.src.split("?")[0];
-        this.audio.src = `${src}?retry=${Date.now()}`;
-        this.audio.currentTime = at;
-        void this.audio.play().catch(() => {});
-        return;
-      }
-      this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
+    this.audio.addEventListener("error", () => void this.onAudioError());
+    window.addEventListener("online", () => {
+      if (this.waiting) window.setTimeout(() => this.waiting && this.retryNow(), 800);
     });
 
     const nat = this.nativeAudio;
@@ -134,7 +133,10 @@ export class Player {
   // ---------- Estado ----------
   /** Segundo actual de la pista. */
   get position(): number {
-    return this.audio.currentTime || 0;
+    return this.needsLoad ? this.resumeAt : this.audio.currentTime || 0;
+  }
+  get isLoading(): boolean {
+    return this.loading;
   }
 
   /** Datos del último flujo preparado (códec, bitrate…), para quien se suscribe tarde. */
@@ -182,12 +184,13 @@ export class Player {
 
   private emitTime() {
     const a = this.audio;
-    const buffered = a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
-    const duration = Number.isFinite(a.duration) ? a.duration : (this.current?.durationMs ?? 0) / 1000;
-    this.emit("timeUpdate", { currentTime: a.currentTime, duration, buffered });
-    if ("mediaSession" in navigator && duration > 0 && a.currentTime <= duration) {
+    const currentTime = this.position;
+    const buffered = !this.needsLoad && a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
+    const duration = !this.needsLoad && Number.isFinite(a.duration) ? a.duration : (this.current?.durationMs ?? 0) / 1000;
+    this.emit("timeUpdate", { currentTime, duration, buffered });
+    if ("mediaSession" in navigator && duration > 0 && currentTime <= duration) {
       try {
-        navigator.mediaSession.setPositionState({ duration, position: a.currentTime, playbackRate: 1 });
+        navigator.mediaSession.setPositionState({ duration, position: currentTime, playbackRate: 1 });
       } catch {
         /* algunos WebViews no lo implementan */
       }
@@ -272,27 +275,29 @@ export class Player {
     return this.repeatMode;
   }
 
-  /** Inserta justo después de la pista actual. Si no suena nada, empieza a reproducirla. */
-  async playNext(track: TrackRow) {
+  /** Inserta justo después de la pista actual. Si no suena nada, empieza a reproducir. */
+  async playNext(...tracks: TrackRow[]) {
+    if (!tracks.length) return;
     if (!this.current) {
-      await this.playQueue([track], 0, { key: "adhoc", coverUrl: track.coverUrl, name: "Cola" });
+      await this.playQueue(tracks, 0, { key: "adhoc", coverUrl: tracks[0].coverUrl, name: "Cola" });
       return;
     }
     const at = this.index >= 0 ? this.index + 1 : this.ghostAt;
-    this.queue.splice(at, 0, track);
-    const bi = this.base.indexOf(this.queue[this.index] ?? track);
-    this.base.splice(bi >= 0 ? bi + 1 : this.base.length, 0, track);
+    this.queue.splice(at, 0, ...tracks);
+    const bi = this.index >= 0 ? this.base.indexOf(this.queue[this.index]) : -1;
+    this.base.splice(bi >= 0 ? bi + 1 : this.base.length, 0, ...tracks);
     this.emitQueue();
   }
 
   /** Añade al final de la cola. */
-  async enqueue(track: TrackRow) {
+  async enqueue(...tracks: TrackRow[]) {
+    if (!tracks.length) return;
     if (!this.current) {
-      await this.playQueue([track], 0, { key: "adhoc", coverUrl: track.coverUrl, name: "Cola" });
+      await this.playQueue(tracks, 0, { key: "adhoc", coverUrl: tracks[0].coverUrl, name: "Cola" });
       return;
     }
-    this.queue.push(track);
-    this.base.push(track);
+    this.queue.push(...tracks);
+    this.base.push(...tracks);
     this.emitQueue();
   }
 
@@ -333,7 +338,7 @@ export class Player {
 
   private syncNativeNext() {
     const nat = this.nativeAudio;
-    if (!nat || !this.current) return;
+    if (!nat || !this.current || this.needsLoad) return;
     const req = ++this.nextReq;
     const i = this.upcomingIndex();
     const t = this.queue[i];
@@ -367,6 +372,8 @@ export class Player {
     const n = this.nativeNext;
     this.nativeNext = null;
     if (!n || n.token !== token) return;
+    this.cancelWait();
+    this.needsLoad = false;
     this.ghost = null;
     ++this.generation;
     this.index = this.queue[n.index] === n.track ? n.index : Math.max(0, this.queue.indexOf(n.track));
@@ -392,15 +399,32 @@ export class Player {
     const track = this.queue[index];
     if (!track) return;
     this.ghost = null;
-    const gen = ++this.generation;
     this.index = index;
-    this.nativeNext = null;
-    this.audio.pause();
-    this.setLoading(true);
+    this.waitTries = 0;
+    this.begin(0);
     this.emit("trackChange", { track, index, context: this.context });
     this.emitQueue();
-    this.updateMediaMetadata(track);
+    this.emitTime();
+    await this.load(track);
+  }
 
+  /** Deja el reproductor listo para cargar la pista actual desde `at` segundos. */
+  private begin(at: number) {
+    ++this.generation;
+    this.cancelWait();
+    this.nativeNext = null;
+    this.audio.pause();
+    this.resumeAt = at;
+    this.needsLoad = true;
+    this.wanted = true;
+    this.setLoading(true);
+  }
+
+  /** Prepara y hace sonar `track` desde `resumeAt`. */
+  private async load(track: TrackRow) {
+    const gen = this.generation;
+    const index = this.index;
+    this.updateMediaMetadata(track);
     try {
       const prepared = await prepare(track);
       if (gen !== this.generation) return; // el usuario ya eligió otra
@@ -410,34 +434,115 @@ export class Player {
       this.updateMediaMetadata(track);
       this.lastPrepared = prepared;
       this.emit("streamInfo", prepared);
-      if (this.nativeAudio) {
-        if (!prepared.streamUrl) throw new Error("Sin URL de audio");
-        this.audio.src = prepared.streamUrl;
-        this.updateMediaMetadata(track);
-      } else {
-        this.audio.src = streamUrl(prepared.videoId);
-      }
+      if (!this.wanted) return; // se pulsó pausa mientras se preparaba
+      if (this.nativeAudio && !prepared.streamUrl) throw new Error("Sin URL de audio");
+      this.audio.src = this.nativeAudio ? prepared.streamUrl! : streamUrl(prepared.videoId);
+      if (this.resumeAt > 0) this.audio.currentTime = this.resumeAt;
+      this.needsLoad = false;
+      if (this.nativeAudio) this.updateMediaMetadata(track);
       await this.audio.play();
-      if (gen === this.generation) {
-        this.setLoading(false);
-        this.syncNativeNext();
-      }
+      if (gen !== this.generation) return;
+      this.setLoading(false);
+      this.syncNativeNext();
       // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
-      this.prefetch(index + 1);
-      window.setTimeout(() => gen === this.generation && this.prefetch(index + 2), 2500);
+      if (index >= 0) {
+        this.prefetch(index + 1);
+        window.setTimeout(() => gen === this.generation && this.prefetch(index + 2), 2500);
+      }
     } catch (e) {
       if (gen !== this.generation) return;
-      // play() rechazado por una carga abortada al cambiar de pista: ignorar.
-      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (e instanceof DOMException) {
+        // Los fallos de carga llegan también como evento `error`, que decide si reintentar.
+        if (e.name === "NotAllowedError") this.setLoading(false);
+        return;
+      }
       this.fail(track, errMessage(e), errKind(e));
     }
   }
 
+  /**
+   * El audio se cortó: 1.º se repite la petición en la misma posición, 2.º se pide otra URL a
+   * YouTube y solo entonces se da la pista por fallida. Sin conexión, se espera a que vuelva.
+   */
+  private async onAudioError() {
+    const track = this.current;
+    if (!track || !this.audio.src || this.needsLoad) return;
+    const code = this.audio.error?.code ?? 0;
+    const at = this.audio.currentTime;
+    const gen = this.generation;
+    const nat = this.nativeAudio;
+    if (nat?.offline || !navigator.onLine) return this.waitForNetwork(at);
+    if (this.retriedGen !== gen) {
+      this.retriedGen = gen;
+      this.retries = 0;
+    }
+    const attempt = ++this.retries;
+    if ((code !== 2 && code !== 4) || attempt > 2 || !track.videoId) {
+      return this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
+    }
+    this.setLoading(true);
+    if (attempt === 1 && !nat) {
+      const src = this.audio.src.split("?")[0];
+      this.audio.src = `${src}?retry=${Date.now()}`;
+      this.audio.currentTime = at;
+      void this.audio.play().catch(() => {});
+      return;
+    }
+    try {
+      const p = await api.refreshStream(track.videoId);
+      if (gen !== this.generation) return;
+      if (nat) {
+        if (!p.streamUrl) throw new Error("Sin URL de audio");
+        await nat.reload(p.streamUrl, at);
+      } else {
+        this.audio.src = `${streamUrl(track.videoId)}?retry=${Date.now()}`;
+        this.audio.currentTime = at;
+        void this.audio.play().catch(() => {});
+      }
+    } catch (e) {
+      if (gen === this.generation) this.fail(track, errMessage(e), errKind(e));
+    }
+  }
+
+  // ---------- Sin conexión: esperar y seguir donde iba ----------
+  private waitForNetwork(at: number) {
+    this.audio.pause();
+    this.resumeAt = at;
+    this.needsLoad = true;
+    if (!this.wanted) return this.setLoading(false);
+    if (this.waitTries >= MAX_WAIT_TRIES) {
+      this.cancelWait();
+      this.setLoading(false);
+      this.emit("error", { message: "Sigue sin haber conexión; reproducción en pausa." });
+      return;
+    }
+    const first = this.waitTries === 0;
+    window.clearTimeout(this.waitTimer);
+    this.waiting = true;
+    this.waitTimer = window.setTimeout(() => this.retryNow(), Math.min(30_000, 2000 * 2 ** this.waitTries++));
+    this.setLoading(true);
+    if (first) this.emit("error", { message: "Sin conexión. La canción sigue sola cuando vuelva." });
+  }
+  private cancelWait() {
+    window.clearTimeout(this.waitTimer);
+    this.waiting = false;
+  }
+  private retryNow() {
+    const track = this.current;
+    if (!track) return this.cancelWait();
+    this.begin(this.resumeAt);
+    void this.load(track);
+  }
+
   /** Pista fallida: avisa y salta a la siguiente (con freno ante fallos en cadena). */
   private fail(track: TrackRow, message: string, kind: string) {
+    const at = this.position;
+    // Sin internet fallaría cualquier otra pista: se espera en vez de vaciar la cola a saltos.
+    if (kind === "network") return this.waitForNetwork(at);
+    this.resumeAt = at;
+    this.needsLoad = true;
     this.setLoading(false);
-    // Errores que afectarían igual a cualquier otra pista: no tiene sentido saltar.
-    if (kind === "unsupported" || kind === "network") {
+    if (kind === "unsupported") {
       this.consecutiveFailures = 0;
       this.emit("error", { message });
       return;
@@ -451,7 +556,31 @@ export class Player {
     }
   }
 
-  /** Busca y cachea la siguiente pista en segundo plano. */
+  // ---------- Sesión anterior ----------
+  /** Cola, posición y origen para seguir otro día (ver session.ts). `null` si no hay nada. */
+  snapshot(): Session | null {
+    if (!this.queue.length || this.index < 0) return null;
+    return { queue: this.queue, base: this.base.map((t) => this.queue.indexOf(t)), index: this.index, position: this.position, context: this.context };
+  }
+
+  /** Repone una sesión guardada, en pausa. No hace nada si ya hay algo en la cola. */
+  restore(s: Session) {
+    const track = s.queue[s.index];
+    if (this.current || !track) return;
+    this.queue = [...s.queue];
+    const base = s.base.map((i) => this.queue[i]).filter(Boolean);
+    this.base = base.length ? base : [...this.queue];
+    this.index = s.index;
+    this.context = s.context;
+    this.resumeAt = Math.max(0, s.position);
+    this.needsLoad = true;
+    this.emit("trackChange", { track, index: this.index, context: this.context });
+    this.emitQueue();
+    this.emitState();
+    this.emitTime();
+    this.updateMediaMetadata(track);
+  }
+
   /** Precarga de las siguientes pistas (Ajustes → Reproducción). */
   prefetchEnabled = true;
 
@@ -472,14 +601,20 @@ export class Player {
   }
 
   play() {
-    if (this.current && this.audio.src) void this.audio.play();
+    if (this.current && this.needsLoad) {
+      this.waitTries = 0;
+      this.retryNow();
+    } else if (this.current && this.audio.src) void this.audio.play().catch(() => {});
     else if (this.queue.length) void this.playIndex(Math.max(0, this.index));
   }
   pause() {
+    this.wanted = false;
+    this.cancelWait();
     this.audio.pause();
+    if (this.loading) this.setLoading(false);
   }
   toggle() {
-    if (this.isPlaying) this.pause();
+    if (this.isPlaying || this.loading) this.pause();
     else this.play();
   }
   async next() {
@@ -502,14 +637,18 @@ export class Player {
   async prev() {
     // Como en cualquier reproductor: si ya avanzó, vuelve al inicio de la pista.
     if (this.index < 0 && this.ghost) {
-      if (this.audio.currentTime > 3 || this.ghostAt <= 0) this.seek(0);
+      if (this.position > 3 || this.ghostAt <= 0) this.seek(0);
       else await this.playIndex(this.ghostAt - 1);
       return;
     }
-    if (this.audio.currentTime > 3 || this.index <= 0) this.seek(0);
+    if (this.position > 3 || this.index <= 0) this.seek(0);
     else await this.playIndex(this.index - 1);
   }
   seek(seconds: number) {
+    if (this.needsLoad) {
+      this.resumeAt = Math.max(0, seconds);
+      return this.emitTime();
+    }
     if (!this.audio.src) return;
     this.audio.currentTime = Math.max(0, seconds);
     this.emitTime();

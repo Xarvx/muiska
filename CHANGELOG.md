@@ -2,6 +2,45 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## 0.4.0 — 22 de diciembre de 2026
+
+### Nuevo
+
+- **Actualizaciones dentro de la app.** Muiska avisa cuando hay una versión nueva, enseña qué
+  trae y la descarga e instala sin salir: en Windows se cierra y se vuelve a abrir sola; en
+  Android abre el instalador del sistema (la primera vez pide permiso para instalar desde
+  Muiska). Cada instalador va firmado y la app rechaza cualquiera sin esa firma. Se puede
+  aplazar un día, omitir una versión o apagar el aviso en Ajustes → Acerca de. **La 0.3.2 y
+  anteriores no tienen esta función: a la 0.4.0 hay que actualizar a mano.**
+- **Seguir donde lo dejaste.** Al abrir la app están la cola, la canción y el segundo de la
+  última vez, en pausa.
+- **Selección múltiple** en cualquier lista: menú «⋯» → Seleccionar, o Ctrl/Mayús + clic. Para
+  añadir a una playlist, poner en la cola, descargar o quitar varias a la vez.
+- **Reordenar playlists con el dedo** en Android, desde el asa de cada fila.
+- **Panel izquierdo plegable** en escritorio: solo iconos y carátulas.
+- **Fotos reales de los artistas** en el Perfil.
+- **Copiar diagnóstico** (Ajustes → Acerca de): versión y registro reciente, sin direcciones ni
+  rutas personales, para adjuntarlo a un informe de fallo.
+
+### Más robusto
+
+- **Canciones que siempre fallaban con un error 403.** En algunos videos, una de cada cinco
+  direcciones que da YouTube solo sirve el principio del audio. Muiska la guardaba horas y la
+  canción se cortaba o se saltaba. Ahora se comprueba antes de usarla y, si está recortada, se
+  pide otra.
+- **Sin internet ya no se saltan las canciones una tras otra.** Se espera y se sigue en el mismo
+  segundo cuando vuelve la conexión.
+- **Copias automáticas de la biblioteca** (una al día y otra antes de cada cambio de formato). Si
+  el archivo se daña, se recupera la última copia y el dañado se guarda aparte.
+- **Descargas:** una descarga cortada ya no se da por buena, un corte corto de red no la cancela
+  y las carátulas de lo descargado se ven sin conexión.
+- **Una sola ventana en escritorio:** abrir Muiska otra vez trae al frente la que ya está.
+- **Red local:** el código de vinculación se anula tras cinco intentos fallidos, y hay límites a
+  lo que otro equipo de la red puede enviar.
+- Los trozos de audio ya no se cortan a los 20 s en conexiones lentas, un corte de red ya no deja
+  carátulas sin buscar hasta reiniciar, y pausar mientras una canción se prepara la deja en pausa.
+- En pantallas de 375 px la pestaña «Perfil» se salía por la derecha.
+
 ## 0.3.2 — 22 de diciembre de 2026
 
 ### Fallos corregidos

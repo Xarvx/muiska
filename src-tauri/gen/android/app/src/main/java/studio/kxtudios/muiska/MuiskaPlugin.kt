@@ -126,8 +126,70 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
         // Borrado, privado, bloqueado por país o edad: Rust busca otra versión (`VideoGone`).
         invoke.reject("GONE: ${e.message ?: e.javaClass.simpleName}", e)
       } catch (e: Exception) {
-        invoke.reject(e.message ?: e.javaClass.simpleName, e)
+        val why = e.message ?: e.javaClass.simpleName
+        // Sin internet (o cortado): la UI espera a que vuelva en vez de saltar la pista.
+        val offline = generateSequence<Throwable>(e) { it.cause }.take(8).any {
+          it is java.net.UnknownHostException || it is java.net.ConnectException ||
+            it is java.net.SocketException || it is java.net.SocketTimeoutException
+        }
+        invoke.reject(if (offline) "NET: $why" else why, e)
       }
+    }
+  }
+
+  // ---------- Actualizaciones ----------
+  private var pendingApk: java.io.File? = null
+
+  /** Abre el instalador del sistema con un APK que Rust ya descargó y comprobó. */
+  @Command
+  fun installApk(invoke: Invoke) {
+    val apk = java.io.File(invoke.str("path") ?: return invoke.reject("falta path")).canonicalFile
+    if (!apk.path.startsWith(activity.cacheDir.canonicalPath + "/") || !apk.isFile) return invoke.reject("archivo no válido")
+    if (canInstall()) return openInstaller(invoke, apk)
+    // Android pide permitir una vez «instalar apps desconocidas» desde Muiska.
+    pendingApk = apk
+    try {
+      val ask = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}"))
+      startActivityForResult(invoke, ask, "onInstallAllowed")
+    } catch (e: Exception) {
+      invoke.reject("Android no deja instalar desde Muiska: ${e.message}", e)
+    }
+  }
+
+  @ActivityCallback
+  fun onInstallAllowed(invoke: Invoke, result: ActivityResult) {
+    val apk = pendingApk
+    pendingApk = null
+    if (apk != null && canInstall()) openInstaller(invoke, apk)
+    else invoke.resolve(JSObject().put("state", "permission"))
+  }
+
+  private fun canInstall() =
+    android.os.Build.VERSION.SDK_INT < 26 || activity.packageManager.canRequestPackageInstalls()
+
+  private fun openInstaller(invoke: Invoke, apk: java.io.File) {
+    try {
+      val uri = androidx.core.content.FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", apk)
+      activity.startActivity(
+        Intent(Intent.ACTION_VIEW)
+          .setDataAndType(uri, "application/vnd.android.package-archive")
+          .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
+      invoke.resolve(JSObject().put("state", "prompted"))
+    } catch (e: Exception) {
+      invoke.reject("No se pudo abrir el instalador: ${e.message ?: e.javaClass.simpleName}", e)
+    }
+  }
+
+  /** Solo la llama Rust, con la dirección fija de las descargas de Muiska. */
+  @Command
+  fun openUrl(invoke: Invoke) {
+    val url = invoke.str("url") ?: return invoke.reject("falta url")
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("No hay navegador para abrir la página", e)
     }
   }
 

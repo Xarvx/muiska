@@ -16,6 +16,7 @@ Sin cuentas, sin API keys y sin anuncios: tu biblioteca vive en tu equipo.
 - **Red local**: vincula tus dispositivos con un código y pasa la música del PC al teléfono (o al revés), haz que suene en varios a la vez o usa uno como control remoto.
 - **Temas**: cambia colores con una plantilla o crea tu propio reproductor (o la interfaz entera) con HTML, CSS y JavaScript sobre una API segura. Incluye tres temas de ejemplo: Vinilo, Terminal y Cartel. [Guía para crear temas](docs/temas/README.md).
 - **Idiomas**: español e inglés, con cambio al instante (o el del sistema). Los temas también se traducen. [Cómo añadir un idioma](docs/idiomas.md).
+- **Se actualiza sola**: avisa cuando hay una versión nueva y la instala sin salir de la app, con firma comprobada. Se puede apagar.
 - **Respaldo** de la biblioteca en un archivo para llevarla a otro dispositivo.
 - Interfaz teñida con el color de la carátula, con tema claro/oscuro y atajos de teclado.
 
@@ -31,6 +32,8 @@ Descarga el instalador de la última versión en [Releases](../../releases):
 
 - **Windows**: `Muiska_x.y.z_x64-setup.exe` (o el `.msi`).
 - **Android**: `muiska-x.y.z-arm64.apk` (arm64).
+
+A partir de la 0.4.0, las siguientes versiones se instalan desde la propia app. Para saber si hay una nueva, Muiska consulta la página pública de releases en GitHub (Ajustes → Acerca de para apagarlo); no envía ningún dato.
 
 Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
 
@@ -59,6 +62,8 @@ npx tauri dev
 
 Instalador de escritorio: `npx tauri build` (deja el `.exe` y el `.msi` en `src-tauri/target/release/bundle/`).
 APK de Android: `pwsh scripts/android-build.ps1` (necesita Android SDK/NDK y un keystore propio).
+
+Publicar una versión: [docs/releases.md](docs/releases.md).
 
 Pruebas:
 

@@ -1,6 +1,6 @@
 [package]
 name = "muiska"
-version = "0.3.2"
+version = "0.4.0"
 description = "Cliente de música multiplataforma: playlists de Spotify, audio de YouTube Music"
 authors = ["kxtudios"]
 license = "GPL-3.0-or-later"
@@ -40,6 +40,7 @@ if-addrs = "0.16.0"
 # Temas incluidos dentro del binario y paquetes .muiska-tema.
 include_dir = "0.7"
 base64 = "0.22"
+minisign-verify = "0.3.2"
 
 # rquickjs-sys (lo usa rustypipe) no trae bindings pregenerados para Android:
 # se generan con bindgen usando la libclang del NDK (ver scripts/android-build.ps1).
@@ -50,6 +51,7 @@ rquickjs-sys = { version = "0.9", features = ["bindgen"] }
 # En Android lo hace el plugin propio (selector de documentos del sistema).
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+tauri-plugin-single-instance = "2.5.5"
 
 # Ocultar el WebView2 al minimizar (deja de pintar y de animar; el audio sigue).
 [target.'cfg(windows)'.dependencies]
@@ -59,7 +61,6 @@ webview2-com = "0.39"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
 strip = true
 
 [lints.rust]

@@ -34,7 +34,7 @@ fn apply<R: Runtime>(app: &AppHandle<R>) {
     #[cfg(windows)]
     let _ = webview.with_webview(move |w| unsafe {
         if let Err(e) = w.controller().SetIsVisible(visible) {
-            eprintln!("[ventana] no se pudo cambiar la visibilidad del WebView: {e}");
+            crate::applog!("[ventana] no se pudo cambiar la visibilidad del WebView: {e}");
         }
     });
     #[cfg(not(windows))]

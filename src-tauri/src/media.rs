@@ -25,6 +25,9 @@ pub struct PreparedTrack {
     pub stream_ua: Option<String>,
 }
 
+/// Resoluciones como mucho si YouTube da URLs recortadas (ver `audio_proxy::is_truncated`).
+const MAX_RESOLVES: u32 = 4;
+
 /// Si la pista está descargada: un «stream» que apunta al archivo (`file://` en Android;
 /// en escritorio `stream://` ya sirve el archivo por su cuenta). No toca la red.
 async fn local_stream(state: &AppState, video_id: &str) -> AppResult<Option<CachedStream>> {
@@ -96,12 +99,19 @@ pub async fn ensure_stream(state: &AppState, video_id: &str, force: bool) -> App
             return Ok((s, None));
         }
     }
-    #[cfg(target_os = "android")]
-    let r = crate::native::resolve(video_id).await?;
-    #[cfg(not(target_os = "android"))]
-    let r = state.ytdlp.resolve(video_id).await?;
-    db::save_stream(&state.db, &r.stream).await?;
-    Ok((r.stream, r.thumbnail))
+    for attempt in 1..=MAX_RESOLVES {
+        #[cfg(target_os = "android")]
+        let r = crate::native::resolve(video_id).await?;
+        #[cfg(not(target_os = "android"))]
+        let r = state.ytdlp.resolve(video_id).await?;
+        if crate::audio_proxy::is_truncated(state, &r.stream).await {
+            crate::applog!("[media] {video_id}: URL recortada por YouTube, pido otra ({attempt}/{MAX_RESOLVES})");
+            continue;
+        }
+        db::save_stream(&state.db, &r.stream).await?;
+        return Ok((r.stream, r.thumbnail));
+    }
+    Err(AppError::YouTube("YouTube no entrega el audio completo de esta canción ahora mismo".into()))
 }
 
 /// Deja una pista lista para sonar: coincidencia + URL en caché + carátula.
@@ -120,7 +130,7 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
                 if m.manual {
                     return Err(AppError::VideoGone(format!("la versión que elegiste ya no existe; elige otra ({why})")));
                 }
-                eprintln!("[media] {why}: busco otra versión");
+                crate::applog!("[media] {why}: busco otra versión");
                 gone.push(m.video_id.clone());
                 m = rematch(state, track_id, &gone).await?;
             }

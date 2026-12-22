@@ -14,6 +14,7 @@ use tokio::task::JoinSet;
 
 use crate::AppState;
 use crate::db;
+use crate::error::{AppError, AppResult};
 use crate::media;
 
 /// Pistas procesadas a la vez (cada una hace una búsqueda a YouTube Music).
@@ -23,6 +24,7 @@ const PARALLEL: usize = 3;
 pub struct Jobs {
     running: Mutex<HashSet<i64>>,
     /// Pistas sin coincidencia en esta sesión: no se reintentan al reabrir la lista.
+    /// (Un corte de red no cuenta: se vuelve a intentar.)
     failed: Mutex<HashSet<i64>>,
 }
 
@@ -66,23 +68,32 @@ async fn run(app: &AppHandle, playlist_id: i64) {
             let app = app.clone();
             set.spawn(async move {
                 let state = app.state::<AppState>();
-                let ok = fill_one(&state, id).await;
-                (id, ok)
+                (id, fill_one(&state, id).await)
             });
         }
-        while let Some(Ok((id, ok))) = set.join_next().await {
+        let mut offline = false;
+        while let Some(r) = set.join_next().await {
             done += 1;
-            if !ok {
-                state.covers.failed.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+            match r {
+                Ok((_, Err(AppError::Offline(_) | AppError::Http(_)))) => offline = true,
+                Ok((id, Err(_))) => {
+                    state.covers.failed.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                }
+                _ => {}
             }
+        }
+        if offline {
+            // Sin conexión no tiene sentido seguir con el resto.
+            done = total;
+            let _ = app.emit("covers-progress", Progress { playlist_id, done, total, finished: true });
+            return;
         }
         let _ = app.emit("covers-progress", Progress { playlist_id, done, total, finished: done >= total });
     }
 }
 
-/// `true` si la pista quedó con carátula.
-async fn fill_one(state: &AppState, track_id: i64) -> bool {
-    let Ok(m) = media::ensure_match(state, track_id).await else { return false };
+async fn fill_one(state: &AppState, track_id: i64) -> AppResult<()> {
+    let m = media::ensure_match(state, track_id).await?;
     let url = m.cover_url.unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", m.video_id));
-    db::set_track_cover_if_missing(&state.db, track_id, &url).await.is_ok()
+    db::set_track_cover_if_missing(&state.db, track_id, &url).await
 }

@@ -109,7 +109,11 @@ object NativePlayer {
           }
           cause = cause.cause
         }
-        sink?.invoke(JSONObject().put("type", "error").put("http", http).put("message", error.errorCodeName))
+        val offline = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+          error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+        sink?.invoke(
+          JSONObject().put("type", "error").put("http", http).put("offline", offline).put("message", error.errorCodeName)
+        )
       }
     })
     exo = player

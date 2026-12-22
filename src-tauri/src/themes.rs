@@ -66,7 +66,7 @@ pub fn init(data_dir: &Path) {
     }
     for sub in BUNDLED.dirs() {
         if let Err(e) = install_bundled(&dir, sub) {
-            eprintln!("[temas] no se pudo instalar {}: {e}", sub.path().display());
+            crate::applog!("[temas] no se pudo instalar {}: {e}", sub.path().display());
         }
     }
 }

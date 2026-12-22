@@ -26,6 +26,8 @@ const ATTEMPTS: u32 = 3;
 pub const CACHE_LIMIT: u64 = 150 * 1024 * 1024;
 #[cfg(not(mobile))]
 pub const CACHE_LIMIT: u64 = 400 * 1024 * 1024;
+/// Subcarpeta con las carátulas de las descargas (el recorte de la caché no la toca).
+const PINNED: &str = "fijas";
 /// Cada cuántas carátulas nuevas se revisa el tope (además de al arrancar).
 const PRUNE_EVERY: u32 = 300;
 /// Una lectura renueva la fecha del archivo (LRU) como mucho una vez al día.
@@ -69,8 +71,10 @@ async fn serve(
         return Err(StatusCode::FORBIDDEN);
     }
 
-    let file = dir.map(|d| d.join(format!("{:016x}", fnv1a(&url))));
-    if let Some(f) = &file {
+    let file = dir.map(|d| d.join(file_name(&url)));
+    // Las fijadas (descargas) primero: no dependen de la caché.
+    let pinned = dir.map(|d| d.join(PINNED).join(file_name(&url)));
+    for f in pinned.iter().chain(&file) {
         if let Ok(bytes) = tokio::fs::read(f).await {
             if let Some(mime) = sniff(&bytes) {
                 let f = f.clone();
@@ -80,13 +84,60 @@ async fn serve(
         }
     }
 
+    let bytes = download(state, &url).await?;
+    let mime = sniff(&bytes).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+    if let Some(f) = &file {
+        persist(f, &bytes).await;
+        static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PRUNE_EVERY == PRUNE_EVERY - 1 {
+            if let Some(dir) = f.parent().map(Path::to_path_buf) {
+                tokio::task::spawn_blocking(move || prune(&dir, CACHE_LIMIT));
+            }
+        }
+    }
+    Ok((bytes, mime))
+}
+
+fn file_name(url: &str) -> String {
+    format!("{:016x}", fnv1a(url))
+}
+
+/// Deja en `dir/fijas/` exactamente las carátulas de `urls`: baja las que falten y borra el resto.
+pub async fn pin(state: &AppState, dir: &Path, urls: &[String]) {
+    let pinned = dir.join(PINNED);
+    let keep: std::collections::HashSet<String> = urls.iter().map(|u| file_name(u)).collect();
+    if let Ok(rd) = std::fs::read_dir(&pinned) {
+        for e in rd.flatten().filter(|e| !keep.contains(&*e.file_name().to_string_lossy())) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    for url in urls.iter().filter(|u| allowed(u)) {
+        let dest = pinned.join(file_name(url));
+        if dest.exists() {
+            continue;
+        }
+        let cached = tokio::fs::read(dir.join(file_name(url))).await.ok().filter(|b| sniff(b).is_some());
+        let bytes = match cached {
+            Some(b) => b,
+            None => match download(state, url).await {
+                Ok(b) => b,
+                Err(StatusCode::BAD_GATEWAY) => return, // sin conexión: la próxima vez
+                Err(_) => continue,
+            },
+        };
+        persist(&dest, &bytes).await;
+    }
+}
+
+/// Descarga una imagen con límite de concurrencia y reintentos.
+async fn download(state: &AppState, url: &str) -> Result<Vec<u8>, StatusCode> {
     let _permit = gate().acquire().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut last = StatusCode::BAD_GATEWAY;
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * 2u64.pow(attempt))).await;
         }
-        let res = match state.http.get(&url).timeout(Duration::from_secs(12)).send().await {
+        let res = match state.http.get(url).timeout(Duration::from_secs(12)).send().await {
             Ok(r) => r,
             Err(_) => continue,
         };
@@ -102,20 +153,11 @@ async fn serve(
             last = StatusCode::PAYLOAD_TOO_LARGE;
             break;
         }
-        let Some(mime) = sniff(&bytes) else {
+        if sniff(&bytes).is_none() {
             last = StatusCode::UNSUPPORTED_MEDIA_TYPE;
             break;
-        };
-        if let Some(f) = &file {
-            persist(f, &bytes).await;
-            static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            if WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PRUNE_EVERY == PRUNE_EVERY - 1 {
-                if let Some(dir) = f.parent().map(Path::to_path_buf) {
-                    tokio::task::spawn_blocking(move || prune(&dir, CACHE_LIMIT));
-                }
-            }
         }
-        return Ok((bytes.to_vec(), mime));
+        return Ok(bytes.to_vec());
     }
     Err(last)
 }

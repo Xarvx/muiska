@@ -33,6 +33,9 @@ import { setupRemote } from "./remote";
 import { setupDevices } from "./devices";
 import { setupThemes, type ThemeManager } from "./themes/manager";
 import { setupThemeUi } from "./themes/ui";
+import { clearDrop, markDrop, setupSelection, setupTouchReorder, useHandle } from "./selection";
+import { setupSession } from "./session";
+import { setupUpdates } from "./update";
 import {
   badgeSlot,
   download,
@@ -49,6 +52,16 @@ import {
 import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
 import { motionMs, onSettings, setSetting, settings, type Settings } from "./settings";
+
+// Lo inesperado queda en el registro (Ajustes → Acerca de → Copiar diagnóstico).
+let logged = 0;
+const logError = (what: unknown, where = "") => {
+  if (++logged > 50) return; // un fallo en bucle no debe llenar el registro
+  const e = what as Error | undefined;
+  void api.logError(`${errMessage(what)}${where ? ` @ ${where}` : ""}${e?.stack ? `\n${e.stack}` : ""}`).catch(() => {});
+};
+window.addEventListener("error", (e) => e.message && logError(e.error ?? e.message, `${e.filename}:${e.lineno}`));
+window.addEventListener("unhandledrejection", (e) => logError(e.reason, "promesa"));
 
 // Idioma: antes de pintar nada, para que el HTML y todo lo que se cree después salga traducido.
 setupI18n();
@@ -213,6 +226,21 @@ els.back.addEventListener("click", () => {
   showView(backTo);
 });
 
+// Panel izquierdo plegado: solo iconos y carátulas, con el nombre al pasar el ratón.
+function syncRail() {
+  const label = settings.railCompact ? "Desplegar el panel" : "Plegar el panel";
+  $("rail-fold").title = label;
+  $("rail-fold").setAttribute("aria-label", label);
+  els.nav.querySelectorAll<HTMLElement>(".nav__item").forEach((b) => {
+    if (settings.railCompact) b.title = b.querySelector("span")?.textContent ?? "";
+    else b.removeAttribute("title");
+  });
+}
+$("rail-fold").addEventListener("click", () => setSetting("railCompact", !settings.railCompact));
+onSettings((_, changed) => changed === "railCompact" && syncRail());
+onLang(syncRail);
+syncRail();
+
 // ---------- Biblioteca ----------
 let libFilter: "all" | "local" | "spotify" = "all";
 $("library-filter").addEventListener("click", (e) => {
@@ -231,6 +259,7 @@ function renderPlaylists() {
       const li = el("li", "pl");
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", String(detailKey === `pl:${p.id}`));
+      li.title = plName(p);
       li.tabIndex = 0;
 
       const img = el("img", "pl__cover");
@@ -571,16 +600,46 @@ function timeAgo(sec: number) {
 
 let profileGen = 0;
 /** Página del artista en YouTube Music si hay uno con ese nombre exacto; si no, se busca. */
-const artistIds = new Map<string, string | null>();
 async function openArtistByName(name: string) {
-  let id = artistIds.get(name);
-  if (id === undefined) {
-    toast(`Buscando a ${name}…`, "ok");
-    id = (await api.findArtist(name).catch(() => null))?.id ?? null;
-    artistIds.set(name, id);
-  }
+  if (!artistInfo[name]) toast(`Buscando a ${name}…`, "ok");
+  const id = (await lookupArtist(name).catch(() => null))?.id;
   if (id) await openCollection("artist", id);
   else searchFor(name);
+}
+
+// Fotos de los artistas del perfil: se buscan una vez y se recuerdan un mes.
+const ARTISTS_KEY = "muiska.artists";
+const ARTIST_TTL = 30 * 86400_000;
+type ArtistInfo = { id: string | null; img: string | null; at: number };
+const artistInfo: Record<string, ArtistInfo> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(ARTISTS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+})();
+async function lookupArtist(name: string): Promise<ArtistInfo> {
+  const known = artistInfo[name];
+  if (known && Date.now() - known.at < ARTIST_TTL) return known;
+  const a = await api.findArtist(name);
+  const info = { id: a?.id ?? null, img: a?.avatarUrl ?? null, at: Date.now() };
+  artistInfo[name] = info;
+  const keep = Object.entries(artistInfo).sort((x, y) => y[1].at - x[1].at).slice(0, 200);
+  localStorage.setItem(ARTISTS_KEY, JSON.stringify(Object.fromEntries(keep)));
+  return info;
+}
+async function fillArtistPhotos(names: string[], gen: number) {
+  for (const name of names) {
+    let info: ArtistInfo;
+    try {
+      info = await lookupArtist(name);
+    } catch {
+      return; // sin red: se queda la carátula
+    }
+    if (gen !== profileGen) return;
+    const c = [...$("profile-artists").children].find((n) => (n as HTMLElement).dataset.artist === name);
+    if (info.img && c) c.querySelector<HTMLImageElement>(".card__cover")!.src = coverSrc(info.img);
+  }
 }
 
 async function renderProfile() {
@@ -617,20 +676,23 @@ async function renderProfile() {
 
   $("profile-artists-block").hidden = s.topArtists.length === 0;
   $("profile-artists").replaceChildren(
-    ...s.topArtists.map((a) =>
-      card({
+    ...s.topArtists.map((a) => {
+      const c = card({
         title: a.name,
         sub: `${a.plays} ${a.plays === 1 ? "ESCUCHA" : "ESCUCHAS"}`,
-        cover: a.coverUrl,
+        cover: artistInfo[a.name]?.img ?? a.coverUrl,
         round: true,
         onOpen: () => void openArtistByName(a.name),
         menu: () => [
           { label: "Abrir artista", run: () => void openArtistByName(a.name) },
           { label: `Buscar «${a.name}»`, run: () => searchFor(a.name) },
         ],
-      }),
-    ),
+      });
+      c.dataset.artist = a.name;
+      return c;
+    }),
   );
+  void fillArtistPhotos(s.topArtists.map((a) => a.name), gen);
   $("profile-tracks-block").hidden = s.topTracks.length === 0;
   renderPlayRows($("profile-tracks"), s.topTracks, "profile:top", "Canciones del mes");
   $("profile-recent-block").hidden = s.recent.length === 0;
@@ -868,9 +930,28 @@ $("settings-home").addEventListener("click", (e) => {
   if (c) openSettingsPage(c.dataset.page!);
 });
 document.querySelectorAll(".spage__back").forEach((b) => b.addEventListener("click", () => openSettingsPage(null)));
+const updates = setupUpdates({ toast });
+$("diag-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(await api.diagnostics());
+    toast("Diagnóstico copiado", "ok");
+  } catch (err) {
+    toast(errMessage(err));
+  }
+});
+void api
+  .startupNotice()
+  .then((n) => {
+    if (n === "restored") toast("La biblioteca estaba dañada y se recuperó de la última copia.");
+    if (n === "reset") toast("La biblioteca estaba dañada y no había copias. Si tienes un respaldo, impórtalo en Ajustes.");
+  })
+  .catch(() => {});
 void import("@tauri-apps/api/app")
   .then((m) => m.getVersion())
-  .then((v) => ($("about-version").textContent = `VERSIÓN ${v}`))
+  .then((v) => {
+    $("about-version").textContent = `VERSIÓN ${v}`;
+    updates.announce(v);
+  })
   .catch(() => {});
 
 // Biblioteca: aviso descartable de dónde quedó la importación.
@@ -1232,7 +1313,7 @@ function openAddMenu(anchor: HTMLElement, rows: TrackRow[], saveAs?: string) {
   openMenu(addItems(rows, saveAs), anchor);
 }
 
-function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeIndex?: number }): MenuItem[] {
+function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeIndex?: number; select?: () => void }): MenuItem[] {
   const items: MenuItem[] = [
     { label: "Reproducir", run: o.play },
     { label: isLiked(t) ? "Quitar de «Me gusta»" : "Me gusta", hint: "L", run: () => void toggleLike(t) },
@@ -1253,6 +1334,7 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
           : { label: "Descargar", run: () => void startDownload([t]) },
     );
   }
+  if (o.select) items.push({ label: "Seleccionar", hint: isMobile() ? undefined : "Ctrl+clic", run: o.select });
   if (o.removeIndex != null) {
     items.push({ separator: true }, { label: "Quitar de la playlist", danger: true, run: () => void removeFromPlaylist(o.removeIndex!) });
   }
@@ -1831,6 +1913,7 @@ function moreButton(kind: Exclude<SearchTab, "all">): HTMLElement {
 }
 
 function renderTracks() {
+  selection.clear();
   const editable = isLocal(detailPlaylist);
   els.tracks.classList.toggle("is-editable", editable);
   els.tracks.replaceChildren(...detailTracks.map((t, i) => trackRow(t, i, editable)));
@@ -1844,7 +1927,7 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
   if (t.videoId) li.dataset.video = t.videoId;
   li.classList.toggle("is-failed", failedTracks.has(t.id));
   if (editable) {
-    li.draggable = true;
+    li.draggable = !useHandle();
     li.classList.add("is-editable");
   }
 
@@ -1888,10 +1971,17 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
   more.setAttribute("aria-label", "Más acciones");
   more.dataset.act = "more";
   acts.append(more);
+  if (editable && useHandle()) {
+    const grip = el("span", "trk__grip");
+    grip.setAttribute("aria-hidden", "true");
+    grip.append(el("i"), el("i"));
+    acts.append(grip);
+  }
   attachMenu(li, (at) =>
     trackMenu(t, at, {
       play: () => (from === "search" ? playSearch(i) : playFromSelected(i)),
       removeIndex: editable ? i : undefined,
+      select: from === "detail" ? () => selection.toggle(i) : undefined,
     }),
   );
   main.firstElementChild?.append(badgeSlot(t));
@@ -1929,13 +2019,42 @@ function playFromSelected(index: number) {
   void player.playQueue(detailTracks, index, detailCtx);
 }
 
+const selection = setupSelection({
+  list: els.tracks,
+  bar: $("selbar"),
+  rows: () => detailTracks,
+  editable: () => isLocal(detailPlaylist),
+  add: (anchor, rows) => openAddMenu(anchor, rows),
+  queue: (rows) => {
+    void player.enqueue(...rows);
+    toast(rows.length === 1 ? "1 canción en la cola" : `${rows.length} canciones en la cola`, "ok");
+  },
+  download: (rows) => void startDownload(rows),
+  remove: (indexes) => void removeManyFromPlaylist(indexes),
+});
+async function removeManyFromPlaylist(indexes: number[]) {
+  const pl = detailPlaylist;
+  if (!pl) return;
+  try {
+    // De la última a la primera: las posiciones que faltan no se mueven.
+    for (const i of [...indexes].sort((a, b) => b - a)) await api.removePlaylistTrack(pl.id, i);
+    toast(indexes.length === 1 ? "1 canción quitada" : `${indexes.length} canciones quitadas`, "ok");
+  } catch (err) {
+    toast(errMessage(err));
+  }
+  await refresh();
+  if (detailPlaylist?.id === pl.id) await reloadDetail();
+}
+
 // Un clic reproduce; los botones de la fila tienen su propia acción.
 els.tracks.addEventListener("click", (e) => {
   const t = e.target as HTMLElement;
   const li = t.closest<HTMLElement>(".trk");
   if (!li) return;
   const i = Number(li.dataset.index);
+  if (t.closest(".trk__grip")) return;
   const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
+  if ((!act || selection.active) && selection.click(i, e)) return;
   if (act === "add") return openAddMenu(t.closest("[data-act]") as HTMLElement, [detailTracks[i]]);
   if (act === "remove") return void removeFromPlaylist(i);
   playFromSelected(i);
@@ -1944,7 +2063,11 @@ els.tracks.addEventListener("keydown", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
   if (!li || !(e.target as HTMLElement).classList.contains("trk")) return;
   const i = Number(li.dataset.index);
-  if (e.key === "Enter") playFromSelected(i);
+  if (e.key === "Enter" && !selection.active) playFromSelected(i);
+  else if (e.key === "Enter" || (e.key === " " && selection.active)) {
+    e.preventDefault();
+    selection.toggle(i);
+  }
   else if (e.altKey && isLocal(detailPlaylist) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     void moveTrack(i, e.key === "ArrowDown" ? i + 1 : i - 1, true);
@@ -1959,8 +2082,8 @@ els.tracks.addEventListener("keydown", (e) => {
 
 // Reordenar arrastrando (solo playlists propias).
 let dragFrom = -1;
-const clearDrop = () =>
-  els.tracks.querySelectorAll(".drop-before, .drop-after, .is-dragging").forEach((n) => n.classList.remove("drop-before", "drop-after", "is-dragging"));
+const dropAt = (from: number, slot: number) => void moveTrack(from, slot > from ? slot - 1 : slot, false);
+setupTouchReorder({ list: els.tracks, scroller: $("stage"), move: dropAt });
 els.tracks.addEventListener("dragstart", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
   if (!li || !isLocal(detailPlaylist)) return;
@@ -1973,25 +2096,21 @@ els.tracks.addEventListener("dragover", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
   if (!li || dragFrom < 0) return;
   e.preventDefault();
-  const r = li.getBoundingClientRect();
-  const after = e.clientY > r.top + r.height / 2;
-  els.tracks.querySelectorAll(".drop-before, .drop-after").forEach((n) => n.classList.remove("drop-before", "drop-after"));
-  li.classList.add(after ? "drop-after" : "drop-before");
+  markDrop(els.tracks, li, e.clientY);
 });
 els.tracks.addEventListener("drop", (e) => {
   const li = (e.target as HTMLElement).closest<HTMLElement>(".trk");
   if (!li || dragFrom < 0) return;
   e.preventDefault();
-  const r = li.getBoundingClientRect();
-  const slot = Number(li.dataset.index) + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+  const slot = markDrop(els.tracks, li, e.clientY);
   const from = dragFrom;
   dragFrom = -1;
-  clearDrop();
-  void moveTrack(from, slot > from ? slot - 1 : slot, false);
+  clearDrop(els.tracks);
+  dropAt(from, slot);
 });
 els.tracks.addEventListener("dragend", () => {
   dragFrom = -1;
-  clearDrop();
+  clearDrop(els.tracks);
 });
 els.playAll.addEventListener("click", () => playFromSelected(0));
 $("detail-shuffle").addEventListener("click", () => {
@@ -2037,8 +2156,8 @@ player.on("trackChange", ({ track, context }) => {
   }
   els.barTitle.textContent = track?.title ?? "";
   els.barArtist.textContent = track?.artists ?? "";
-  els.barCodec.textContent = "BUSCANDO…";
-  slowHints();
+  els.barCodec.textContent = player.isLoading ? "BUSCANDO…" : "";
+  if (player.isLoading) slowHints();
   setBarCover(track?.coverUrl ?? context?.coverUrl ?? null);
   document.title = track ? `${track.title} · ${track.artists}` : "Muiska";
   $("titlebar-title").textContent = track ? `${track.title} · ${track.artists}` : "MUISKA";
@@ -2296,6 +2415,7 @@ els.vol.addEventListener("input", () => {
 
 // ---------- Atajos de escritorio ----------
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && selection.active && !document.querySelector(".menu")) return selection.clear();
   const target = e.target as HTMLElement;
   if (target.closest("input, textarea, [contenteditable]")) return;
   if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "l" && !target.closest("button")) {
@@ -2578,6 +2698,7 @@ function handleBack(): boolean {
     closeMenu();
     return true;
   }
+  if (updates.handleBack()) return true;
   if (lyricsPanel.isOpen()) {
     lyricsPanel.toggle(false);
     return true;
@@ -2588,6 +2709,10 @@ function handleBack(): boolean {
   }
   if (!els.queue.hidden) {
     toggleQueue();
+    return true;
+  }
+  if (view === "detail" && selection.active) {
+    selection.clear();
     return true;
   }
   if (view === "detail") {
@@ -2845,3 +2970,4 @@ themeMgr = setupThemes({
 });
 themeUi = setupThemeUi({ manager: themeMgr, mount: $("themes-block"), toast });
 void themeMgr.init();
+setupSession(player);

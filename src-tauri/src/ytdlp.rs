@@ -121,6 +121,12 @@ impl YtDlp {
         *self.bin.write().unwrap_or_else(|e| e.into_inner()) = bin;
     }
 
+    /// Espera a que no quede ningún yt-dlp en marcha (el instalador no puede reemplazar un
+    /// ejecutable en uso); mientras se conserve el permiso no arranca ninguno más.
+    pub async fn drain(&self, max: Duration) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        tokio::time::timeout(max, self.running.acquire_many(MAX_RUNNING as u32)).await.ok()?.ok()
+    }
+
     /// `yt-dlp --version` (p. ej. "2025.12.08").
     pub async fn version(&self) -> AppResult<String> {
         version_of(&self.binary()).await
@@ -177,7 +183,7 @@ impl YtDlp {
         let _slot = self.running.acquire().await.map_err(|e| AppError::Other(e.to_string()))?;
         let out = tokio::time::timeout(TIMEOUT, cmd.output())
             .await
-            .map_err(|_| AppError::YouTube(format!("{video_id}: yt-dlp tardó más de {}s", TIMEOUT.as_secs())))?
+            .map_err(|_| AppError::Offline("YouTube tardó demasiado en responder".into()))?
             .map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     AppError::YouTube("no se encontró yt-dlp (ejecuta `node scripts/fetch-yt-dlp.mjs`)".into())
@@ -191,6 +197,9 @@ impl YtDlp {
             let line = err.lines().rev().find(|l| l.contains("ERROR")).unwrap_or(err.trim());
             if is_gone_message(line) {
                 return Err(AppError::VideoGone(format!("{video_id}: {}", line.trim())));
+            }
+            if crate::error::looks_offline(line) {
+                return Err(AppError::Offline("no hay conexión con YouTube".into()));
             }
             return Err(AppError::YouTube(format!("{video_id}: {}", line.trim())));
         }
@@ -339,6 +348,10 @@ mod tests {
         assert!(is_gone_message("ERROR: [youtube] abc: Private video. Sign in if you've been granted access"));
         assert!(!is_gone_message("ERROR: [youtube] abc: Sign in to confirm you’re not a bot"));
         assert!(!is_gone_message("ERROR: unable to download webpage: HTTP Error 503"));
+        use crate::error::looks_offline;
+        assert!(looks_offline("ERROR: [youtube] abc: Unable to download API page: [Errno 11001] getaddrinfo failed"));
+        assert!(looks_offline("NET: Unable to resolve host \"www.youtube.com\""));
+        assert!(!looks_offline("ERROR: unable to download webpage: HTTP Error 503"));
     }
 
     use super::*;

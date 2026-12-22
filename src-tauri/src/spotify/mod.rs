@@ -51,6 +51,9 @@ pub fn http_client() -> AppResult<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(20))
+        // Un servidor que no contesta se detecta pronto, aunque una descarga larga suba el tope.
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .read_timeout(std::time::Duration::from_secs(15))
         .build()?)
 }
 

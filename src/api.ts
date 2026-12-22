@@ -111,6 +111,16 @@ export interface YtAlbum {
   year: number | null;
   coverUrl: string | null;
 }
+/** Versión nueva de Muiska publicada en GitHub. */
+export interface AppUpdate {
+  version: string;
+  current: string;
+  notes: string;
+  date: string | null;
+  size: number;
+  /** `false`: hay que bajarla a mano desde la página. */
+  canInstall: boolean;
+}
 export interface YtArtist {
   id: string;
   name: string;
@@ -238,6 +248,12 @@ export const api = {
   genres: () => invoke<Genre[]>("explore_genres"),
   genre: (id: string) => invoke<GenrePage>("explore_genre", { id }),
   radioTracks: (videoId: string) => invoke<YtTrack[]>("radio_tracks", { videoId }),
+  appUpdateCheck: () => invoke<AppUpdate | null>("app_update_check"),
+  appUpdateInstall: () => invoke<{ state: "restarting" | "prompted" | "permission" }>("app_update_install"),
+  appUpdatePage: () => invoke<void>("app_update_page"),
+  startupNotice: () => invoke<"restored" | "reset" | null>("startup_notice"),
+  diagnostics: () => invoke<string>("diagnostics"),
+  logError: (message: string) => invoke<void>("log_error", { message }),
   suggest: (query: string) => invoke<string[]>("search_suggest", { query }),
 };
 
@@ -262,6 +278,8 @@ export const LOW_CONFIDENCE = 0.75;
 
 /** Pista de YouTube Music con la forma de `TrackRow` (id negativo = no está en la base de datos). */
 let adhocId = 0;
+/** La misma pista suelta con un id libre en esta sesión. */
+export const adhocRow = (t: TrackRow): TrackRow => ({ ...t, id: --adhocId });
 export const toTrackRow = (t: YtTrack, position: number): TrackRow => ({
   id: --adhocId,
   position,

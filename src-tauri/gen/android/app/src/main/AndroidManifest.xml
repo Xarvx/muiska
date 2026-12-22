@@ -10,6 +10,9 @@
     <!-- Android 17+: sin este permiso el sistema bloquea todo el tráfico con la red local. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- Actualizarse desde la propia app: el usuario confirma en el instalador del sistema. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 

@@ -67,8 +67,10 @@ impl YtMusic {
         let q = matching::search_query(w);
         let mut candidates = match self.candidates(&q, w).await {
             Ok(c) => c,
+            // Sin conexión, yt-dlp tampoco va a poder; y en móvil no existe.
+            Err(e) if matches!(e, AppError::Offline(_)) || cfg!(mobile) => return Err(e),
             Err(e) => {
-                eprintln!("[ytm] rustypipe falló ({e}); busco con yt-dlp");
+                crate::applog!("[ytm] rustypipe falló ({e}); busco con yt-dlp");
                 let mut c = fallback.search(&q, 8).await?;
                 matching::split_uploader_title(w, &mut c);
                 c
@@ -126,6 +128,7 @@ pub(crate) fn upscale_thumbnail(url: &str) -> String {
 }
 
 pub(crate) fn yt_err(e: rustypipe::error::Error) -> AppError {
-    AppError::YouTube(e.to_string())
+    let msg = e.to_string();
+    if crate::error::looks_offline(&msg) { AppError::Offline("no hay conexión con YouTube".into()) } else { AppError::YouTube(msg) }
 }
 

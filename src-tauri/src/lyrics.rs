@@ -125,7 +125,7 @@ async fn within<F: std::future::Future<Output = Result<Option<Lyrics>, String>>>
     match tokio::time::timeout(TIMEOUT, f).await {
         Ok(Ok(l)) => l,
         Ok(Err(e)) => {
-            eprintln!("[letras] {e}");
+            crate::applog!("[letras] {e}");
             None
         }
         Err(_) => None,

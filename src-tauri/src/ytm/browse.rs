@@ -217,7 +217,7 @@ impl YtMusic {
         let mut p = q.music_playlist(id).await.map_err(yt_err)?;
         // La primera respuesta trae ~100 pistas: se piden las demás (tope 1000).
         if let Err(e) = p.tracks.extend_limit(&q, 1000).await {
-            eprintln!("[ytm] playlist {id}: solo la primera página ({e})");
+            crate::applog!("[ytm] playlist {id}: solo la primera página ({e})");
         }
         let cover = best_cover(&p.thumbnail);
         Ok(Collection {

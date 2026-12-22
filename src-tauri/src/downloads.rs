@@ -57,13 +57,13 @@ impl Jobs {
     }
 
     fn is_cancelled(&self, key: &str) -> bool {
-        self.cancelled.lock().unwrap().contains(key)
+        self.cancelled.lock().unwrap_or_else(|e| e.into_inner()).contains(key)
     }
 
     /// Cancela descargas en cola o en marcha; sin claves, todas. Devuelve cuántas.
     pub fn cancel(&self, keys: &[String]) -> usize {
-        let active = self.active.lock().unwrap();
-        let mut cancelled = self.cancelled.lock().unwrap();
+        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let mut cancelled = self.cancelled.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
         for k in active.iter().filter(|k| keys.is_empty() || keys.contains(k)) {
             if cancelled.insert(k.clone()) {
@@ -137,7 +137,7 @@ pub fn enqueue(app: &AppHandle, items: Vec<Item>) {
         }
         {
             let state = app.state::<AppState>();
-            let mut active = state.downloads.active.lock().unwrap();
+            let mut active = state.downloads.active.lock().unwrap_or_else(|e| e.into_inner());
             if !active.insert(key.clone()) {
                 continue; // ya en marcha
             }
@@ -150,12 +150,12 @@ pub fn enqueue(app: &AppHandle, items: Vec<Item>) {
                 let _permit = state.downloads.gate().acquire().await;
                 if state.downloads.is_cancelled(&key) { Err(AppError::Other(CANCELLED.into())) } else { run(&app, &state, &key, &it).await }
             };
-            state.downloads.active.lock().unwrap().remove(&key);
-            state.downloads.cancelled.lock().unwrap().remove(&key);
+            state.downloads.active.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            state.downloads.cancelled.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
             if matches!(&res, Err(AppError::Other(m)) if m == CANCELLED) {
                 let _ = app.emit("download-progress", Progress { key: &key, video_id: it.video_id.as_deref(), state: "cancelled", received: 0, total: None, error: None });
             } else if let Err(e) = res {
-                eprintln!("[descargas] {}: {e}", it.title);
+                crate::applog!("[descargas] {}: {e}", it.title);
                 let _ = app.emit(
                     "download-progress",
                     Progress { key: &key, video_id: it.video_id.as_deref(), state: "error", received: 0, total: None, error: Some(e.to_string()) },
@@ -165,7 +165,17 @@ pub fn enqueue(app: &AppHandle, items: Vec<Item>) {
     }
 }
 
+/// Descarga una pista. Si algo falla a medias (red, disco lleno…) no deja restos.
 async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResult<()> {
+    let mut part = None;
+    let res = fetch(app, state, key, it, &mut part).await;
+    if let (Err(_), Some(p)) = (&res, part) {
+        let _ = tokio::fs::remove_file(p).await;
+    }
+    res
+}
+
+async fn fetch(app: &AppHandle, state: &AppState, key: &str, it: &Item, part_out: &mut Option<PathBuf>) -> AppResult<()> {
     let dir = dir().ok_or_else(|| AppError::Other("carpeta de descargas no disponible".into()))?;
     let video_id = match (&it.video_id, it.track_id) {
         (Some(v), _) => v.clone(),
@@ -180,6 +190,7 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
     let ext = ext_for(stream.mime.as_deref());
     let file_name = format!("{video_id}.{ext}");
     let part = dir.join(format!("{file_name}.part"));
+    *part_out = Some(part.clone());
     let mut f = tokio::fs::File::create(&part).await?;
 
     let mut pos: u64 = 0;
@@ -191,8 +202,6 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
             break;
         }
         if state.downloads.is_cancelled(key) {
-            drop(f);
-            let _ = tokio::fs::remove_file(&part).await;
             return Err(AppError::Other(CANCELLED.into()));
         }
         // `fetch_chunk` ya reintenta; además, ante una racha de 403 se espera y se vuelve a probar.
@@ -203,17 +212,15 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
                     tries += 1;
                     tokio::time::sleep(std::time::Duration::from_secs(2 * tries)).await;
                 }
+                // Cambio de Wi-Fi a datos o corte corto: se espera algo más antes de rendirse.
+                Err(AppError::Offline(_)) if tries < 5 && !state.downloads.is_cancelled(key) => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(3 * tries)).await;
+                }
                 r => break r,
             }
         };
-        let chunk = match got {
-            Ok(c) => c,
-            Err(e) => {
-                drop(f);
-                let _ = tokio::fs::remove_file(&part).await;
-                return Err(e);
-            }
-        };
+        let chunk = got?;
         if chunk.body.is_empty() {
             break;
         }
@@ -235,9 +242,13 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
         }
     }
     f.flush().await?;
+    f.sync_all().await?;
     drop(f);
+    // Nunca se da por buena una descarga cortada: sonaría a medias y sin arreglo sin conexión.
+    if total.is_some_and(|t| pos < t) {
+        return Err(AppError::Offline("la descarga se cortó antes de terminar".into()));
+    }
     if pos == 0 {
-        let _ = tokio::fs::remove_file(&part).await;
         return Err(AppError::YouTube("el audio llegó vacío".into()));
     }
     tokio::fs::rename(&part, dir.join(&file_name)).await?;
@@ -259,7 +270,24 @@ async fn run(app: &AppHandle, state: &AppState, key: &str, it: &Item) -> AppResu
     .execute(&state.db)
     .await?;
     let _ = app.emit("download-progress", Progress { key, video_id: Some(&video_id), state: "done", received: pos, total: Some(pos), error: None });
+    pin_covers(app, state).await;
     Ok(())
+}
+
+/// Portada con la que la UI pinta una descarga.
+fn cover_of(d: &Download) -> String {
+    d.cover_url.clone().unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", d.video_id))
+}
+
+/// Guarda aparte (fuera de la caché, que se recorta) las carátulas de lo descargado: sin
+/// conexión también se ven. Las que ya no hacen falta se borran.
+pub async fn pin_covers(app: &AppHandle, state: &AppState) {
+    static BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = BUSY.lock().await;
+    let Ok(dir) = app.path().app_data_dir() else { return };
+    let Ok(rows) = list(&state.db).await else { return };
+    let urls: Vec<String> = rows.iter().map(cover_of).collect();
+    crate::cover_proxy::pin(state, &dir.join("covers"), &urls).await;
 }
 
 fn ext_for(mime: Option<&str>) -> &'static str {

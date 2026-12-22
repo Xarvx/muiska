@@ -468,3 +468,48 @@ pub fn theme_open_folder(app: tauri::AppHandle) -> AppResult<String> {
     let _ = std::process::Command::new("open").arg(&dir).spawn();
     Ok(dir.to_string_lossy().into_owned())
 }
+
+// ---------- Actualizaciones y diagnóstico ----------
+
+/// Versión más nueva publicada en GitHub, si la hay.
+#[tauri::command]
+pub async fn app_update_check(app: tauri::AppHandle) -> AppResult<Option<crate::app_update::Update>> {
+    crate::app_update::check(&app).await
+}
+
+/// Descarga e instala la versión encontrada (progreso: evento `app-update-progress`).
+#[tauri::command]
+pub async fn app_update_install(app: tauri::AppHandle) -> AppResult<crate::app_update::Started> {
+    crate::app_update::install(&app).await
+}
+
+#[tauri::command]
+pub async fn app_update_page() -> AppResult<()> {
+    crate::app_update::open_page().await
+}
+
+/// `restored` / `reset` si la biblioteca estaba dañada al arrancar (se cuenta una vez).
+#[tauri::command]
+pub fn startup_notice(state: State<'_, AppState>) -> Option<String> {
+    state.notice.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Versión, sistema y últimas líneas del registro, sin datos personales, para copiar.
+#[tauri::command]
+pub async fn diagnostics(app: tauri::AppHandle, state: State<'_, AppState>) -> AppResult<String> {
+    let ytdlp = state.ytdlp.version().await.unwrap_or_else(|_| "—".into());
+    Ok(format!(
+        "Muiska {} · {} {} · yt-dlp {ytdlp}\n\n{}",
+        app.package_info().version,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        crate::applog::tail(200)
+    ))
+}
+
+/// Error inesperado de la interfaz: al registro.
+#[tauri::command]
+pub fn log_error(message: String) {
+    let m: String = message.chars().take(1000).collect();
+    crate::applog!("[ui] {m}");
+}

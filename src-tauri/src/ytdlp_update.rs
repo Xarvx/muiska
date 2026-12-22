@@ -178,7 +178,7 @@ pub async fn update(http: &reqwest::Client, ytdlp: &YtDlp, force: bool) -> AppRe
     std::fs::rename(&pointer, root.join("current"))?;
     ytdlp.set_binary(dest.join(EXE));
     mark()?;
-    eprintln!("[yt-dlp] actualizado {} → {latest}", previous.as_deref().unwrap_or("?"));
+    crate::applog!("[yt-dlp] actualizado {} → {latest}", previous.as_deref().unwrap_or("?"));
     Ok(Some(Outcome { previous, latest, updated: true }))
 }
 

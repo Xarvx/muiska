@@ -35,7 +35,7 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, r
         let res = match serve(&state, &req).await {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[audio] {} → {e}", req.uri());
+                crate::applog!("[audio] {} → {e}", req.uri());
                 error_response(&e)
             }
         };
@@ -93,52 +93,78 @@ fn check_id(video_id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Petición de `start..=end` con las cabeceras que espera el cliente que firmó la URL.
+fn request(state: &AppState, stream: &db::CachedStream, start: u64, end: u64) -> reqwest::RequestBuilder {
+    let mut r = state.http.get(&stream.url);
+    let extra: std::collections::BTreeMap<String, String> =
+        stream.headers.as_deref().and_then(|h| serde_json::from_str(h).ok()).unwrap_or_default();
+    for (k, v) in &extra {
+        r = r.header(k.as_str(), v.as_str());
+    }
+    if let (Some(ua), false) = (&stream.user_agent, extra.contains_key("User-Agent")) {
+        r = r.header(header::USER_AGENT, ua);
+    }
+    if stream.url.contains("&c=WEB") && !extra.contains_key("Origin") {
+        r = r.header(header::ORIGIN, "https://www.youtube.com").header(header::REFERER, "https://www.youtube.com/");
+    }
+    r.header(header::RANGE, format!("bytes={start}-{end}"))
+}
+
+/// ¿YouTube dio una URL recortada? En algunos videos, una de cada cinco solo sirve los primeros
+/// 256 KB y responde 403 a todo lo demás durante toda su vida. Pedir el último KB lo delata
+/// antes de guardarla. Si no se puede saber (sin tamaño, sin red), se da por buena.
+pub(crate) async fn is_truncated(state: &AppState, stream: &db::CachedStream) -> bool {
+    let len = stream.content_length.filter(|n| *n > 0).or_else(|| {
+        stream.url.split(['?', '&']).find_map(|kv| kv.strip_prefix("clen=")).and_then(|v| v.parse().ok())
+    });
+    let Some(len) = len.filter(|n| *n > FIRST_CHUNK as i64) else { return false };
+    let len = len as u64;
+    match request(state, stream, len - 1024, len - 1).timeout(std::time::Duration::from_secs(8)).send().await {
+        Ok(r) => r.status() == StatusCode::FORBIDDEN,
+        Err(_) => false,
+    }
+}
+
 /// Pide `start..=end` a googlevideo con reintentos. Un 403 suelto se reintenta tal cual
 /// (a veces responde otro servidor de la CDN); solo el segundo 403 seguido re-resuelve la URL.
 pub(crate) async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, end: u64) -> AppResult<Chunk> {
     let (mut stream, _) = media::ensure_stream(state, video_id, false).await?;
     let mut last_err = String::new();
     let mut soft_retry_used = false;
+    let mut offline = false;
     for attempt in 0..MAX_ATTEMPTS {
         let end = match stream.content_length {
             Some(len) if len > 0 => end.min(len as u64 - 1),
             _ => end,
         };
 
-        let mut upstream = state.http.get(&stream.url);
-        let extra: std::collections::BTreeMap<String, String> =
-            stream.headers.as_deref().and_then(|h| serde_json::from_str(h).ok()).unwrap_or_default();
-        for (k, v) in &extra {
-            upstream = upstream.header(k.as_str(), v.as_str());
-        }
-        if let (Some(ua), false) = (&stream.user_agent, extra.contains_key("User-Agent")) {
-            upstream = upstream.header(header::USER_AGENT, ua);
-        }
-        if stream.url.contains("&c=WEB") && !extra.contains_key("Origin") {
-            upstream = upstream.header(header::ORIGIN, "https://www.youtube.com").header(header::REFERER, "https://www.youtube.com/");
-        }
-        upstream = upstream.header(header::RANGE, format!("bytes={start}-{end}"));
+        // El tope por defecto (20 s) cortaba trozos enteros con conexiones lentas; una conexión
+        // muerta la detecta el tope de lectura del cliente.
+        let upstream = request(state, &stream, start, end).timeout(std::time::Duration::from_secs(90));
         let res = match upstream.send().await {
             Ok(r) => r,
             Err(e) => {
                 // Corte de red puntual: reintenta el mismo trozo con la misma URL.
+                offline = true;
+                let e = AppError::from(e);
                 last_err = e.to_string();
-                eprintln!("[audio] {video_id}: fallo de red ({e}), reintento {}", attempt + 1);
+                crate::applog!("[audio] {video_id}: {e}, reintento {}", attempt + 1);
                 tokio::time::sleep(backoff(attempt)).await;
                 continue;
             }
         };
+        offline = false;
         let status = res.status();
 
         if status == StatusCode::FORBIDDEN || status == StatusCode::GONE || status == StatusCode::NOT_FOUND {
             last_err = format!("googlevideo respondió {status}");
             if !soft_retry_used && status == StatusCode::FORBIDDEN {
                 soft_retry_used = true;
-                eprintln!("[audio] {video_id}: 403 suelto, reintento inmediato");
+                crate::applog!("[audio] {video_id}: 403 suelto, reintento inmediato");
                 tokio::time::sleep(std::time::Duration::from_millis(150)).await;
                 continue;
             }
-            eprintln!("[audio] {video_id}: googlevideo {status}, re-resolviendo");
+            crate::applog!("[audio] {video_id}: googlevideo {status}, re-resolviendo");
             db::invalidate_stream(&state.db, video_id).await?;
             stream = media::ensure_stream(state, video_id, true).await?.0;
             continue;
@@ -160,8 +186,10 @@ pub(crate) async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, en
             Ok(b) => b.to_vec(),
             Err(e) => {
                 // Se cortó a mitad del trozo: se vuelve a pedir completo.
+                offline = true;
+                let e = AppError::from(e);
                 last_err = e.to_string();
-                eprintln!("[audio] {video_id}: trozo incompleto ({e}), reintento {}", attempt + 1);
+                crate::applog!("[audio] {video_id}: trozo incompleto ({e}), reintento {}", attempt + 1);
                 tokio::time::sleep(backoff(attempt)).await;
                 continue;
             }
@@ -175,6 +203,9 @@ pub(crate) async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, en
             .and_then(|t| t.parse::<i64>().ok())
             .or(stream.content_length);
         return Ok(Chunk { body, content_range, mime, start, total });
+    }
+    if offline {
+        return Err(AppError::Offline("se cortó la conexión con YouTube".into()));
     }
     Err(AppError::YouTube(format!("googlevideo no respondió tras {MAX_ATTEMPTS} intentos ({last_err})")))
 }

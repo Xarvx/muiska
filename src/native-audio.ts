@@ -39,7 +39,7 @@ interface StateEvent {
 }
 type NativeEvent =
   | StateEvent
-  | { type: "error"; http: number; message: string }
+  | { type: "error"; http: number; offline?: boolean; message: string }
   | { type: "remote"; action: "next" | "prev" }
   | { type: "advanced"; token: string };
 
@@ -49,6 +49,8 @@ export class NativeAudio extends EventTarget implements AudioLike {
   preload = "auto";
   /** Código HTTP del último fallo (403 = URL caducada/revocada). */
   lastHttp = 0;
+  /** El último fallo fue por falta de conexión. */
+  offline = false;
   error: { code: number } | null = null;
   /** «Siguiente»/«anterior» desde la notificación o los auriculares. */
   onRemote: ((action: "next" | "prev") => void) | null = null;
@@ -89,6 +91,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
     }
     if (e.type === "error") {
       this.lastHttp = e.http;
+      this.offline = Boolean(e.offline);
       // 2 = red (incluye 403 de googlevideo), 4 = formato/fuente.
       this.error = { code: e.http ? 2 : 4 };
       this.playing = false;
@@ -127,6 +130,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
     this.url = url;
     this.error = null;
     this.lastHttp = 0;
+    this.offline = false;
     this.pos = 0;
     this.dur = NaN;
     this.ended = false;

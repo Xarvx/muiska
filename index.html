@@ -31,6 +31,7 @@
         <header class="rail__head">
           <span class="brand"><img class="brand__mark" src="/icon.png" alt="" width="26" height="26" draggable="false" /><span class="wordmark">muiska</span></span>
           <span class="meta" id="lib-count">0 PL</span>
+          <button type="button" class="icon-btn rail__fold" id="rail-fold" aria-label="Plegar el panel" title="Plegar el panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
           <button type="button" class="ctl ctl--stroke head-gear" id="head-settings" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
         </header>
 
@@ -427,6 +428,18 @@
                 <p class="meta" id="about-version"></p>
               </div>
             </div>
+            <div class="setting">
+              <div class="setting__text">
+                <div class="setting__label">Buscar actualizaciones automáticamente</div>
+                <p class="setting__hint">Avisa cuando hay una versión nueva. Solo consulta la página pública de Muiska en GitHub y nunca instala nada sin que lo pidas.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Buscar actualizaciones automáticamente" data-setting="updates"></button>
+            </div>
+            <div class="profile__actions">
+              <button type="button" class="btn-ghost" id="update-check">Buscar actualizaciones</button>
+              <button type="button" class="btn-ghost" id="diag-copy">Copiar diagnóstico</button>
+            </div>
+            <p class="meta" id="update-status" role="status" aria-live="polite"></p>
             <p class="setting__hint">Código abierto (GPL-3.0). Sin cuentas, sin telemetría y sin claves de pago: el catálogo viene de enlaces públicos y el audio de YouTube Music.</p>
             </div>
           </div>
@@ -458,6 +471,17 @@
             </div>
           </header>
           <ol class="tracks" id="tracks"></ol>
+          <div class="selbar" id="selbar" role="toolbar" aria-label="Pistas seleccionadas" hidden>
+            <button type="button" class="icon-btn" data-sel="close" aria-label="Terminar selección"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 7.1 16.9 5.7 12 10.6 7.1 5.7 5.7 7.1l4.9 4.9-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></svg></button>
+            <span class="meta selbar__n" data-sel="count" aria-live="polite"></span>
+            <button type="button" class="btn-ghost btn-ghost--text" data-sel="all">Todas</button>
+            <span class="selbar__acts">
+              <button type="button" class="btn-ghost" data-sel="add">＋ Playlist</button>
+              <button type="button" class="btn-ghost" data-sel="queue">A la cola</button>
+              <button type="button" class="btn-ghost" data-sel="download">↓ Descargar</button>
+              <button type="button" class="btn-ghost btn-ghost--danger" data-sel="remove">Quitar</button>
+            </span>
+          </div>
           <div class="block" id="detail-albums-block" hidden>
             <h2 class="block__title meta">Álbumes</h2>
             <div class="cards" id="detail-albums"></div>

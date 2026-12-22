@@ -41,6 +41,8 @@ pub async fn call<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, ar
     call_raw(cmd, args).await.map_err(|e| match e {
         // `YtResolver.kt` marca con «GONE:» los videos que NewPipe da por no disponibles.
         AppError::Other(m) if m.contains("GONE:") => AppError::VideoGone(m.replace("nativo: ", "").replace("GONE:", "").trim().to_owned()),
+        // Y con «NET:» los fallos de conexión, que no son culpa de la pista.
+        AppError::Other(m) if m.contains("NET:") => AppError::Offline("no hay conexión con YouTube".into()),
         e => e,
     })
 }
