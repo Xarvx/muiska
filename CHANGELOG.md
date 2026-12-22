@@ -2,7 +2,7 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
-## Sin publicar
+## 0.3.1 — 21 de diciembre de 2026
 
 ### Fallos corregidos
 
