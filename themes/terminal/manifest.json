@@ -1,7 +1,7 @@
 {
   "id": "terminal",
   "name": "Terminal",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "KXTudios",
   "description": "Muiska entero como una consola de fósforo: biblioteca, búsqueda, cola y letra, con teclado y línea de comandos.",
   "api": 1,

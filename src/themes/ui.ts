@@ -149,7 +149,6 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     );
     const desc = el("p", "tcard__desc", info ? (themeText(m, m?.description ?? "") || info.error || "") : "La interfaz de siempre, con el acento de la carátula.");
     const foot = el("div", "tcard__foot");
-    if (activeId === id) foot.append(el("span", "tcard__badge meta", "EN USO"));
     if (m?.settings?.length) foot.append(button("Opciones", "btn-ghost btn-ghost--sm", () => openOptions(info!)));
     if (info) {
       const more = button("", "icon-btn tcard__more");
@@ -159,6 +158,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
       foot.append(more);
     }
     c.append(pick, thumb(info), name, meta, desc, foot);
+    if (activeId === id) c.append(el("span", "tcard__badge meta", "EN USO"));
     return c;
   }
 
@@ -212,7 +212,13 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const text = el("div", "setting__text");
     text.append(
       el("div", "setting__label", "Temas"),
-      el("p", "setting__hint", "Cambian el aspecto de Muiska o crean pantallas nuevas con HTML, CSS y JavaScript. Ctrl+Shift+Retroceso vuelve siempre al tema base."),
+      el(
+        "p",
+        "setting__hint",
+        IS_ANDROID
+          ? "Cambian el aspecto de Muiska o crean pantallas nuevas con HTML, CSS y JavaScript. Si un tema falla, el botón «Muiska» vuelve a la interfaz normal."
+          : "Cambian el aspecto de Muiska o crean pantallas nuevas con HTML, CSS y JavaScript. Ctrl+Shift+Retroceso vuelve siempre al tema base.",
+      ),
     );
     head.append(text);
     const actions = el("div", "themes__actions");

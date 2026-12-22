@@ -371,7 +371,9 @@ export class ThemeHost {
 
   private context() {
     const c = this.player.queueContext;
-    return c ? { name: c.name, cover: c.coverUrl ? coverSrc(c.coverUrl) : null } : null;
+    // Los orígenes propios («Para ti», «Cola»…) se guardan en español; el reproductor base los
+    // traduce al pintarlos y el tema debe recibirlos igual.
+    return c ? { name: tr(c.name), cover: c.coverUrl ? coverSrc(c.coverUrl) : null } : null;
   }
 
   private themeInfo() {
@@ -472,7 +474,7 @@ export class ThemeHost {
     this.offs.push(() => window.removeEventListener("resize", onResize));
     this.offs.push(
       onLang((locale) => {
-        if (!this.destroyed) this.patch({ locale }, [["localeChange", { locale }]]);
+        if (!this.destroyed) this.patch({ locale, context: this.context() }, [["localeChange", { locale }]]);
       }),
       // Ajustes → Apariencia → Animaciones: los temas también deberían respetarlo.
       onSettings((s, changed) => {

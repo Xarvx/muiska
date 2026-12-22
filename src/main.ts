@@ -679,6 +679,9 @@ onLang((l) => {
   genresLoaded = false;
   $("explore-genres").replaceChildren();
   void renderFeed();
+  // Los nombres que se pintan desde código («♥ Me gusta») no los traduce el DOM: se repintan.
+  renderPlaylists();
+  renderQuick();
 });
 async function renderGenres() {
   if (genresLoaded) return;

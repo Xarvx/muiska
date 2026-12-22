@@ -126,3 +126,5 @@ html[data-setting-cinta="false"] .ticker { display: none; }
 @media (prefers-reduced-motion: reduce) { .ticker__run { animation: none; padding-left: 0; } }
 /* Ajustes → Animaciones «Sutiles» o «Ninguna» (data-motion lo pone MuiskaAPI). */
 html[data-motion="subtle"] .ticker__run, html[data-motion="off"] .ticker__run { animation: none; padding-left: 0; }
+/* Android: un bucle CSS infinito hace que el WebView componga a 120 Hz (casi un núcleo). */
+html[data-platform="android"] .ticker__run { animation: none; padding-left: 0; }

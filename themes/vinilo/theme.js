@@ -45,11 +45,21 @@ function paintTech() {
   $("tech").textContent = s && s.codec ? `${s.codec}${s.bitrate ? " · " + Math.round(s.bitrate) + " KBPS" : ""}` : "";
 }
 
+// El brazo avanza ~20° en toda la canción: se mueve a saltos de 0,2° (casi invisibles) y sin
+// transición. Con una transición de 700 ms y avisos cada 250 ms nunca dejaba de animarse, y el
+// WebView dibujaba a 120 fps todo el rato (en Android, casi un núcleo entero).
+const ARM_STEP = 0.2;
+let armShown = NaN;
 function paintArm() {
   const { currentTrack, progress, duration } = api.state;
   const k = duration > 0 ? Math.min(1, progress / duration) : 0;
-  const angle = currentTrack ? ARM_START + (ARM_END - ARM_START) * k : ARM_REST;
-  $("arm").style.setProperty("--arm", angle.toFixed(2) + "deg");
+  const raw = currentTrack ? ARM_START + (ARM_END - ARM_START) * k : ARM_REST;
+  const angle = Math.round(raw / ARM_STEP) * ARM_STEP;
+  if (angle === armShown) return;
+  // Solo los saltos grandes (otra canción, adelantar, pausa al inicio) se ven girar.
+  $("arm").classList.toggle("is-swinging", !(Math.abs(angle - armShown) < 2));
+  armShown = angle;
+  $("arm").style.setProperty("--arm", angle.toFixed(1) + "deg");
 }
 
 function paintTime() {
@@ -131,8 +141,38 @@ $("groove").addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- Giro en Android (ver style.css) ----------
+const SPIN_FPS = 30;
+let spinTimer = 0;
+let spinAngle = 0;
+let spinLast = 0;
+function spinTurnMs() {
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--spin")) * 1000 || 1800;
+}
+function syncSpin() {
+  const s = api.state;
+  const on =
+    s.platform === "android" && s.isPlaying && s.visible !== false && (s.motion || "full") === "full" &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (on === !!spinTimer) return;
+  if (!on) {
+    clearInterval(spinTimer);
+    spinTimer = 0;
+    return;
+  }
+  const label = $("label");
+  spinLast = performance.now();
+  spinTimer = setInterval(() => {
+    const now = performance.now();
+    spinAngle = (spinAngle + ((now - spinLast) / spinTurnMs()) * 360) % 360;
+    spinLast = now;
+    label.style.setProperty("--rot", spinAngle.toFixed(1) + "deg");
+  }, 1000 / SPIN_FPS);
+}
+
 // ---------- Eventos ----------
 api.ready(() => {
+  syncSpin();
   paintTrack();
   paintTime();
   setLyrics();
@@ -148,4 +188,7 @@ api.on("settingsChange", () => {
   paintTrack();
   setLyrics();
 });
+api.on("playStateChange", syncSpin);
+api.on("motionChange", syncSpin);
+api.on("visibilityChange", syncSpin);
 api.on("modeChange", ({ shuffle }) => $("shuffle").setAttribute("aria-pressed", String(shuffle)));

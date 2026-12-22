@@ -2,6 +2,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { errMessage } from "./api";
+import { t } from "./i18n";
 import type { MenuAnchor, MenuItem } from "./menu";
 import { lan, type LanDevice, type LanStatus } from "./remote";
 
@@ -75,7 +76,8 @@ export function setupDevices(o: {
     const nameTxt = el("div", "setting__text");
     nameTxt.append(el("div", "setting__label", "Nombre de este dispositivo"), el("p", "meta", s.enabled && s.port ? `${s.ips.join(" · ") || "SIN IP"} · PUERTO ${s.port}` : "NO VISIBLE"));
     const name = el("input", "dev__name");
-    name.value = s.name;
+    // El nombre por defecto del teléfono se guarda en español; se muestra en el idioma de la app.
+    name.value = s.name === "Teléfono Android" ? t(s.name) : s.name;
     name.maxLength = 40;
     name.setAttribute("aria-label", "Nombre de este dispositivo");
     name.addEventListener("change", () => void lan.setName(name.value).then((st) => (status = st)).catch(fail));

@@ -2,6 +2,24 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## Sin publicar
+
+### Fallos corregidos
+
+- **El tema Vinilo gastaba casi un núcleo entero en Android con el reproductor abierto.** El
+  brazo del tocadiscos nunca terminaba de animarse y el WebView dibujaba a 120 fps todo el rato.
+  Ahora el brazo avanza a saltos casi invisibles (~20 % con «Sutiles», antes ~81 %). En Android el
+  disco gira a 30 fps desde JS en vez de con una animación CSS infinita (~48 %, antes ~104 %).
+- **Cartel y Terminal en Android:** el ticker y el parpadeo se quedan quietos, como con
+  «Sutiles», porque un bucle CSS infinito tiene el mismo coste.
+- **Inglés:** «♥ Me gusta» seguía en español al cambiar de idioma; «N ESCUCHAS» del Perfil, el
+  nombre por defecto «Teléfono Android» y el origen de la cola («Para ti») que reciben los temas
+  no se traducían.
+- **Móvil:** el texto de Temas mencionaba Ctrl+Shift+Retroceso; ahora explica el botón
+  «Muiska». El botón de Importar mostraba un «↵» diminuto. En la tarjeta del tema activo,
+  «EN USO» desbordaba la tarjeta, y la barra «¿Mantener el tema?» partía su texto en cuatro
+  líneas.
+
 ## 0.3.1 — 21 de diciembre de 2026
 
 ### Fallos corregidos

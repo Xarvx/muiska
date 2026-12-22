@@ -1,7 +1,7 @@
 {
   "id": "vinilo",
   "name": "Vinilo",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "KXTudios",
   "description": "Un tocadiscos de verdad: el disco gira con la canción, la carátula es la etiqueta y el brazo avanza con el progreso.",
   "api": 1,

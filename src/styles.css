@@ -167,6 +167,8 @@ svg { display: block; fill: currentColor; }
   cursor: pointer;
   transition: filter var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
 }
+.import button { display: grid; place-items: center; }
+.import button svg { width: 18px; height: 18px; fill: currentColor; }
 .import button:hover { filter: brightness(1.08); }
 .import button:active { transform: translateY(1px); }
 .import button:disabled { filter: grayscale(1) brightness(0.6); cursor: progress; }
@@ -745,6 +747,7 @@ html.is-maximized .wc .i-restore { display: block; }
 /* ---------- Perfil: respaldo ---------- */
 .profile__note { max-width: 52ch; margin-bottom: 14px; color: var(--text-secondary); }
 .profile__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.spage .profile__actions { margin-top: 14px; }
 #backup-status { min-height: 14px; text-transform: none; }
 #backup-status[data-tone="ok"] { color: var(--accent); }
 #backup-status[data-tone="error"] { color: var(--danger); }

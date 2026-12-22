@@ -105,9 +105,9 @@ html[data-playing="true"] .record { animation-play-state: running; }
 .arm {
   position: absolute; right: 8%; top: 9%; width: 13%; aspect-ratio: 1;
   transform-origin: 50% 50%; transform: rotate(var(--arm, -8deg));
-  transition: transform 700ms var(--ease);
   filter: drop-shadow(6px 10px 8px rgb(0 0 0 / 0.5));
 }
+.arm.is-swinging { transition: transform 700ms var(--ease); }
 html[data-playing="false"] .arm { filter: drop-shadow(10px 16px 10px rgb(0 0 0 / 0.4)); }
 .arm__base { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, #cfcac2 0 28%, #3b3c42 30% 62%, #26272c 64%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2); }
 .arm__tube {
@@ -198,3 +198,8 @@ html[data-playing="true"] .i-pause { display: block; }
 }
 html[data-motion="subtle"] .record, html[data-motion="subtle"] .sheen,
 html[data-motion="off"] .record, html[data-motion="off"] .sheen { animation: none; }
+/* Android: el WebView compone cada fotograma en el proceso de la app y un giro CSS infinito
+   cuesta casi un núcleo a 120 Hz. Allí theme.js gira a 30 fps solo la etiqueta (los surcos son
+   simétricos y el brillo no se mueve), en su propia capa para no volver a pintar el disco. */
+html[data-platform="android"] .record, html[data-platform="android"] .sheen { animation: none; }
+html[data-platform="android"] .label { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)); will-change: transform; }

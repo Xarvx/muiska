@@ -317,6 +317,8 @@ export function setupThemes(deps: ManagerDeps) {
         "display:flex!important",
         "align-items:center!important",
         "gap:10px!important",
+        // Con left:50% el ancho automático no pasa de media pantalla: en el móvil partía el texto.
+        "width:max-content!important",
         "max-width:calc(100vw - 24px)!important",
         "padding:10px 10px 10px 16px!important",
         "border-radius:16px!important",

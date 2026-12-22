@@ -104,3 +104,5 @@ html[data-setting-scanlines="false"] .crt::after { display: none; }
 @media (prefers-reduced-motion: reduce) { .crt::after { animation: none; } }
 /* Ajustes → Animaciones «Sutiles» o «Ninguna» (data-motion lo pone MuiskaAPI). */
 html[data-motion="subtle"] .crt::after, html[data-motion="off"] .crt::after { animation: none; }
+/* Android: un bucle CSS infinito hace que el WebView componga a 120 Hz (casi un núcleo). */
+html[data-platform="android"] .crt::after { animation: none; }
