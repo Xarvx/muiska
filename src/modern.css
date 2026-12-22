@@ -317,6 +317,7 @@ html[data-scheme="light"] .genre { background: color-mix(in srgb, var(--g) 30%, 
   .spage__head { padding: 12px 8px 4px; }
   .hint { margin: 0 16px 12px; }
   .chips--filter { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding-inline: 16px; scrollbar-width: none; }
+  .chips--filter::-webkit-scrollbar { display: none; }
   .chips--filter .chip { flex: none; }
 }
 
@@ -568,6 +569,7 @@ html[data-scheme="light"] .fs__bg { filter: blur(80px) saturate(1.2) brightness(
 .tcard__pick { position: absolute; inset: 0; border: 0; background: none; border-radius: inherit; cursor: pointer; }
 .tcard__pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tcard__thumb {
+  pointer-events: none;   /* va encima de .tcard__pick: el toque es para el botón */
   position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; margin-bottom: 6px;
   background: var(--tb, var(--surface-2));
 }

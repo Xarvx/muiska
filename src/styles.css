@@ -617,13 +617,13 @@ html.is-maximized .wc .i-restore { display: block; }
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: var(--line);
-  border: 4px solid var(--bg-primary);   /* afina el pulgar a 4 px sin barra de fondo */
+  background-color: var(--line);
+  border: 4px solid transparent;   /* afina el pulgar a 4 px, sea cual sea el fondo del tema */
+  background-clip: padding-box;
   border-radius: 0;
   min-height: 40px;
 }
-.rail ::-webkit-scrollbar-thumb, .rail::-webkit-scrollbar-thumb { border-color: var(--surface-1); }
-::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---------- Botones secundarios ---------- */
