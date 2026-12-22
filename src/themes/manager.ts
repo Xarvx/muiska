@@ -1,24 +1,29 @@
 // Gestor de temas: cuál está activo, sus opciones, el CSS que retoca la interfaz normal y el
 // «escenario» donde vive el iframe de los temas HTML.
 //
-//   · css    → solo <style> sobre la interfaz normal (tokens + styles.css del tema).
-//   · player → el tema sustituye la pantalla «Reproduciendo» / pantalla completa.
-//   · app    → el tema es la interfaz; la normal queda a un toque («Muiska» arriba).
+//   · css    → viste TODA la interfaz: tokens, CSS con sus fuentes e imágenes, iconos y opciones.
+//   · player → lo anterior y, además, su propia pantalla «Reproduciendo» / pantalla completa.
+//   · app    → el tema es la interfaz; lo que delega en Muiska (openNative) sale con su piel.
 //
 // Red de seguridad: al activar un tema desde Ajustes aparece una barra «¿Mantener?» que lo
 // revierte sola si no se confirma, y Ctrl+Shift+Retroceso vuelve siempre al tema base.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { IS_ANDROID } from "../native-audio";
+import { IS_ANDROID, native } from "../native-audio";
 import { cleanSettings, themeText, themesApi, type Manifest, type ThemeInfo } from "./api";
 import { t } from "../i18n";
 import { ThemeHost, type HostDeps, type KeyMsg } from "./host";
+import { applySkin, setLiveTokens, skinSettings, trackState } from "./skin";
 
 const ACTIVE_KEY = "muiska.theme.active";
 const settingsKey = (id: string) => `muiska.theme.settings.${id}`;
-const CONFIRM_SECONDS = 15;
+/** Temas ya aceptados («¿Mantener?»): no se vuelve a preguntar por ellos. */
+const KEPT_KEY = "muiska.theme.kept";
+const CONFIRM_SECONDS = 20;
+/** Salida de emergencia en el móvil: «Atrás» tantas veces seguidas. */
+const PANIC_BACKS = 4;
 
-export interface ManagerDeps extends Omit<HostDeps, "close" | "openNative" | "key" | "toggleFullscreen" | "setFullscreen" | "isFullscreen"> {
+export interface ManagerDeps extends Omit<HostDeps, "close" | "openNative" | "key" | "setTokens" | "leave" | "toggleFullscreen" | "setFullscreen" | "isFullscreen"> {
   /** Mostrar una sección de la interfaz normal. */
   openNative(section: string): void;
   /** Atajos de la app para las teclas que el tema no usó. */
@@ -35,6 +40,10 @@ export function setupThemes(deps: ManagerDeps) {
   /** Tema app: la interfaz normal está a la vista encima del tema. */
   let nativeShown = false;
   let wentFullscreen = false;
+  /** Sección de Muiska que abrió el tema: «Atrás» desde ella vuelve al tema. */
+  let nativeSection = "home";
+  let backs: number[] = [];
+  trackState(deps.player);
   const listeners = new Set<Listener>();
   const changed = () => listeners.forEach((f) => f());
 
@@ -101,37 +110,6 @@ export function setupThemes(deps: ManagerDeps) {
     stage.dataset.kind = kind ?? "";
   }
 
-  // ---------- CSS sobre la interfaz normal ----------
-  const styleEl = document.createElement("style");
-  styleEl.id = "muiska-theme-css";
-  document.head.append(styleEl);
-
-  async function applyNativeCss(info: ThemeInfo | null) {
-    const m = info?.manifest;
-    if (!m) {
-      styleEl.textContent = "";
-      return;
-    }
-    let css = "";
-    for (const scheme of ["dark", "light"] as const) {
-      const map = m.tokens?.[scheme];
-      if (!map) continue;
-      // !important: los tokens del tema ganan al acento que la app escribe en línea.
-      const body = Object.entries(map)
-        .map(([k, v]) => `${k}: ${v} !important;`)
-        .join(" ");
-      css += `html[data-scheme="${scheme}"] { ${body} }\n`;
-    }
-    if (m.styles) {
-      try {
-        css += `\n/* ${m.id}/${m.styles} */\n` + (await themesApi.read(info.id, m.styles));
-      } catch (e) {
-        console.warn("[temas] no se pudo leer el CSS", e);
-      }
-    }
-    styleEl.textContent = css;
-  }
-
   // ---------- Opciones de cada tema ----------
   function settingsOf(m: Manifest): Record<string, unknown> {
     let saved: Record<string, unknown> = {};
@@ -148,13 +126,19 @@ export function setupThemes(deps: ManagerDeps) {
     if (!info?.manifest) return;
     const next = cleanSettings(info.manifest.settings, { ...settingsOf(info.manifest), [key]: value });
     localStorage.setItem(settingsKey(id), JSON.stringify(next));
-    if (active?.id === id) host?.setSettings(next);
+    if (active?.id === id) {
+      host?.setSettings(next);
+      skinSettings(info.manifest, next);
+    }
   }
 
   function resetSettings(id: string) {
     localStorage.removeItem(settingsKey(id));
     const info = themes.find((t) => t.id === id);
-    if (active?.id === id && info?.manifest) host?.setSettings(settingsOf(info.manifest));
+    if (active?.id === id && info?.manifest) {
+      host?.setSettings(settingsOf(info.manifest));
+      skinSettings(info.manifest, settingsOf(info.manifest));
+    }
   }
 
   // ---------- Anfitrión ----------
@@ -174,6 +158,11 @@ export function setupThemes(deps: ManagerDeps) {
     },
     isFullscreen: () => (IS_ANDROID ? Promise.resolve(false) : getCurrentWindow().isFullscreen()),
     key: (k) => onKey(k),
+    setTokens: setLiveTokens,
+    leave: () => {
+      if (IS_ANDROID) void native("leave").catch(() => {});
+      else if (!pill.hidden) showNative("home");
+    },
   };
 
   function mountHost(info: ThemeInfo) {
@@ -190,7 +179,7 @@ export function setupThemes(deps: ManagerDeps) {
     host = null;
     active = info?.manifest ? info : null;
     nativeShown = false;
-    await applyNativeCss(active);
+    await applySkin(active?.id ?? null, active?.manifest ?? null, active?.manifest ? settingsOf(active.manifest) : {});
     layoutStage();
     if (active) mountHost(active);
     const kind = active?.manifest?.kind;
@@ -199,12 +188,20 @@ export function setupThemes(deps: ManagerDeps) {
     showPill(kind === "app");
     if (kind === "app") {
       pillStyle("top");
+      syncPill();
       pill.textContent = "Muiska";
       pill.title = "Ver la interfaz normal";
       dimPill();
     }
     document.documentElement.dataset.themeKind = kind ?? "none";
     changed();
+  }
+
+  /** Un tema app aceptado puede prescindir del botón «Muiska» (`exitButton: "hidden"`). */
+  function syncPill() {
+    const m = active?.manifest;
+    if (m?.kind !== "app") return;
+    showPill(nativeShown || m.exitButton !== "hidden" || localStorage.getItem(ACTIVE_KEY) !== active!.id);
   }
 
   // ---------- Tema de reproductor ----------
@@ -252,6 +249,7 @@ export function setupThemes(deps: ManagerDeps) {
     if (kind === "player") closePlayer();
     if (kind === "app") {
       nativeShown = true;
+      nativeSection = section.split("/")[0];
       stage.hidden = true;
       host?.setVisible(false);
       pill.textContent = "← Volver al tema";
@@ -270,6 +268,7 @@ export function setupThemes(deps: ManagerDeps) {
     host?.setVisible(true);
     pill.textContent = "Muiska";
     pill.title = "Ver la interfaz normal";
+    syncPill();
     dimPill();
     host?.focus();
     changed();
@@ -280,7 +279,11 @@ export function setupThemes(deps: ManagerDeps) {
     if (k.ctrl && k.shift && k.key === "Backspace") return void emergency();
     if (k.key === "Escape") {
       if (playerOpen) return closePlayer();
-      if (active?.manifest?.kind === "app" && !nativeShown) return void showNative("home");
+      if (active?.manifest?.kind === "app" && !nativeShown) {
+        if (host?.back()) return;
+        // Con el botón oculto, Esc no saca del tema: para eso está Ctrl+Shift+Retroceso.
+        if (!pill.hidden) return void showNative("home");
+      }
     }
     deps.key(k);
   }
@@ -355,6 +358,8 @@ export function setupThemes(deps: ManagerDeps) {
     const keep = () => {
       done();
       localStorage.setItem(ACTIVE_KEY, active?.id ?? "");
+      if (active) remember(active.id);
+      syncPill();
       changed();
     };
     const revert = () => {
@@ -370,17 +375,30 @@ export function setupThemes(deps: ManagerDeps) {
     }, 1000);
   }
 
+  const keptIds = (): string[] => {
+    try {
+      const v = JSON.parse(localStorage.getItem(KEPT_KEY) ?? "[]");
+      return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const remember = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify([...new Set([...keptIds(), id])].slice(-100)));
+  /** Al borrar o reimportar un tema se vuelve a preguntar. */
+  const forget = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify(keptIds().filter((x) => x !== id)));
+
   /** Activa un tema (`null` = el de Muiska). Con `confirm`, pregunta si se mantiene. */
   async function activate(id: string | null, confirm = true) {
     const prev = localStorage.getItem(ACTIVE_KEY) || null;
     const info = id ? (themes.find((t) => t.id === id) ?? null) : null;
     if (id && !info?.manifest) throw new Error(info?.error ?? "Ese tema no existe");
     await apply(info);
-    if (confirm && id && id !== prev) askToKeep(prev, themeText(info!.manifest, info!.manifest!.name));
+    if (confirm && id && id !== prev && !info!.bundled && !keptIds().includes(id)) askToKeep(prev, themeText(info!.manifest, info!.manifest!.name));
     else {
       window.clearInterval(confirmTimer);
       bar.hidden = true;
       localStorage.setItem(ACTIVE_KEY, id ?? "");
+      syncPill();
     }
   }
 
@@ -439,8 +457,31 @@ export function setupThemes(deps: ManagerDeps) {
         closePlayer();
         return true;
       }
+      if (active?.manifest?.kind === "app" && !nativeShown) {
+        // Red de seguridad sin teclado: varios «Atrás» seguidos sacan de cualquier tema.
+        const now = Date.now();
+        backs = [...backs.filter((t) => now - t < 2000), now];
+        if (backs.length >= PANIC_BACKS) {
+          backs = [];
+          showNative("home");
+          deps.toast("Estás en la interfaz de Muiska. Los temas están en Ajustes → Apariencia");
+          return true;
+        }
+        if (host?.back()) return true;
+        if (!pill.hidden) return false;
+        // Tema sin botón «Muiska» que no atiende «Atrás»: nunca debe dejar sin salida.
+        showNative("home");
+        return true;
+      }
       return false;
     },
+    /** «Atrás» en la sección de Muiska que abrió el tema: se vuelve a él. */
+    nativeBack(view: string): boolean {
+      if (active?.manifest?.kind !== "app" || !nativeShown || view !== nativeSection) return false;
+      showTheme();
+      return true;
+    },
+    forget,
     /** En temas app, al volver a Inicio en la interfaz normal se regresa al tema. */
     nativeHome(): boolean {
       if (active?.manifest?.kind === "app" && nativeShown) {

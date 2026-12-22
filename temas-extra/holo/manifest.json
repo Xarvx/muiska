@@ -1,0 +1,33 @@
+{
+  "id": "holo",
+  "name": "Holo",
+  "version": "1.0.0",
+  "author": "KXTudios",
+  "description": "Android 4 de principio a fin: barra de acción, pestañas subrayadas, listas con divisores, interruptores ON/OFF y Roboto.",
+  "api": 2,
+  "kind": "css",
+  "styles": "style.css",
+  "icons": "icons.svg",
+  "preview": "preview.svg",
+  "tokens": {
+    "dark": {
+      "--bg-primary": "#0b0c0e", "--surface-1": "#16181b", "--surface-2": "#222428", "--surface-3": "#2d3035", "--line": "#33363b",
+      "--text-primary": "#f3f3f3", "--text-secondary": "#b8babd", "--text-muted": "#8f9296", "--danger": "#ff6464",
+      "--accent-ink": "#06141a", "--overlay": "rgb(6 7 8 / .65)", "--shadow": "0 3px 14px rgb(0 0 0 / .6)"
+    },
+    "light": {
+      "--bg-primary": "#f3f3f3", "--surface-1": "#e9e9e9", "--surface-2": "#dedede", "--surface-3": "#fafafa", "--line": "#cbcbcb",
+      "--text-primary": "#1d1d1d", "--text-secondary": "#4d4d4d", "--text-muted": "#666666", "--danger": "#b71c1c",
+      "--accent-ink": "#fbfbfb", "--overlay": "rgb(20 20 20 / .5)", "--shadow": "0 3px 14px rgb(0 0 0 / .35)"
+    }
+  },
+  "settings": [
+    { "id": "color", "type": "select", "label": "Color", "default": "azul", "options": [
+      { "value": "azul", "label": "Azul" }, { "value": "verde", "label": "Verde" }, { "value": "naranja", "label": "Naranja" }, { "value": "morado", "label": "Morado" }, { "value": "rojo", "label": "Rojo" } ] },
+    { "id": "iconos", "type": "toggle", "label": "Iconos en las pestañas", "default": false }
+  ],
+  "i18n": { "en": {
+    "Android 4 de principio a fin: barra de acción, pestañas subrayadas, listas con divisores, interruptores ON/OFF y Roboto.": "Android 4 from top to bottom: action bar, underlined tabs, divided lists, ON/OFF switches and Roboto.",
+    "Color": "Color", "Azul": "Blue", "Verde": "Green", "Naranja": "Orange", "Morado": "Purple", "Rojo": "Red", "Iconos en las pestañas": "Icons in tabs"
+  } }
+}

@@ -1,57 +1,74 @@
 # Temas de Muiska
 
-Con un tema, Muiska puede verse como quieras. Hay dos maneras de hacerlo:
+Un tema puede cambiar **toda la aplicación**: Inicio, Buscar, Biblioteca, Perfil, playlists, Ajustes, menús, diálogos, el reproductor, la letra, la cola y la **pantalla completa**. Puede traer su tipografía, sus iconos, su distribución y sus propias opciones.
 
-- **Solo CSS:** cambias colores, esquinas y tipografía de la interfaz normal.
-- **HTML, CSS y JavaScript:** creas tu propia pantalla de reproducción, o una interfaz entera.
-
-En los dos casos no tocas el código de Muiska. Un tema es una carpeta con unos pocos archivos. Habla con el reproductor solo a través de `window.MuiskaAPI`, un puente seguro: un tema puede controlar la música, pero no puede leer tus archivos ni conectarse a internet.
+No hace falta tocar el código de Muiska. Un tema es una carpeta con unos pocos archivos, o un único `.muiska-tema` que se importa en cualquier dispositivo.
 
 > **Resumen rápido**
-> - **Carpeta de temas:** Ajustes → Apariencia → Temas → **Abrir carpeta**. La sección [Dónde viven los temas](#dónde-viven-los-temas) da las rutas.
-> - **Archivos de un tema:** `manifest.json`, más `style.css` y/o `index.html` + `theme.js`.
-> - **Desde los scripts del tema:** lees `MuiskaAPI.state`, escuchas eventos con `MuiskaAPI.on(...)` y das órdenes con `MuiskaAPI.controls.*`.
-> - **Si un tema rompe la vista:** pulsa **Ctrl+Shift+Retroceso** para volver al tema base. Al activar un tema nuevo, Muiska también pregunta «¿Mantener?» y lo revierte solo si no respondes.
+> - **Vestir la app con CSS:** `manifest.json` + `style.css` (y, si quieres, `icons.svg` y fuentes). Las partes que puedes cambiar están en **[partes.md](partes.md)**.
+> - **Escribir tu propia interfaz:** `index.html` + `theme.js`, que hablan con Muiska a través de `window.MuiskaAPI`. Los tipos están en [`muiska-api.d.ts`](muiska-api.d.ts).
+> - **Instalar un tema:** Ajustes → Apariencia → Temas → **Importar**.
+> - **Si un tema rompe la vista:** **Ctrl+Shift+Retroceso** en el PC, o «Atrás» cuatro veces seguidas en Android.
 
 ---
 
 ## Índice
 
 1. [Tipos de tema](#1-tipos-de-tema)
-2. [Tu primer tema en 5 minutos](#2-tu-primer-tema-en-5-minutos)
-3. [Dónde viven los temas](#dónde-viven-los-temas)
-4. [`manifest.json`](#4-manifestjson)
-5. [Temas solo CSS: los tokens](#5-temas-solo-css-los-tokens)
-6. [Temas HTML: cómo se cargan](#6-temas-html-cómo-se-cargan)
-7. [Referencia de `MuiskaAPI`](#7-referencia-de-muiskaapi)
-8. [Eventos](#8-eventos)
-9. [CSS y atributos automáticos dentro del tema](#9-css-y-atributos-automáticos-dentro-del-tema)
-10. [Opciones para el usuario (`settings`)](#10-opciones-para-el-usuario-settings)
-11. [Teclado, salir y volver](#11-teclado-salir-y-volver)
-12. [Seguridad: qué puede y qué no puede un tema](#12-seguridad-qué-puede-y-qué-no-puede-un-tema)
-13. [Fuentes, imágenes y otros archivos](#13-fuentes-imágenes-y-otros-archivos)
-14. [Plantillas y editor integrado](#14-plantillas-y-editor-integrado)
-15. [Compartir temas (`.muiska-tema`)](#15-compartir-temas-muiska-tema)
-16. [Depurar y errores frecuentes](#16-depurar-y-errores-frecuentes)
-17. [Los temas incluidos, como ejemplos](#17-los-temas-incluidos-como-ejemplos)
-18. [Versiones de la API](#18-versiones-de-la-api)
-19. [Idiomas: tu tema en español, inglés…](#19-idiomas-tu-tema-en-español-inglés)
+2. [Qué puede cambiar cada tipo](#2-qué-puede-cambiar-cada-tipo)
+3. [Tu primer tema en 5 minutos](#3-tu-primer-tema-en-5-minutos)
+4. [Dónde viven los temas](#dónde-viven-los-temas)
+5. [`manifest.json`](#5-manifestjson)
+6. [Vestir la app con CSS](#6-vestir-la-app-con-css)
+7. [Temas HTML: cómo se cargan](#7-temas-html-cómo-se-cargan)
+8. [Referencia de `MuiskaAPI`](#8-referencia-de-muiskaapi)
+9. [Eventos](#9-eventos)
+10. [CSS y atributos automáticos dentro de un tema HTML](#10-css-y-atributos-automáticos-dentro-de-un-tema-html)
+11. [Opciones para el usuario (`settings`)](#11-opciones-para-el-usuario-settings)
+12. [Activar, salir y volver](#12-activar-salir-y-volver)
+13. [Seguridad: qué puede y qué no puede un tema](#13-seguridad-qué-puede-y-qué-no-puede-un-tema)
+14. [Fuentes, imágenes y otros archivos](#14-fuentes-imágenes-y-otros-archivos)
+15. [Plantillas y editor integrado](#15-plantillas-y-editor-integrado)
+16. [Compartir temas (`.muiska-tema`)](#16-compartir-temas-muiska-tema)
+17. [Depurar y errores frecuentes](#17-depurar-y-errores-frecuentes)
+18. [Temas de ejemplo](#18-temas-de-ejemplo)
+19. [Versiones de la API](#19-versiones-de-la-api)
+20. [Idiomas: tu tema en español, inglés…](#20-idiomas-tu-tema-en-español-inglés)
 
 ---
 
 ## 1. Tipos de tema
 
-| `kind` | Qué cambia | Archivos mínimos | Ejemplo incluido |
+| `kind` | Cómo funciona | Archivos mínimos | Ejemplo |
 |---|---|---|---|
-| `css` | Colores, esquinas y tipografía de la interfaz normal. No añade pantallas. | `manifest.json` + `style.css` (o `tokens` en el manifest) | Los que crea la plantilla «Paleta» |
-| `player` | Sustituye la pantalla **Reproduciendo**: la pantalla completa en el PC y el reproductor abierto en el móvil. | `manifest.json` + `index.html` | **Vinilo**, **Cartel** |
-| `app` | Sustituye **toda la interfaz**. La normal queda a un toque, con el botón «Muiska» de arriba o con Esc. | `manifest.json` + `index.html` | **Terminal** |
+| `css` | Viste **toda la interfaz de Muiska**: colores, tipografía, iconos, formas y distribución de todas las pantallas. No necesita programar. | `manifest.json` + `style.css` (o solo `tokens`) | **Cristal**, **Holo** |
+| `player` | Todo lo anterior y, además, sustituye la pantalla **Reproduciendo** por una página tuya: la pantalla completa en el PC y el reproductor grande en el móvil. | `manifest.json` + `index.html` | **Vinilo**, **Cartel** |
+| `app` | La interfaz entera es una página tuya. Tiene acceso a la biblioteca, la búsqueda, el perfil, las descargas y los ajustes. | `manifest.json` + `index.html` | **Terminal** |
 
-Un tema `player` o `app` también puede declarar `styles` para retocar la interfaz normal a la vez.
+**¿Cuál elijo?** Para que Muiska *se vea* de otra forma, `css`: es el que menos trabajo da y cubre todas las pantallas. Para una pantalla de reproducción que no se parezca a nada, `player`. Para inventar otra forma de navegar, `app`.
+
+Los tres aceptan `styles`, `icons`, `tokens` y `settings`.
 
 ---
 
-## 2. Tu primer tema en 5 minutos
+## 2. Qué puede cambiar cada tipo
+
+| Parte | `css` | `player` | `app` |
+|---|---|---|---|
+| Inicio, Buscar, Biblioteca, Perfil, playlists, álbumes y artistas | CSS | CSS | HTML propio |
+| Ajustes y todas sus páginas | CSS | CSS | HTML propio (`app.set`) o los de Muiska con tu CSS |
+| Barra del reproductor y mini-reproductor | CSS | CSS | HTML propio |
+| **Pantalla completa** (PC) | CSS ([`.fs`](partes.md#pantalla-completa)) | **HTML propio** | HTML propio |
+| Reproductor grande (móvil) | CSS | **HTML propio** | HTML propio |
+| Letra y cola | CSS | CSS o HTML propio | HTML propio |
+| Menús, avisos y diálogos | CSS | CSS | HTML propio; los de Muiska, con tu CSS |
+| Iconos | `icons` | `icons` | HTML propio + `icons` |
+
+**Abrir los Ajustes no quita el tema.** Con un tema `css` o `player`, los Ajustes salen con su aspecto. Con un tema `app`, lo que abras con `ui.openNative("settings")` usa los `styles` e `icons` de tu tema, y «Atrás» devuelve a él.
+
+---
+
+## 3. Tu primer tema en 5 minutos
 
 ### Opción A: con una plantilla, sin programar
 
@@ -59,7 +76,42 @@ Un tema `player` o `app` también puede declarar `styles` para retocar la interf
 2. Elige una plantilla y toca las opciones. La vista previa usa la canción que está sonando.
 3. Pulsa **Guardar y usar**. Si quieres ir más allá, pulsa **Editar código**: verás los archivos que escribió la plantilla y podrás cambiarlos.
 
-### Opción B: a mano
+### Opción B: vestir toda la app con CSS
+
+Crea la carpeta `themes/menta/` dentro de la [carpeta de temas](#dónde-viven-los-temas) con dos archivos.
+
+**`manifest.json`**
+
+```json
+{
+  "id": "menta",
+  "name": "Menta",
+  "version": "1.0.0",
+  "author": "Tu nombre",
+  "description": "Verde y redondeado",
+  "api": 2,
+  "kind": "css",
+  "styles": "style.css",
+  "tokens": {
+    "dark":  { "--bg-primary": "#0b1411", "--surface-1": "#12201b", "--accent": "#7fe0b5", "--accent-ink": "#0b1411" },
+    "light": { "--bg-primary": "#eef6f2", "--surface-1": "#e0ede7", "--accent": "#0f6b47", "--accent-ink": "#f4fbf8" }
+  }
+}
+```
+
+**`style.css`**
+
+```css
+.nav__item { border-radius: 999px; }              /* navegación */
+.setting { border-radius: 20px; }                 /* filas de Ajustes */
+.menu { border-radius: 24px; }                    /* menús */
+.fs__cover { border-radius: 50%; }                /* pantalla completa */
+.bar.is-expanded .bar__cover { border-radius: 50%; } /* reproductor grande del móvil */
+```
+
+Actívalo en **Ajustes → Apariencia**. Todas las partes que puedes tocar están en [partes.md](partes.md).
+
+### Opción C: tu propia pantalla en HTML
 
 Crea la carpeta `themes/hola/` dentro de la [carpeta de temas](#dónde-viven-los-temas) con estos tres archivos.
 
@@ -71,8 +123,8 @@ Crea la carpeta `themes/hola/` dentro de la [carpeta de temas](#dónde-viven-los
   "name": "Hola",
   "version": "1.0.0",
   "author": "Tu nombre",
-  "description": "Mi primer tema",
-  "api": 1,
+  "description": "Mi primer reproductor",
+  "api": 2,
   "kind": "player",
   "entry": "index.html"
 }
@@ -137,7 +189,7 @@ Los temas incluidos con Muiska (Vinilo, Terminal, Cartel) se instalan y actualiz
 
 ---
 
-## 4. `manifest.json`
+## 5. `manifest.json`
 
 | Campo | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
@@ -146,22 +198,35 @@ Los temas incluidos con Muiska (Vinilo, Terminal, Cartel) se instalan y actualiz
 | `version` | texto | no | Versión del tema, p. ej. `"1.2.0"`. |
 | `author` | texto | no | Tu nombre o alias. |
 | `description` | texto | no | Una o dos frases; se ven en la tarjeta del tema. |
-| `api` | número | no (1) | Versión de `MuiskaAPI` que usa el tema. Hoy solo existe la `1`. |
+| `api` | número | no (1) | Versión de la API que usa el tema: `2`. Los temas con `1` siguen funcionando. Ver [versiones](#19-versiones-de-la-api). |
 | `kind` | `"css"` \| `"player"` \| `"app"` | sí | Ver [tipos de tema](#1-tipos-de-tema). |
 | `entry` | ruta | no (`index.html`) | Página de entrada de los temas `player`/`app`. |
-| `styles` | ruta | no | CSS que se aplica a la **interfaz normal** (cualquier tipo de tema). |
-| `tokens` | objeto | no | Colores para `"dark"` y/o `"light"`. Ver [tokens](#5-temas-solo-css-los-tokens). |
-| `settings` | lista | no | Opciones que el usuario cambia desde Ajustes. Ver [opciones](#10-opciones-para-el-usuario-settings). |
+| `styles` | ruta | no | CSS que viste **toda la interfaz de Muiska** (cualquier tipo de tema). Ver [partes.md](partes.md). |
+| `icons` | ruta | no | SVG con los [iconos](partes.md#iconos) de la app. |
+| `exitButton` | `"auto"` \| `"hidden"` | no (`"auto"`) | Temas `app`: con `"hidden"`, el botón «Muiska» desaparece cuando el usuario acepta el tema. Ver [salir y volver](#12-activar-salir-y-volver). |
+| `tokens` | objeto | no | Colores para `"dark"` y/o `"light"`. Ver [tokens](#6-vestir-la-app-con-css). |
+| `settings` | lista | no | Opciones que el usuario cambia desde Ajustes. Ver [opciones](#11-opciones-para-el-usuario-settings). |
 | `preview` | ruta | no | Imagen de muestra para la tarjeta (`.svg`, `.png`, `.jpg`, `.webp`) en 16:9. |
-| `i18n` | objeto | no | Traducciones del tema: `{ "en": { "texto original": "translation" } }`. Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
+| `i18n` | objeto | no | Traducciones del tema: `{ "en": { "texto original": "translation" } }`. Ver [idiomas](#20-idiomas-tu-tema-en-español-inglés). |
 
 Muiska valida el manifest al listar los temas. Si algo falla (un archivo que no existe, un `id` que no coincide con la carpeta…), el tema aparece como **no válido** con la razón exacta.
 
 ---
 
-## 5. Temas solo CSS: los tokens
+## 6. Vestir la app con CSS
 
-La interfaz de Muiska se pinta con variables CSS (*tokens*). **Son el contrato estable**: los nombres no cambiarán entre versiones. Las clases internas sí pueden cambiar.
+El archivo de `styles` se aplica a **toda la interfaz**, con tres niveles de cambio:
+
+1. **Tokens:** variables que usa toda la app. Con unas pocas cambias la paleta, la tipografía y las esquinas.
+2. **Partes:** clases estables de cada pantalla y control, en [partes.md](partes.md). Sirven para cambiar forma y distribución.
+3. **Iconos:** un SVG con los tuyos ([cómo hacerlo](partes.md#iconos)).
+
+**Archivos dentro del CSS**
+
+- Las rutas relativas funcionan: `url("fonts/mi-fuente.woff2")`, `url("img/fondo.webp")`.
+- Puedes repartir el CSS en varios archivos con `@import "movil.css";` (hasta 20). Un `@import` propio con condiciones (`@import "x.css" screen`) se incluye sin ellas: usa `@media` dentro del archivo.
+- Las direcciones de internet están bloqueadas.
+- Tu CSS se carga después del de Muiska: a igual especificidad, gana el tuyo.
 
 ### Tokens de color
 
@@ -206,19 +271,21 @@ La interfaz de Muiska se pinta con variables CSS (*tokens*). **Son el contrato e
 
 Si **no** defines `--accent`, el acento sigue cambiando con cada carátula.
 
-**2) En `style.css`.** Aquí puedes escribir cualquier CSS:
+**2) En `style.css`,** junto al resto del CSS:
 
 ```css
-:root { --r-md: 4px; --r-lg: 6px; --font-display: Georgia, serif; }
+@font-face { font-family: "Mi Fuente"; src: url("fonts/mi-fuente.woff2") format("woff2"); }
+:root { --r-md: 4px; --r-lg: 6px; --font-display: "Mi Fuente", sans-serif; }
 html[data-scheme="dark"] { --surface-1: #161a26; }
-.nav__item.is-active { letter-spacing: 0.04em; }   /* clases internas: pueden cambiar */
 ```
+
+Muiska escribe `--accent` con la carátula: para fijarlo desde el CSS usa `!important`, o ponlo en `tokens`.
 
 > **Contraste:** el acento que calcula Muiska siempre cumple WCAG AA. Si fijas tus propios colores, comprueba que el texto se lea bien. La plantilla «Paleta» lo ajusta por ti.
 
 ---
 
-## 6. Temas HTML: cómo se cargan
+## 7. Temas HTML: cómo se cargan
 
 - Muiska abre tu `entry` (por defecto `index.html`) en un **iframe aislado**. Se sirve desde `theme://localhost/<id>/…`; en Windows y Android la dirección es `http://theme.localhost/<id>/…`.
 - Las rutas relativas funcionan con normalidad: `style.css`, `fonts/x.woff2`, `img/fondo.png`.
@@ -229,7 +296,8 @@ html[data-scheme="dark"] { --surface-1: #161a26; }
   - En el PC la ventana pasa a pantalla completa mientras tu tema está abierto.
 - **Tema `app`:**
   - El iframe ocupa toda la ventana, debajo de la barra de título en el PC.
-  - Arriba queda un botón **Muiska** que muestra la interfaz normal; desde ahí, **← Volver al tema** regresa.
+  - Arriba queda un botón **Muiska** que muestra la interfaz de Muiska, con los `styles` e `icons` de tu tema; **← Volver al tema** regresa. Con `"exitButton": "hidden"` ese botón se quita al aceptar el tema.
+  - Atiende «Atrás» y Esc con [`ui.onBack`](#84-muiskaapiui-la-interfaz).
 
 **Ciclo de vida típico:**
 
@@ -246,11 +314,11 @@ api.on("visibilityChange", ({ visible }) => (visible ? reanudarAnimaciones() : p
 
 ---
 
-## 7. Referencia de `MuiskaAPI`
+## 8. Referencia de `MuiskaAPI`
 
 Hay tipos de TypeScript completos en [`muiska-api.d.ts`](muiska-api.d.ts). Cópialo junto a tu tema y añade `/// <reference path="muiska-api.d.ts" />` al principio de tu `theme.js`: tu editor te autocompletará la API.
 
-### 7.1 `MuiskaAPI.state`: el estado del reproductor
+### 8.1 `MuiskaAPI.state`: el estado del reproductor
 
 Es una **instantánea inmutable**: cada cambio la sustituye por otra nueva. Léela cuando la necesites y no guardes referencias a objetos viejos.
 
@@ -276,7 +344,9 @@ Es una **instantánea inmutable**: cada cambio la sustituye por otra nueva. Lée
 | `platform` | `"desktop" \| "android"` | Dónde corre Muiska. |
 | `visible` | `boolean` | ¿Se ve el tema ahora mismo? |
 | `fullscreen` | `boolean` | PC: ¿la ventana está a pantalla completa? En Android siempre `false`. También como `data-fullscreen` en `<html>`. |
-| `locale` | `string` | Idioma de la interfaz de Muiska: `"es"`, `"en"`… Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
+| `settings` | `object` | Ajustes de Muiska que un tema puede cambiar. Ver [`app`](#85-muiskaapiapp-y-downloads). |
+| `appVersion` | `string` | Versión de Muiska. |
+| `locale` | `string` | Idioma de la interfaz de Muiska: `"es"`, `"en"`… Ver [idiomas](#20-idiomas-tu-tema-en-español-inglés). |
 | `motion` | `"full"` / `"subtle"` / `"off"` | Ajustes → Apariencia → Animaciones. Con `subtle` evita bucles infinitos (discos que giran, textos que se desplazan); con `off`, cualquier animación. Cada animación sin fin gasta CPU y GPU mientras se ve. También como `data-motion` en `<html>`. |
 
 **`Track`**
@@ -297,7 +367,7 @@ Es una **instantánea inmutable**: cada cambio la sustituye por otra nueva. Lée
 
 **`Lyrics`**: `{ synced, lines: [{ time, text }], plain, provider }`. Si `synced` es `true`, `lines` trae cada línea con su segundo. Si no, usa `plain`, el texto entero.
 
-### 7.2 `MuiskaAPI.controls`: dar órdenes
+### 8.2 `MuiskaAPI.controls`: dar órdenes
 
 Todas devuelven una **promesa**. Si la orden no es válida, la promesa se rechaza con un `Error` que explica por qué.
 
@@ -320,32 +390,99 @@ Todas devuelven una **promesa**. Si la orden no es válida, la promesa se rechaz
 
 `track` puede ser un objeto `Track` o su `ref`. Solo valen pistas que te dio la propia API (estado, playlists, búsqueda).
 
-### 7.3 `MuiskaAPI.library`: la biblioteca
+### 8.3 `MuiskaAPI.library`: la biblioteca
+
+Todo lo que Muiska enseña en Inicio, Buscar, Biblioteca y Perfil. Las búsquedas y descargas las hace Muiska: tu tema no necesita red.
+
+**Leer**
 
 | Método | Devuelve | Descripción |
 |---|---|---|
 | `playlists()` | `Playlist[]` | Igual que `state.playlists`. |
-| `playlist(id)` | `{ playlist, tracks }` | Las pistas de una playlist. |
-| `search(texto)` | `{ tracks }` | Busca canciones en YouTube Music. Muiska hace la búsqueda; tu tema no necesita red. |
+| `playlist(id)` | `{ playlist, tracks }` | Las pistas de una playlist de la biblioteca. |
+| `home(refrescar?)` | `Shelf[]` | Las recomendaciones de Inicio. `true` pide unas nuevas. |
+| `search(texto)` | `{ tracks, albums, artists, playlists }` | Busca en YouTube Music. |
+| `suggest(texto)` | `string[]` | Sugerencias mientras se escribe. |
+| `genres()` / `genre(id)` | `Genre[]` / `{ id, name, sections }` | Géneros y estados de ánimo, y las playlists de uno. |
+| `album(id)`, `artist(id)`, `onlinePlaylist(id)` | `Collection` | Abre un resultado de `search`, `home` o `genre`. |
+| `findArtist(nombre)` | `Artist \| null` | La ficha de un artista a partir de su nombre. |
+| `radio(track)` / `mix(id)` | `{ tracks }` | Canciones parecidas a una pista, o las de un mix de Inicio. |
 | `lyrics(track?)` | `Lyrics \| null` | Letra de la canción actual o de otra. |
+| `profile(días?)` | `Profile` | Escuchas de los últimos días (30 por defecto; 0 = todo). |
+
+**Cambiar**
+
+| Método | Descripción |
+|---|---|
+| `createPlaylist(nombre)` | Crea una playlist y la devuelve. |
+| `renamePlaylist(id, nombre)` | Solo playlists propias. |
+| `deletePlaylist(id)` | **Muiska pide confirmación** con su propio diálogo. Devuelve si se borró. |
+| `addToPlaylist(id, tracks)` | Añade pistas a una playlist propia o a «Me gusta». |
+| `removeFromPlaylist(id, índice)` / `moveInPlaylist(id, de, a)` | Quita o mueve una pista por su posición. |
+| `importSpotify(url)` / `resyncPlaylist(id)` | Importa una playlist pública de Spotify, o la vuelve a sincronizar. |
+
+**Formas de los datos**
+
+- `Shelf`: `{ key, title, subtitle, tracks, albums, artists, playlists, mixes }`. Cada estante rellena las listas que le tocan; las demás vienen vacías.
+- `Album`: `{ id, name, artist, year, cover }` · `Artist`: `{ id, name, subscribers, cover }` · `OnlinePlaylist`: `{ id, name, owner, trackCount, cover }` · `Mix`: `{ id, name, subtitle, cover }`.
+- `Collection`: `{ kind, id, name, subtitle, cover, tracks, albums }`.
+- `Profile`: `{ name, plays, msPlayed, topArtists, topTracks, recent }`.
 
 ```js
-const { tracks } = await MuiskaAPI.library.search("lofi para estudiar");
-await MuiskaAPI.controls.playTracks(tracks, 0, "Lofi");
+// Una pantalla de Inicio propia
+const estantes = await MuiskaAPI.library.home();
+for (const e of estantes) pintarEstante(e.title, e.tracks, e.albums, e.mixes);
+
+// Tocar un álbum y reproducirlo
+const album = await MuiskaAPI.library.album(estantes[0].albums[0].id);
+await MuiskaAPI.controls.playTracks(album.tracks, 0, album.name);
 ```
 
-### 7.4 `MuiskaAPI.ui`: la interfaz
+### 8.4 `MuiskaAPI.ui`: la interfaz
 
 | Método | Descripción |
 |---|---|
 | `close()` | Tema `player`: cierra la pantalla y vuelve a Muiska. |
-| `openNative(sección)` | Muestra la interfaz normal en `"home"`, `"search"`, `"library"`, `"profile"`, `"settings"`, `"queue"`, `"lyrics"` o `"nowplaying"`. |
+| `openNative(sección)` | Muestra una parte de Muiska con el aspecto de tu tema: `"home"`, `"search"`, `"library"`, `"profile"`, `"settings"`, `"queue"`, `"lyrics"`, `"nowplaying"`, o una página de Ajustes: `"settings/appearance"`, `/playback`, `/import`, `/devices`, `/downloads`, `/backup`, `/engine`, `/about`. |
+| `onBack(fn)` | Tema `app`: atiende «Atrás» (Android) y Esc. Devuelve `false` si no había nada que cerrar y Muiska hará lo normal. Devuelve la función para dejar de escuchar. |
+| `confirm(texto, botón?)` | Diálogo de Muiska: `true` si acepta. |
+| `prompt(texto, pista?)` | Diálogo con un campo: el texto, o `null` si cancela. |
+| `setTokens(tokens)` | Cambia en vivo los [tokens](#tokens-de-color) de la interfaz de Muiska, para que combine con tu HTML. `null` los quita. |
 | `toast(texto)` | Mensaje breve de la app (máx. 140 caracteres; como mucho uno cada 1,5 s). |
 | `toggleFullscreen()` | PC: alterna la pantalla completa de la ventana. |
 | `enterFullscreen()` / `exitFullscreen()` | PC: pone o quita la pantalla completa. Si la pone tu tema, sigue puesta al cerrarlo. |
 | `isFullscreen` | Propiedad: igual que `state.fullscreen`. |
 
-### 7.5 `MuiskaAPI.storage`: guardar cosas del tema
+```js
+// «Atrás» cierra primero lo que esté abierto en tu tema
+MuiskaAPI.ui.onBack(() => {
+  if (!panel.hidden) { panel.hidden = true; return true; }
+  if (vista !== "inicio") { ir("inicio"); return true; }
+  return false;
+});
+```
+
+### 8.5 `MuiskaAPI.app` y `downloads`
+
+`MuiskaAPI.app.settings` (igual que `state.settings`) son los ajustes de Muiska que un tema puede leer, y `MuiskaAPI.app.set(clave, valor)` los cambia. Con esto un tema `app` puede tener su propia pantalla de Ajustes. El resto (dispositivos, respaldo, motor, actualizaciones) se abre con `ui.openNative("settings/…")`.
+
+| Clave | Valores | Ajuste |
+|---|---|---|
+| `scheme` | `"system"`, `"dark"`, `"light"` | Modo |
+| `accent`, `accentColor` | `"cover"` / `"custom"`, `"#rrggbb"` | Color de acento |
+| `motion`, `speed` | `"full"` / `"subtle"` / `"off"`, `"normal"` / `"fast"` | Animaciones |
+| `lang` | `"auto"`, `"es"`, `"en"` | Idioma |
+| `prefetch`, `autoplay` | `boolean` | Precarga y radio automática |
+| `upNext` | `"0"`, `"5"`, `"10"`, `"15"` | Aviso de la siguiente canción |
+| `nowPanel`, `railCompact` | `boolean` | Paneles de escritorio |
+
+| Método | Descripción |
+|---|---|
+| `downloads.list()` | `[{ track, bytes, codec, bitrate }]`: lo descargado. |
+| `downloads.add(tracks)` | Descarga pistas para oírlas sin conexión. |
+| `downloads.remove(tracks)` | Las borra. **Muiska pide confirmación.** Devuelve si se borraron. |
+
+### 8.6 `MuiskaAPI.storage`: guardar cosas del tema
 
 Es un almacenamiento propio de cada tema, que sobrevive a cerrar Muiska. Guarda valores JSON, con un máximo de **64 KB** por tema.
 
@@ -358,23 +495,23 @@ MuiskaAPI.storage.keys();                         // ["…"]
 
 > Dentro del tema **no existen** `localStorage`, `sessionStorage`, cookies ni IndexedDB: el iframe no tiene origen propio. Usa `MuiskaAPI.storage`.
 
-### 7.6 `MuiskaAPI.settings`, `MuiskaAPI.theme`, `MuiskaAPI.util`
+### 8.7 `MuiskaAPI.settings`, `MuiskaAPI.theme`, `MuiskaAPI.util`
 
 | Propiedad | Descripción |
 |---|---|
-| `MuiskaAPI.settings` | Valores actuales de tus [opciones](#10-opciones-para-el-usuario-settings), p. ej. `{ rpm: "33", grano: true }`. |
+| `MuiskaAPI.settings` | Valores actuales de tus [opciones](#11-opciones-para-el-usuario-settings), p. ej. `{ rpm: "33", grano: true }`. |
 | `MuiskaAPI.theme` | `{ id, name, version, kind }` de tu tema. |
-| `MuiskaAPI.version` | Versión de la API (`1`). |
+| `MuiskaAPI.version` | Versión de la API (`2`). |
 | `MuiskaAPI.isReady` | `true` cuando ya llegó el primer estado. |
 | `MuiskaAPI.locale` | Igual que `state.locale`. |
-| `MuiskaAPI.t(texto, vars?)` | Traduce un texto con tu `manifest.json → i18n`. Ver [idiomas](#19-idiomas-tu-tema-en-español-inglés). |
+| `MuiskaAPI.t(texto, vars?)` | Traduce un texto con tu `manifest.json → i18n`. Ver [idiomas](#20-idiomas-tu-tema-en-español-inglés). |
 | `util.formatTime(s)` | `83 → "1:23"`, `3725 → "1:02:05"`. |
 | `util.lineAt(lines, s)` | Índice de la línea de letra que toca en el segundo `s` (-1 antes de la primera). |
 | `util.mix(colorA, colorB, k)` | Mezcla dos colores `#rrggbb`, con `k` entre 0 y 1. |
 
 ---
 
-## 8. Eventos
+## 9. Eventos
 
 ```js
 const cancelar = MuiskaAPI.on("timeUpdate", (datos) => { /* … */ });
@@ -402,12 +539,15 @@ Cuando llega un evento, `MuiskaAPI.state` **ya está actualizado**.
 | `settingsChange` | valores | El usuario cambió una opción de tu tema. |
 | `visibilityChange` | `{ visible }` | Tu tema se muestra o se oculta. |
 | `fullscreenChange` | `{ fullscreen }` | La ventana entró o salió de pantalla completa (F11, tu tema, el sistema). |
+| `appSettingsChange` | ajustes | Cambió un ajuste de Muiska de los de `app.settings`. |
 | `localeChange` | `{ locale }` | El usuario cambió el idioma de Muiska. |
 | `motionChange` | `{ motion }` | El usuario cambió el ajuste de animaciones. |
 
 ---
 
-## 9. CSS y atributos automáticos dentro del tema
+## 10. CSS y atributos automáticos dentro de un tema HTML
+
+> Esta sección es para la página de un tema `player` o `app`. Los atributos y variables de la interfaz de Muiska, para el CSS de `styles`, están en [partes.md](partes.md#estado-en-html).
 
 Muiska rellena la raíz (`<html>`) de tu tema con variables y atributos que se mantienen al día solos. Muchos temas pueden reaccionar **solo con CSS**.
 
@@ -416,7 +556,7 @@ Muiska rellena la raíz (`<html>`) de tu tema con variables y atributos que se m
 | Variable | Valor |
 |---|---|
 | `--bg-primary`, `--surface-1…3`, `--line`, `--text-*`, `--accent`, `--accent-ink`… | Los mismos tokens que la interfaz normal ([lista](#tokens-de-color)). |
-| `--font-display`, `--font-mono`, `--ease` | Tipografías y curva de Muiska. Las fuentes **no** están cargadas dentro del iframe: ver [Fuentes](#13-fuentes-imágenes-y-otros-archivos). |
+| `--font-display`, `--font-mono`, `--ease` | Tipografías y curva de Muiska. Las fuentes **no** están cargadas dentro del iframe: ver [Fuentes](#14-fuentes-imágenes-y-otros-archivos). |
 | `--muiska-accent`, `--muiska-accent-ink` | Acento final y tinta encima. |
 | `--muiska-cover-color` | Color dominante de la carátula actual (o el acento si no hay). |
 | `--muiska-safe-top`, `-right`, `-bottom`, `-left` | Márgenes seguros del dispositivo (barra de estado, notch, barra de gestos). Dentro del tema `env(safe-area-inset-*)` vale 0: usa estas. |
@@ -453,13 +593,13 @@ html[data-motion="subtle"] .disco, html[data-motion="off"] .disco { animation: n
 
 ---
 
-## 10. Opciones para el usuario (`settings`)
+## 11. Opciones para el usuario (`settings`)
 
 Declara opciones en el manifest y Muiska dibuja sus controles en **Ajustes → Apariencia → Temas → Opciones**. Los cambios llegan en vivo a tu tema:
 
 - en `MuiskaAPI.settings`;
 - con el evento `settingsChange`;
-- como `--setting-<id>` y `data-setting-<id>`.
+- como `--setting-<id>` y `data-setting-<id>`, tanto en tu página HTML como en la interfaz de Muiska. Por eso también valen en temas solo CSS.
 
 ```json
 "settings": [
@@ -484,24 +624,34 @@ Todas aceptan `label`, `hint` (explicación debajo) y `default`. Hay un máximo 
 
 ---
 
-## 11. Teclado, salir y volver
+## 12. Activar, salir y volver
+
+**Al activar.** La primera vez que activas un tema que no viene con Muiska aparece «¿Mantener este tema?». Si no respondes en 20 s, vuelve el anterior: es la red de seguridad por si el tema no deja ver nada. **Al aceptarlo se queda puesto** en toda la app, también al entrar en Ajustes y al reiniciar, y no se vuelve a preguntar por él.
+
+**Quitarlo.** Solo se quita si eliges otro en Ajustes → Apariencia, o con la salida de emergencia:
+
+| Dónde | Salida de emergencia |
+|---|---|
+| PC | **Ctrl+Shift+Retroceso** desactiva el tema en cualquier momento |
+| Android | «Atrás» **cuatro veces seguidas** muestra la interfaz de Muiska, para cambiarlo desde Ajustes |
+
+**Teclas y «Atrás»**
 
 | Situación | Qué pasa |
 |---|---|
-| **Esc** dentro de un tema `player` | Se cierra y vuelves a Muiska. |
-| **Esc** dentro de un tema `app` | Se muestra la interfaz normal. |
+| **Esc** o «Atrás» en un tema `player` | Se cierra y vuelves a Muiska. |
+| **Esc** o «Atrás» en un tema `app` | Primero decide tu `ui.onBack`. Si devuelve `false`, en Android la app pasa a segundo plano. En el PC, o si tu tema no usa `onBack`, se muestra la interfaz de Muiska. |
+| «Atrás» en una sección abierta con `openNative` | Vuelve a tu tema. |
 | Teclas que tu tema **no usa** (espacio, Ctrl+→, L…) | Llegan a los atajos normales de Muiska. |
 | Teclas que tu tema **sí usa** | Llama a `event.preventDefault()` y Muiska no las verá. |
-| «Atrás» de Android | Cierra el tema `player`. |
-| Botón «✕ Cerrar» / «Muiska» | Siempre visible arriba. Un tema no puede ocultarlo. |
-| **Ctrl+Shift+Retroceso** | Desactiva el tema y vuelve al base, en cualquier momento. |
-| Activar un tema desde Ajustes | Aparece «¿Mantener «X»?». Si no confirmas en 15 s, se revierte. |
+| Botón «✕ Cerrar» (temas `player`) | Siempre visible: un tema no puede ocultarlo. |
+| Botón «Muiska» (temas `app`) | Visible salvo con `"exitButton": "hidden"` en un tema ya aceptado. |
 
 Los campos de texto (`<input>`, `<textarea>`) de tu tema se quedan sus teclas: no se reenvían a Muiska.
 
 ---
 
-## 12. Seguridad: qué puede y qué no puede un tema
+## 13. Seguridad: qué puede y qué no puede un tema
 
 Un tema es código de otra persona. Por eso corre **aislado** y solo puede hacer lo que `MuiskaAPI` permite.
 
@@ -509,10 +659,10 @@ Un tema es código de otra persona. Por eso corre **aislado** y solo puede hacer
 |---|---|
 | Leer el estado del reproductor, la cola, tus playlists y la letra | Acceder a la interfaz de Muiska (su DOM) ni a `window.__TAURI__` |
 | Controlar la reproducción, la cola y «Me gusta» | Leer o escribir tus archivos |
-| Buscar canciones **a través de Muiska** | Conectarse a internet: `fetch`, WebSocket, imágenes o fuentes externas |
+| Buscar, importar y descargar **a través de Muiska** | Conectarse a internet: `fetch`, WebSocket, imágenes o fuentes externas |
 | Guardar hasta 64 KB propios con `MuiskaAPI.storage` | Usar `localStorage`, cookies, IndexedDB o datos de otros temas |
-| Mostrar avisos breves de la app | Abrir ventanas, frames, formularios, workers o navegar fuera de los temas |
-| Cargar sus propios archivos (CSS, JS, fuentes, imágenes) | Salir de su carpeta (`../` está bloqueado) |
+| Crear y editar tus playlists; **borrar, solo si lo confirmas** en un diálogo de Muiska | Abrir ventanas, frames, formularios, workers o navegar fuera de los temas |
+| Cambiar los ajustes de la [lista permitida](#85-muiskaapiapp-y-downloads) | Salir de su carpeta (`../` está bloqueado) |
 
 **Cómo se consigue:**
 
@@ -525,14 +675,15 @@ Un tema es código de otra persona. Por eso corre **aislado** y solo puede hacer
 - **La app también tiene CSP.** Solo deja que los iframes carguen el protocolo `theme:`, así que un tema no puede navegar a otra web.
 - **Un único canal.** La comunicación pasa por un `MessagePort` privado entre el iframe y Muiska. Cada petición se valida (tipos, rangos, ids) y solo se aceptan los métodos de la lista pública.
 - **El tema solo recibe datos ya preparados.** Las pistas se entregan con un `ref` opaco y las carátulas, con URLs del proxy local de Muiska.
-- **Los temas `css` se inyectan como `<style>` en la app.** El CSS no ejecuta código y la CSP de Muiska no deja cargar nada de fuera. Los valores de `tokens` se validan para que no puedan «escaparse» de su regla.
+- **Los iconos se limpian.** Del SVG de `icons` solo se copian formas y sus atributos de dibujo.
+- **El CSS de `styles` se inyecta como `<style>` en la app.** El CSS no ejecuta código y la CSP de Muiska no deja cargar nada de fuera. Los valores de `tokens` se validan para que no puedan «escaparse» de su regla.
 - **Límites:** 8 MB por archivo, 300 archivos y 24 MB por tema. Las rutas se normalizan y se comprueba que no salgan de la carpeta, también siguiendo enlaces simbólicos.
 
 > Si encuentras una forma de saltarte el aislamiento, avísanos con un *issue* privado en GitHub.
 
 ---
 
-## 13. Fuentes, imágenes y otros archivos
+## 14. Fuentes, imágenes y otros archivos
 
 - **Fuentes:** el iframe **no** hereda las fuentes de Muiska. Mete los archivos `.woff2` en tu carpeta y decláralos:
   ```css
@@ -549,7 +700,7 @@ Un tema es código de otra persona. Por eso corre **aislado** y solo puede hacer
 
 ---
 
-## 14. Plantillas y editor integrado
+## 15. Plantillas y editor integrado
 
 En **Ajustes → Apariencia → Temas → Crear con plantilla** hay tres plantillas.
 
@@ -571,17 +722,18 @@ Las plantillas son **un atajo**: escriben archivos de tema normales que puedes a
 
 ---
 
-## 15. Compartir temas (`.muiska-tema`)
+## 16. Compartir temas (`.muiska-tema`)
 
 - **Exportar:** en la tarjeta del tema, **⋯ → Exportar (.muiska-tema)**. Genera un único archivo con todo lo que hay en la carpeta.
 - **Importar:** **Importar** en la sección Temas, en el PC o en Android. Muiska valida el paquete antes de instalarlo. Si ya tienes un tema con ese `id`, el importado se guarda con otro (`-2`, `-3`…).
 - En el PC también puedes copiar la carpeta tal cual dentro de `themes/`.
+- **Desde la terminal,** con el repositorio de Muiska: `node scripts/pack-theme.mjs ruta/de/mi-tema` crea el `.muiska-tema`.
 
 El formato es JSON: `{ "format": "muiska-tema", "version": 1, "id": "…", "files": { "ruta": { "text": "…" } | { "base64": "…" } } }`.
 
 ---
 
-## 16. Depurar y errores frecuentes
+## 17. Depurar y errores frecuentes
 
 | Síntoma | Causa probable |
 |---|---|
@@ -593,6 +745,9 @@ El formato es JSON: `{ "format": "muiska-tema", "version": 1, "id": "…", "file
 | `playTrack` dice «Pista desconocida» | Pasa una pista que te dio la API (o su `ref`), no un objeto construido a mano. |
 | La barra de progreso va «a saltos» | `timeUpdate` llega unas 4 veces por segundo. Interpola entre avisos con `requestAnimationFrame` mientras `isPlaying`. |
 | Un `<form>` no hace nada al pulsar Enter | Los formularios están bloqueados en el sandbox. Escucha `keydown` (Enter) en el `<input>` o `click` en el botón. |
+| Mi CSS no cambia un elemento | Comprueba el nombre en [partes.md](partes.md). Si Muiska usa un selector más específico, repite la clase (`.menu.menu`) o usa `!important`. |
+| El acento no hace caso a mi CSS | Muiska lo escribe con cada carátula: ponlo en `tokens` o con `!important`. |
+| Un icono no aparece | El `id` del `<symbol>` debe ser uno de [la lista](partes.md#iconos), con su `viewBox`. |
 | Mi tecla también hace algo en Muiska | Llama a `event.preventDefault()` en tu `keydown`. |
 
 **Desarrollo cómodo en el PC:**
@@ -602,29 +757,41 @@ El formato es JSON: `{ "format": "muiska-tema", "version": 1, "id": "…", "file
 
 ---
 
-## 17. Los temas incluidos, como ejemplos
+## 18. Temas de ejemplo
 
-Están en la carpeta [`themes/`](../../themes) del repositorio. Usan **solo** `MuiskaAPI`.
+**Importables:** no vienen con Muiska. Descarga el `.muiska-tema` y ábrelo con **Importar**. Su código está en [`temas-extra/`](../../temas-extra).
 
 | Tema | Tipo | Qué enseña |
 |---|---|---|
-| **Vinilo** | `player` | Animación ligada a `data-playing` (el disco gira solo con CSS). El brazo del tocadiscos se mueve con `progress / duration`. Letra línea a línea con `util.lineAt` y opciones `select`/`toggle` resueltas en CSS (`data-setting-*`). |
-| **Terminal** | `app` | Una interfaz completa: playlists (`library.playlist`), búsqueda (`library.search`), cola, letra, teclado propio con `preventDefault`, historial de comandos y color guardados con `storage`, y `ui.openNative`. |
+| **[Cristal](../../temas-extra/cristal.muiska-tema)** | `css` | Aspecto de iPhone con vidrio líquido en toda la app: barras flotantes, Ajustes agrupados, fondo con `--muiska-cover`, iconos con versión activa y una opción para ahorrar batería. |
+| **[Holo](../../temas-extra/holo.muiska-tema)** | `css` | Aspecto de Android 4: mueve la navegación arriba con `grid-template-areas`, interruptores ON/OFF y listas con divisores. |
+
+**Incluidos con Muiska,** en [`themes/`](../../themes):
+
+| Tema | Tipo | Qué enseña |
+|---|---|---|
+| **Vinilo** | `player` | Animación ligada a `data-playing`. El brazo del tocadiscos se mueve con `progress / duration`. Letra línea a línea con `util.lineAt` y opciones resueltas en CSS (`data-setting-*`). |
+| **Terminal** | `app` | Una interfaz completa: playlists, búsqueda, cola, letra, teclado propio con `preventDefault`, historial guardado con `storage` y `ui.openNative`. |
 | **Cartel** | `player` | Paleta calculada con `state.theme.coverColor` y contraste. Título que se ajusta al espacio, carátula en semitono solo con CSS y una cinta animada con la cola. |
 
 ---
 
-## 18. Versiones de la API
+## 19. Versiones de la API
 
-- La API se llama `1` (`"api": 1` en el manifest, `MuiskaAPI.version === 1`).
-- **Mientras sea la 1:** solo se **añadirán** cosas (campos, métodos, eventos). Nada de lo documentado aquí cambiará de nombre ni de forma.
-- Si algún día hace falta romper la compatibilidad, saldrá la `2`. Los temas que pidan `"api": 2` no cargarán en versiones antiguas de Muiska; los que pidan la `1` seguirán funcionando.
+| Versión | Muiska | Qué trae |
+|---|---|---|
+| `2` | 0.4.0 o posterior | [Partes](partes.md) estables de toda la interfaz, `icons`, rutas relativas y `@import` en `styles`, opciones en temas `css`, `library` completa, `downloads`, `app.set`, `ui.onBack`, `ui.confirm`, `ui.prompt`, `ui.setTokens`, `exitButton` y las páginas de Ajustes en `openNative`. |
+| `1` | 0.2.0 o posterior | Tokens, temas HTML, controles, playlists, búsqueda de canciones, letra y opciones. |
+
+- **Los temas hechos para la `1` siguen funcionando** sin cambios.
+- Dentro de una versión solo se **añaden** cosas: nada de lo documentado cambia de nombre ni de forma.
+- Un tema con `"api": 2` no carga en una versión de Muiska que solo conoce la `1`: sale como «no válido» con el motivo.
 
 > **Próximamente:** un IDE dedicado para crear temas con más comodidad (vista previa a pantalla completa, inspector, publicación). El editor integrado de Ajustes es su primera piedra.
 
 ---
 
-## 19. Idiomas: tu tema en español, inglés…
+## 20. Idiomas: tu tema en español, inglés…
 
 Muiska tiene interfaz en **español** e **inglés** (Ajustes → Apariencia → Idioma; «Sistema» usa el del dispositivo). Tu tema puede seguir al idioma elegido sin código extra para lo estático y con una función para lo demás.
 

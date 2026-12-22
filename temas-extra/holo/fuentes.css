@@ -1,0 +1,8 @@
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-300.woff2") format("woff2"); font-weight: 300; font-display: swap; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-ext-300.woff2") format("woff2"); font-weight: 300; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-ext-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-ext-500.woff2") format("woff2"); font-weight: 500; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Roboto Holo"; src: url("fonts/roboto-latin-ext-700.woff2") format("woff2"); font-weight: 700; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF; }

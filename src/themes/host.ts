@@ -4,11 +4,11 @@
 // ejecuta lo que figura en `METHODS`. Nada de la app (DOM, Tauri, localStorage) sale de aquí
 // salvo los datos del reproductor que se envían explícitamente.
 
-import { api, coverSrc, toTrackRow, type PlaylistSummary, type TrackRow } from "../api";
+import { adhocRow, api, coverSrc, toTrackRow, type Collection, type CollectionKind, type Play, type PlaylistSummary, type Shelf, type TrackRow, type YtAlbum, type YtArtist, type YtPlaylist } from "../api";
 import { parseLrc } from "../lyrics";
 import { IS_ANDROID } from "../native-audio";
 import { lang, onLang, t as tr } from "../i18n";
-import { onSettings, settings as appSettings } from "../settings";
+import { onSettings, setSetting, settings as appSettings, type Settings } from "../settings";
 import type { Player, QueueContext } from "../player";
 import { THEME_TOKENS, onTheme, themeState } from "../theme";
 import { settingsCss, themeUrl, type Manifest } from "./api";
@@ -29,6 +29,29 @@ export interface HostDeps {
   /** Escritorio: ¿la ventana está a pantalla completa? (Android: siempre false). */
   isFullscreen(): Promise<boolean>;
   key(k: KeyMsg): void;
+  /** «Atrás» que nadie usó: salir de la app (Android) o de la vista (escritorio). */
+  leave(): void;
+  /** Tokens que el tema cambia en vivo en la interfaz de Muiska. */
+  setTokens(tokens: Record<string, unknown> | null): void;
+  /** Acciones sobre la biblioteca, con el repintado de la interfaz incluido. */
+  library: LibraryDeps;
+  profileName(): string;
+  appVersion(): string;
+  /** Diálogo de Muiska. `null` = cancelado. */
+  ask(o: { title: string; text?: string; ok: string; danger?: boolean; input?: string }): Promise<string | null>;
+}
+
+export interface LibraryDeps {
+  create(name: string): Promise<PlaylistSummary>;
+  rename(id: number, name: string): Promise<void>;
+  remove(id: number): Promise<void>;
+  add(id: number, rows: TrackRow[]): Promise<void>;
+  removeAt(id: number, index: number): Promise<void>;
+  move(id: number, from: number, to: number): Promise<void>;
+  importSpotify(url: string): Promise<PlaylistSummary>;
+  resync(id: number): Promise<{ added: number; removed: number }>;
+  download(rows: TrackRow[]): Promise<void>;
+  deleteDownloads(videoIds: string[]): Promise<void>;
 }
 
 export interface KeyMsg {
@@ -61,7 +84,24 @@ export interface ThemeTrack {
   liked: boolean;
 }
 
-const NATIVE_SECTIONS = ["home", "search", "library", "profile", "settings", "queue", "lyrics", "nowplaying"];
+const SETTINGS_PAGES = ["appearance", "playback", "import", "devices", "downloads", "backup", "engine", "about"];
+const NATIVE_SECTIONS = ["home", "search", "library", "profile", "settings", ...SETTINGS_PAGES.map((p) => `settings/${p}`), "queue", "lyrics", "nowplaying"];
+
+/** Ajustes de Muiska que un tema puede cambiar, con los valores que admite cada uno. */
+const APP_SETTINGS: { [K in keyof Settings]?: (v: unknown) => boolean } = {
+  motion: (v) => ["full", "subtle", "off"].includes(v as string),
+  speed: (v) => ["normal", "fast"].includes(v as string),
+  scheme: (v) => ["system", "dark", "light"].includes(v as string),
+  accent: (v) => ["cover", "custom"].includes(v as string),
+  accentColor: (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v),
+  prefetch: (v) => typeof v === "boolean",
+  autoplay: (v) => typeof v === "boolean",
+  nowPanel: (v) => typeof v === "boolean",
+  railCompact: (v) => typeof v === "boolean",
+  upNext: (v) => ["0", "5", "10", "15"].includes(v as string),
+  lang: (v) => ["auto", "es", "en"].includes(v as string),
+};
+const publicSettings = () => Object.fromEntries(Object.keys(APP_SETTINGS).map((k) => [k, appSettings[k as keyof Settings]]));
 const STORAGE_MAX = 64 * 1024;
 const TIME_EVERY = 250;
 const QUEUE_MAX = 1000;
@@ -109,6 +149,10 @@ function safeArea(): Record<string, string> {
     "--muiska-safe-left": cs.paddingLeft || "0px",
   };
 }
+
+const albumOf = (a: YtAlbum) => ({ id: a.id, name: a.name, artist: a.artists, year: a.year, cover: a.coverUrl ? coverSrc(a.coverUrl) : null });
+const artistOf = (a: YtArtist) => ({ id: a.id, name: a.name, subscribers: a.subscribers, cover: a.avatarUrl ? coverSrc(a.avatarUrl) : null });
+const onlineOf = (p: YtPlaylist) => ({ id: p.id, name: p.name, owner: p.owner, trackCount: p.trackCount, cover: p.coverUrl ? coverSrc(p.coverUrl) : null });
 
 /** Códec y bitrate para la API. Algunos motores dan bps y otros kbps: siempre sale en kbps. */
 function streamOf(s: { codec: string | null; bitrate: number | null } | null) {
@@ -164,6 +208,7 @@ export class ThemeHost {
     if (!d || d.muiska !== "hello") return;
     // Cada carga de la página (o recarga del tema) pide su propio canal.
     this.port?.close();
+    this.wantsBack = false;
     const ch = new MessageChannel();
     this.port = ch.port1;
     this.port.onmessage = (m) => void this.onPortMessage(m.data);
@@ -290,8 +335,97 @@ export class ThemeHost {
       const query = String(q ?? "").trim().slice(0, 200);
       if (!query) return { tracks: [] };
       const res = await api.search(query);
-      return { tracks: res.tracks.map((t, i) => this.track(toTrackRow(t, i))) };
+      return {
+        tracks: res.tracks.map((t, i) => this.track(toTrackRow(t, i))),
+        albums: res.albums.map(albumOf),
+        artists: res.artists.map(artistOf),
+        playlists: res.playlists.map(onlineOf),
+      };
     },
+    "library.suggest": (q) => {
+      const query = String(q ?? "").trim().slice(0, 200);
+      return query ? api.suggest(query) : [];
+    },
+    "library.home": async (force) => (await api.homeFeed(!!force)).shelves.map((s) => this.shelf(s)),
+    "library.genres": () => api.genres(),
+    "library.genre": async (id) => {
+      const g = await api.genre(this.id(id));
+      return { id: g.id, name: g.name, sections: g.sections.map((s) => ({ name: s.name, playlists: s.playlists.map(onlineOf) })) };
+    },
+    "library.collection": async (kind, id) => this.collection(await api.openCollection(kind as CollectionKind, this.id(id))),
+    "library.radio": async (r) => {
+      const row = this.resolve(r);
+      // Sin vídeo conocido todavía (pistas importadas): se resuelve primero.
+      const videoId = row.videoId ?? (await api.prepareTrack(row.id)).videoId;
+      return { tracks: (await api.radioTracks(videoId)).map((t, i) => this.track(toTrackRow(t, i))) };
+    },
+    "library.mix": async (id) => ({ tracks: (await api.radioTracks(this.id(id))).map((t, i) => this.track(toTrackRow(t, i))) }),
+    "library.findArtist": async (name) => {
+      const a = await api.findArtist(String(name ?? "").trim().slice(0, 200));
+      return a ? artistOf(a) : null;
+    },
+    "library.profile": async (days) => {
+      const d = Math.max(0, int(days, "days"));
+      const p = await api.profileSummary(d ? Math.floor(Date.now() / 1000) - d * 86400 : 0);
+      const play = (x: Play) => this.track(this.playRow(x));
+      return {
+        name: this.deps.profileName(),
+        plays: p.plays,
+        msPlayed: p.msPlayed,
+        topArtists: p.topArtists.map((a) => ({ name: a.name, plays: a.plays, cover: a.coverUrl ? coverSrc(a.coverUrl) : null })),
+        topTracks: p.topTracks.map((x) => ({ track: play(x), plays: x.plays })),
+        recent: p.recent.map((x) => ({ track: play(x), playedAt: x.playedAt })),
+      };
+    },
+    "library.createPlaylist": async (name) => this.playlist(await this.deps.library.create(this.text(name, "name"))),
+    "library.renamePlaylist": (id, name) => this.deps.library.rename(this.own(id).id, this.text(name, "name")),
+    "library.deletePlaylist": async (id) => {
+      const p = this.anyPlaylist(id);
+      if (p.sourceId === "liked") throw new Error("«Me gusta» no se puede borrar");
+      const ok = await this.deps.ask({ title: tr("¿Eliminar «{0}»?", { 0: p.name }), text: "La pide el tema activo. No se puede deshacer.", ok: "Eliminar", danger: true });
+      if (ok === null) return false;
+      await this.deps.library.remove(p.id);
+      return true;
+    },
+    "library.addToPlaylist": (id, refs) => this.deps.library.add(this.own(id, true).id, this.rows(refs)),
+    "library.removeFromPlaylist": (id, i) => this.deps.library.removeAt(this.own(id, true).id, this.index(i)),
+    "library.moveInPlaylist": (id, from, to) => this.deps.library.move(this.own(id, true).id, this.index(from), this.index(to)),
+    "library.importSpotify": async (url) => this.playlist(await this.deps.library.importSpotify(this.text(url, "url", 300))),
+    "library.resyncPlaylist": (id) => {
+      const p = this.anyPlaylist(id);
+      if (p.source !== "spotify") throw new Error("Solo se sincronizan las playlists de Spotify");
+      return this.deps.library.resync(p.id);
+    },
+    "downloads.list": async () =>
+      (await api.listDownloads()).map((d) => ({
+        track: this.track(
+          this.downloadRow(d.videoId, () => ({ videoId: d.videoId, title: d.title ?? d.videoId, artists: d.artists ?? "", album: null, durationMs: d.durationMs ?? 0, coverUrl: d.coverUrl ?? `https://i.ytimg.com/vi/${d.videoId}/mqdefault.jpg` })),
+        ),
+        bytes: d.bytes,
+        ...streamOf(d),
+      })),
+    "downloads.add": (refs) => this.deps.library.download(this.rows(refs)),
+    "downloads.remove": async (refs) => {
+      const ids = this.rows(refs).map((r) => r.videoId).filter((v): v is string => !!v);
+      if (!ids.length) return false;
+      const ok = await this.deps.ask({ title: "¿Borrar descargas?", text: tr("La pide el tema activo. Canciones: {0}.", { 0: ids.length }), ok: "Borrar", danger: true });
+      if (ok === null) return false;
+      await this.deps.library.deleteDownloads(ids);
+      return true;
+    },
+    "app.set": (key, value) => {
+      const k = String(key) as keyof Settings;
+      const check = Object.prototype.hasOwnProperty.call(APP_SETTINGS, k) ? APP_SETTINGS[k] : undefined;
+      if (!check) throw new Error(tr("Un tema no puede cambiar «{0}»", { 0: String(key).slice(0, 40) }));
+      if (!check(value)) throw new Error(tr("Valor no válido para «{0}»", { 0: k }));
+      setSetting(k, value as never);
+    },
+    "ui.handlesBack": (on) => void (this.wantsBack = !!on),
+    /** Ningún `onBack` lo usó: lo mismo que haría Muiska sin él. */
+    "ui.leave": () => this.deps.leave(),
+    "ui.setTokens": (tokens) => this.deps.setTokens(tokens && typeof tokens === "object" ? (tokens as Record<string, unknown>) : null),
+    "ui.confirm": async (text, ok) => (await this.dialog({ title: this.text(text, "text", 200), ok: String(ok || "Aceptar").slice(0, 30) })) !== null,
+    "ui.prompt": (text, placeholder) => this.dialog({ title: this.text(text, "text", 200), ok: "Aceptar", input: String(placeholder ?? "").slice(0, 80) }),
     "library.lyrics": async (r) => {
       const t = r ? this.resolve(r) : this.player.current;
       return t ? this.fetchLyrics(t) : null;
@@ -324,7 +458,104 @@ export class ThemeHost {
     },
   };
 
+  // ---------- Validación ----------
+  private wantsBack = false;
+  private asking = false;
+
+  /** Un solo diálogo a la vez: un tema no puede taparlo todo con preguntas. */
+  private async dialog(o: { title: string; ok: string; input?: string }) {
+    if (this.asking) throw new Error("Ya hay un diálogo abierto");
+    this.asking = true;
+    try {
+      return await this.deps.ask(o);
+    } finally {
+      this.asking = false;
+    }
+  }
+
+  private text(v: unknown, name: string, max = 100): string {
+    const s = String(v ?? "").trim().slice(0, max);
+    if (!s) throw new Error(tr("«{0}» está vacío", { 0: name }));
+    return s;
+  }
+
+  private id(v: unknown): string {
+    const s = String(v ?? "");
+    if (!/^[\w-]{1,200}$/.test(s)) throw new Error("Identificador no válido");
+    return s;
+  }
+
+  private index(v: unknown): number {
+    const n = int(v, "index");
+    if (n < 0) throw new Error("Índice no válido");
+    return n;
+  }
+
+  private rows(v: unknown): TrackRow[] {
+    if (!Array.isArray(v) || !v.length) throw new Error("Falta la lista de pistas");
+    return v.slice(0, 2000).map((r) => this.resolve(r));
+  }
+
+  private anyPlaylist(id: unknown): PlaylistSummary {
+    const pid = int(id, "playlistId");
+    const p = this.deps.playlists().find((x) => x.id === pid);
+    if (!p) throw new Error("Esa playlist no existe");
+    return p;
+  }
+
+  /** Playlist propia (editable). */
+  private own(id: unknown, likedToo = false): PlaylistSummary {
+    const p = this.anyPlaylist(id);
+    if (p.source !== "local" || (!likedToo && p.sourceId === "liked")) throw new Error("Solo se pueden editar tus propias playlists");
+    return p;
+  }
+
   // ---------- Conversión de datos ----------
+  private known = new Map<string, TrackRow>();
+  /** Misma pista → mismo `ref` entre llamadas. */
+  private downloadRow(key: string, make: () => Parameters<typeof toTrackRow>[0]): TrackRow {
+    let r = this.known.get(key);
+    if (!r) this.known.set(key, (r = toTrackRow(make(), 0)));
+    return r;
+  }
+
+  private playRow(p: Play): TrackRow {
+    const key = p.videoId ?? `${p.trackId}|${p.title}|${p.artists}`;
+    let r = this.known.get(key);
+    if (!r) {
+      const base = { id: 0, position: 0, spotifyUri: "", title: p.title, artists: p.artists, album: p.album, durationMs: p.durationMs, explicit: false, coverUrl: p.coverUrl, videoId: p.videoId, matchScore: null };
+      r = p.trackId ? { ...base, id: p.trackId } : adhocRow(base);
+      this.known.set(key, r);
+    }
+    return r;
+  }
+
+  private shelf(s: Shelf) {
+    return {
+      key: s.key,
+      title: tr(s.title),
+      subtitle: s.subtitle ? tr(s.subtitle) : null,
+      tracks: (s.tracks ?? []).map((t, i) => this.track(toTrackRow(t, i))),
+      albums: (s.albums ?? []).map(albumOf),
+      artists: (s.artists ?? []).map(artistOf),
+      playlists: (s.playlists ?? []).map(onlineOf),
+      // Un mix es una radio: `library.mix(id)` da sus pistas.
+      mixes: (s.mixes ?? []).map((m) => ({ id: m.videoId, name: tr(m.name), subtitle: m.subtitle, cover: m.coverUrl ? coverSrc(m.coverUrl) : null })),
+    };
+  }
+
+  private collection(c: Collection) {
+    return {
+      kind: c.kind,
+      id: c.id,
+      name: c.name,
+      subtitle: c.subtitle,
+      cover: c.coverUrl ? coverSrc(c.coverUrl) : null,
+      tracks: c.tracks.map((t, i) => this.track(toTrackRow(t, i), c.coverUrl)),
+      albums: c.albums.map(albumOf),
+    };
+  }
+
   private track(t: TrackRow, fallbackCover: string | null = null): ThemeTrack {
     const cover = t.coverUrl ?? fallbackCover;
     return {
@@ -407,6 +638,8 @@ export class ThemeHost {
       locale: lang(),
       motion: appSettings.motion,
       fullscreen: this.fullscreen,
+      settings: publicSettings(),
+      appVersion: this.deps.appVersion(),
     };
   }
 
@@ -479,6 +712,10 @@ export class ThemeHost {
       // Ajustes → Apariencia → Animaciones: los temas también deberían respetarlo.
       onSettings((s, changed) => {
         if (changed === "motion" && !this.destroyed) this.patch({ motion: s.motion }, [["motionChange", { motion: s.motion }]]);
+        if (!this.destroyed && (changed === null || changed in APP_SETTINGS)) {
+          const settings = publicSettings();
+          this.patch({ settings }, [["appSettingsChange", settings]]);
+        }
       }),
     );
     onTheme(() => {
@@ -554,6 +791,13 @@ export class ThemeHost {
   setSettings(values: Record<string, unknown>) {
     this.settings = values;
     this.post({ t: "settings", settings: values, css: this.cssVars() });
+  }
+
+  /** «Atrás»: `true` si el tema dijo que lo atiende (`ui.onBack`). */
+  back(): boolean {
+    if (!this.wantsBack || !this.port) return false;
+    this.post({ t: "back" });
+    return true;
   }
 
   focus() {

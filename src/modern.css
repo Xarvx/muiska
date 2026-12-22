@@ -787,3 +787,8 @@ html[data-scheme="light"] .fs__bg { filter: blur(80px) saturate(1.2) brightness(
   .nav { grid-auto-columns: minmax(0, 1fr); }
   .nav__item { padding: 0; }
 }
+
+/* ---------- Iconos de un tema (src/themes/icons.ts): variante para el estado activo ---------- */
+svg .ic-on { display: none; }
+:is([aria-pressed="true"], [aria-current="page"], .is-active) > svg .ic-on { display: inline; }
+:is([aria-pressed="true"], [aria-current="page"], .is-active) > svg .ic-off { display: none; }

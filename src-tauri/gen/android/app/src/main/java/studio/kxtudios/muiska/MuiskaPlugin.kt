@@ -181,6 +181,13 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     }
   }
 
+  /** «Atrás» en la pantalla principal de un tema: la app pasa a segundo plano. */
+  @Command
+  fun leave(invoke: Invoke) {
+    activity.moveTaskToBack(true)
+    invoke.resolve()
+  }
+
   /** Solo la llama Rust, con la dirección fija de las descargas de Muiska. */
   @Command
   fun openUrl(invoke: Invoke) {

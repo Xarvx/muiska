@@ -22,6 +22,21 @@ Las descargas de cada versión están en [Releases](../../releases).
 - **Copiar diagnóstico** (Ajustes → Acerca de): versión y registro reciente, sin direcciones ni
   rutas personales, para adjuntarlo a un informe de fallo.
 
+### Temas para toda la app (API 2)
+
+- **Un tema viste ahora toda la app**, también Ajustes, menús, diálogos y la pantalla completa:
+  tipografías e imágenes propias, iconos, distribución y opciones. Cada parte tiene un nombre
+  estable en la [lista de partes](docs/temas/partes.md).
+- **Entrar en Ajustes ya no quita el tema.** Lo que un tema de interfaz completa abre de Muiska
+  conserva su aspecto, y «¿Mantener este tema?» se pregunta una sola vez por tema.
+- **Los temas HTML llegan a todo:** Inicio, búsqueda completa, álbumes, artistas, géneros, radio,
+  perfil, edición de playlists, descargas, ajustes, «Atrás» y diálogos. Para borrar algo, Muiska
+  siempre pide confirmación.
+- **Dos temas nuevos para importar** (no vienen incluidos): [Cristal](temas-extra/cristal.muiska-tema),
+  con vidrio al estilo de iPhone, y [Holo](temas-extra/holo.muiska-tema), al estilo de Android 4.
+- [Guía de temas](docs/temas/README.md) rehecha. Los temas hechos para la API 1 siguen funcionando.
+- Salida de emergencia en Android: «Atrás» cuatro veces seguidas.
+
 ### Más robusto
 
 - **Canciones que siempre fallaban con un error 403.** En algunos videos, una de cada cinco

@@ -1,0 +1,38 @@
+{
+  "id": "cristal",
+  "name": "Cristal",
+  "version": "1.0.0",
+  "author": "KXTudios",
+  "description": "Vidrio líquido al estilo de iPhone: barras flotantes, listas agrupadas e iconos redondeados en toda la app.",
+  "api": 2,
+  "kind": "css",
+  "styles": "style.css",
+  "icons": "icons.svg",
+  "preview": "preview.svg",
+  "tokens": {
+    "dark": {
+      "--bg-primary": "#08080b", "--surface-1": "#1c1c20", "--surface-2": "#26262b", "--surface-3": "#34343b", "--line": "#38383f",
+      "--text-primary": "#f5f5f8", "--text-secondary": "#b8b8c2", "--text-muted": "#a0a0ab", "--danger": "#ff6961",
+      "--overlay": "rgb(4 4 8 / .5)", "--shadow": "0 18px 50px rgb(0 0 0 / .45)"
+    },
+    "light": {
+      "--bg-primary": "#f1f1f6", "--surface-1": "#fbfbfd", "--surface-2": "#e6e6ec", "--surface-3": "#fbfbfd", "--line": "#d6d6dd",
+      "--text-primary": "#111114", "--text-secondary": "#47474f", "--text-muted": "#54545d", "--danger": "#c4281f",
+      "--overlay": "rgb(20 20 30 / .28)", "--shadow": "0 18px 50px rgb(30 30 60 / .2)"
+    }
+  },
+  "settings": [
+    { "id": "acento", "type": "select", "label": "Color", "default": "rosa", "options": [
+      { "value": "rosa", "label": "Rosa" }, { "value": "azul", "label": "Azul" }, { "value": "verde", "label": "Verde" }, { "value": "caratula", "label": "Carátula" } ] },
+    { "id": "vidrio", "type": "select", "label": "Vidrio", "hint": "«Ligero» no desenfoca el fondo: gasta menos batería.", "default": "completo", "options": [
+      { "value": "completo", "label": "Completo" }, { "value": "ligero", "label": "Ligero" } ] },
+    { "id": "fondo", "type": "toggle", "label": "Fondo con la carátula", "default": true }
+  ],
+  "i18n": { "en": {
+    "Cristal": "Glass",
+    "Vidrio líquido al estilo de iPhone: barras flotantes, listas agrupadas e iconos redondeados en toda la app.": "iPhone-style liquid glass: floating bars, grouped lists and rounded icons across the whole app.",
+    "Color": "Color", "Rosa": "Pink", "Azul": "Blue", "Verde": "Green", "Carátula": "Cover",
+    "Vidrio": "Glass", "«Ligero» no desenfoca el fondo: gasta menos batería.": "“Light” does not blur the background and uses less battery.",
+    "Completo": "Full", "Ligero": "Light", "Fondo con la carátula": "Cover background"
+  } }
+}

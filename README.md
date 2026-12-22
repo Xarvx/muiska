@@ -14,7 +14,7 @@ Sin cuentas, sin API keys y sin anuncios: tu biblioteca vive en tu equipo.
 - **Descargas** para escuchar sin conexión.
 - **Pantalla completa** en escritorio: carátula, letra al centro y aviso de la siguiente canción con cuenta atrás.
 - **Red local**: vincula tus dispositivos con un código y pasa la música del PC al teléfono (o al revés), haz que suene en varios a la vez o usa uno como control remoto.
-- **Temas**: cambia colores con una plantilla o crea tu propio reproductor (o la interfaz entera) con HTML, CSS y JavaScript sobre una API segura. Incluye tres temas de ejemplo: Vinilo, Terminal y Cartel. [Guía para crear temas](docs/temas/README.md).
+- **Temas para toda la app**: cambia tipografía, iconos, distribución y cada pantalla con CSS, o crea tu propia interfaz con HTML y JavaScript sobre una API segura. Incluye Vinilo, Terminal y Cartel; [Cristal](temas-extra/cristal.muiska-tema) (estilo iPhone) y [Holo](temas-extra/holo.muiska-tema) (Android 4) se importan aparte. [Guía para crear temas](docs/temas/README.md).
 - **Idiomas**: español e inglés, con cambio al instante (o el del sistema). Los temas también se traducen. [Cómo añadir un idioma](docs/idiomas.md).
 - **Se actualiza sola**: avisa cuando hay una versión nueva y la instala sin salir de la app, con firma comprobada. Se puede apagar.
 - **Respaldo** de la biblioteca en un archivo para llevarla a otro dispositivo.

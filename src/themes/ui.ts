@@ -13,7 +13,12 @@ import { TEMPLATES, slugify, type FieldDef, type Template } from "./templates";
 
 export const GUIDE_URL = "https://github.com/Xarvx/muiska/blob/main/docs/temas/README.md";
 
-const KIND_LABEL: Record<string, string> = { css: "SOLO CSS", player: "REPRODUCTOR", app: "APP COMPLETA" };
+/** Qué cambia un tema, dicho en la tarjeta. */
+function reach(m: Manifest): string {
+  if (m.kind === "app") return m.styles ? "TODA LA APP" : "INTERFAZ PROPIA";
+  if (m.kind === "player") return m.styles ? "TODA LA APP" : "REPRODUCTOR";
+  return m.styles ? "TODA LA APP" : "COLORES";
+}
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string) {
   const n = document.createElement(tag);
@@ -30,7 +35,7 @@ function button(label: string, cls = "btn-ghost", run?: () => void) {
 }
 
 /** Diálogo propio (confirm/prompt del sistema no son fiables en el WebView de Android). */
-function ask(o: { title: string; text?: string; ok: string; danger?: boolean; input?: string }): Promise<string | null> {
+export function ask(o: { title: string; text?: string; ok: string; danger?: boolean; input?: string }): Promise<string | null> {
   return new Promise((resolve) => {
     const shade = el("div", "tdialog");
     const box = el("div", "tdialog__box");
@@ -61,7 +66,8 @@ function ask(o: { title: string; text?: string; ok: string; danger?: boolean; in
       if (e.key === "Enter" && input) done(input.value.trim());
     });
     document.body.append(shade);
-    (input ?? row.lastElementChild as HTMLElement).focus();
+    // En lo destructivo el foco va a «Cancelar»: un Espacio o Enter de más no borra nada.
+    (input ?? ((o.danger ? row.firstElementChild : row.lastElementChild) as HTMLElement)).focus();
   });
 }
 
@@ -77,7 +83,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
   const sheetHead = el("header", "tsheet__head");
   const back = button("", "icon-btn tsheet__back");
   back.setAttribute("aria-label", "Cerrar");
-  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>';
+  back.innerHTML = '<svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>';
   const sheetTitle = el("h2", "tsheet__title");
   const sheetActions = el("div", "tsheet__actions");
   sheetHead.append(back, sheetTitle, sheetActions);
@@ -145,7 +151,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const meta = el(
       "p",
       "tcard__meta meta",
-      info ? (m ? [KIND_LABEL[m.kind], m.version && `V${m.version}`, info.bundled ? "INCLUIDO" : m.author && m.author.toUpperCase()].filter(Boolean).join(" · ") : "NO VÁLIDO") : "TEMA BASE",
+      info ? (m ? [reach(m), m.version && `V${m.version}`, info.bundled ? "INCLUIDO" : m.author && m.author.toUpperCase()].filter(Boolean).join(" · ") : "NO VÁLIDO") : "TEMA BASE",
     );
     const desc = el("p", "tcard__desc", info ? (themeText(m, m?.description ?? "") || info.error || "") : "La interfaz de siempre, con el acento de la carátula.");
     const foot = el("div", "tcard__foot");
@@ -153,7 +159,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     if (info) {
       const more = button("", "icon-btn tcard__more");
       more.setAttribute("aria-label", "Más acciones");
-      more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>';
+      more.innerHTML = '<svg data-icon="more" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm6 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>';
       more.addEventListener("click", () => openMenu(cardMenu(info), more));
       foot.append(more);
     }
@@ -200,6 +206,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     try {
       if (manager.active()?.id === info.id) await manager.activate(null, false);
       await themesApi.remove(info.id);
+      manager.forget(info.id);
       await manager.refresh();
       toast(`Tema eliminado: ${name}`, "ok");
     } catch (e) {
@@ -216,8 +223,8 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
         "p",
         "setting__hint",
         IS_ANDROID
-          ? "Cambian el aspecto de Muiska o crean pantallas nuevas con HTML, CSS y JavaScript. Si un tema falla, el botón «Muiska» vuelve a la interfaz normal."
-          : "Cambian el aspecto de Muiska o crean pantallas nuevas con HTML, CSS y JavaScript. Ctrl+Shift+Retroceso vuelve siempre al tema base.",
+          ? "Cambian toda la app: colores, tipografía, iconos, distribución y pantallas. Si un tema falla, pulsa «Atrás» varias veces seguidas."
+          : "Cambian toda la app: colores, tipografía, iconos, distribución y pantallas. Ctrl+Shift+Retroceso vuelve siempre al tema base.",
       ),
     );
     head.append(text);

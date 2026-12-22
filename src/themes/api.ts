@@ -21,6 +21,10 @@ export interface Manifest {
   kind: ThemeKind;
   entry?: string;
   styles?: string;
+  /** SVG con un `<symbol id>` por icono de la app (docs/temas/partes.md). */
+  icons?: string;
+  /** Temas `app`: «hidden» quita el botón «Muiska» una vez confirmado el tema. */
+  exitButton?: "auto" | "hidden";
   tokens?: Partial<Record<"dark" | "light", Record<string, string>>>;
   settings?: SettingDef[];
   preview?: string;

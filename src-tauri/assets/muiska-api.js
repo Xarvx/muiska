@@ -1,5 +1,5 @@
 /*
- * Muiska — puente de temas (window.MuiskaAPI), versión 1.
+ * Muiska — puente de temas (window.MuiskaAPI), versión 2.
  *
  * Muiska lo inyecta al principio de la página de cada tema. Corre dentro de un iframe
  * aislado (sandbox, origen opaco, sin red): no hay acceso a la app ni a Tauri, solo a este
@@ -21,7 +21,7 @@
     /* sin acceso: nada que quitar */
   }
 
-  const API_VERSION = 1;
+  const API_VERSION = 2;
   const host = window.parent;
   let port = null;
   let seq = 0;
@@ -63,12 +63,16 @@
     locale: "es",
     motion: "full",
     fullscreen: false,
+    settings: {},
+    appVersion: "",
   });
   let settings = freeze({});
   let themeInfo = freeze({ id: "", name: "", version: "", kind: "player" });
   let store = {};
   /** Traducciones del manifest («i18n»): { "en": { "texto": "translation" } }. */
   let dict = {};
+  /** Funciones que atienden «Atrás» (`ui.onBack`). */
+  const backHandlers = [];
 
   // ---------- Transporte ----------
   function send(msg) {
@@ -126,6 +130,18 @@
         applyCss(m.css || {});
         emit("settingsChange", settings);
         break;
+      case "back": {
+        // El último en registrarse atiende primero; el que devuelva false lo deja pasar.
+        for (const fn of [...backHandlers].reverse()) {
+          try {
+            if (fn() !== false) return;
+          } catch (e) {
+            report("error", `Error en onBack: ${e && e.stack ? e.stack : e}`);
+          }
+        }
+        call("ui.leave").catch(() => {});
+        break;
+      }
       case "css":
         applyCss(m.css || {});
         break;
@@ -192,7 +208,10 @@
     d.visible = String(state.visible);
     d.liked = String(!!(state.currentTrack && state.currentTrack.liked));
     for (const [k, v] of Object.entries(settings)) {
-      if (typeof v === "boolean" || typeof v === "string") d["setting" + k.charAt(0).toUpperCase() + k.slice(1)] = String(v);
+      if (typeof v !== "boolean" && typeof v !== "string") continue;
+      document.documentElement.setAttribute("data-setting-" + k, String(v));
+      // Forma antigua de los ids con mayúsculas (`miOpcion` → data-setting-mi-opcion).
+      if (/[A-Z]/.test(k) && !k.includes("-")) d["setting" + k.charAt(0).toUpperCase() + k.slice(1)] = String(v);
     }
   }
 
@@ -266,6 +285,7 @@
     },
   };
 
+  const refs = (list) => (Array.isArray(list) ? list : [list]).map(trackRef);
   const trackRef = (t) => (t && typeof t === "object" ? t.ref : t);
 
   // ---------- La API pública ----------
@@ -363,10 +383,51 @@
       playlists: () => call("library.playlists"),
       /** `{ playlist, tracks }` de una playlist de la biblioteca. */
       playlist: (id) => call("library.playlist", Number(id)),
-      /** Buscar canciones en YouTube Music (a través de Muiska). */
+      /** Buscar en YouTube Music: `{ tracks, albums, artists, playlists }`. */
       search: (query) => call("library.search", String(query)),
       /** Letra de la pista actual (o de otra). */
       lyrics: (track) => call("library.lyrics", track ? trackRef(track) : null),
+      /** Recomendaciones de Inicio: `Shelf[]`. */
+      home: (refresh = false) => call("library.home", !!refresh),
+      suggest: (query) => call("library.suggest", String(query)),
+      genres: () => call("library.genres"),
+      genre: (id) => call("library.genre", String(id)),
+      /** Abrir un álbum, un artista, una playlist de YouTube Music o la radio de una pista. */
+      album: (id) => call("library.collection", "album", String(id)),
+      artist: (id) => call("library.collection", "artist", String(id)),
+      onlinePlaylist: (id) => call("library.collection", "playlist", String(id)),
+      radio: (track) => call("library.radio", trackRef(track)),
+      /** Pistas de un mix de Inicio (`shelf.mixes[].id`). */
+      mix: (id) => call("library.mix", String(id)),
+      /** Ficha de un artista por su nombre (para abrirlo desde una canción). */
+      findArtist: (name) => call("library.findArtist", String(name)),
+      /** Perfil: escuchas de los últimos `days` días (0 = todo). */
+      profile: (days = 30) => call("library.profile", Number(days)),
+      createPlaylist: (name) => call("library.createPlaylist", String(name)),
+      renamePlaylist: (id, name) => call("library.renamePlaylist", Number(id), String(name)),
+      /** Muiska pide confirmación al usuario. Devuelve si se borró. */
+      deletePlaylist: (id) => call("library.deletePlaylist", Number(id)),
+      addToPlaylist: (id, tracks) => call("library.addToPlaylist", Number(id), refs(tracks)),
+      removeFromPlaylist: (id, index) => call("library.removeFromPlaylist", Number(id), Number(index)),
+      moveInPlaylist: (id, from, to) => call("library.moveInPlaylist", Number(id), Number(from), Number(to)),
+      /** Importar una playlist pública de Spotify por su enlace. */
+      importSpotify: (url) => call("library.importSpotify", String(url)),
+      resyncPlaylist: (id) => call("library.resyncPlaylist", Number(id)),
+    },
+
+    downloads: {
+      list: () => call("downloads.list"),
+      add: (tracks) => call("downloads.add", refs(tracks)),
+      /** Muiska pide confirmación al usuario. Devuelve si se borraron. */
+      remove: (tracks) => call("downloads.remove", refs(tracks)),
+    },
+
+    app: {
+      /** Ajustes de Muiska que un tema puede leer y cambiar (`state.settings`). */
+      get settings() {
+        return state.settings || {};
+      },
+      set: (key, value) => call("app.set", String(key), value),
     },
 
     ui: {
@@ -374,6 +435,23 @@
       close: () => call("ui.close"),
       /** Mostrar la interfaz normal de Muiska en una sección. */
       openNative: (section = "home") => call("ui.openNative", String(section)),
+      /** Atender «Atrás» y Esc (temas `app`). `fn` devuelve `false` si no hizo nada. */
+      onBack(fn) {
+        if (typeof fn !== "function") throw new TypeError("MuiskaAPI.ui.onBack: falta la función");
+        backHandlers.push(fn);
+        call("ui.handlesBack", true).catch(() => {});
+        return () => {
+          const i = backHandlers.indexOf(fn);
+          if (i >= 0) backHandlers.splice(i, 1);
+          if (!backHandlers.length) call("ui.handlesBack", false).catch(() => {});
+        };
+      },
+      /** Cambiar en vivo los tokens de la interfaz de Muiska (`null` = quitarlos). */
+      setTokens: (tokens) => call("ui.setTokens", tokens || null),
+      /** Diálogo de Muiska: `true` si el usuario acepta. */
+      confirm: (text, ok = "") => call("ui.confirm", String(text), String(ok)),
+      /** Diálogo de Muiska con un campo de texto: el texto, o `null` si cancela. */
+      prompt: (text, placeholder = "") => call("ui.prompt", String(text), String(placeholder)),
       /** Mensaje breve de la app (máx. 140 caracteres). */
       toast: (text) => call("ui.toast", String(text)),
       /** Escritorio: alternar la pantalla completa de la ventana. */
@@ -406,6 +484,8 @@
 
   Object.freeze(api.controls);
   Object.freeze(api.library);
+  Object.freeze(api.downloads);
+  Object.freeze(api.app);
   Object.freeze(api.ui);
   Object.freeze(api.storage);
   Object.freeze(api);

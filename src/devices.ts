@@ -142,8 +142,8 @@ export function setupDevices(o: {
     const icon = el("span", "dev__icon");
     icon.innerHTML =
       d.platform === "android"
-        ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5zm5 14.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>'
-        : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v12H3zm2 2v8h14V6zM8 18h8v2H8z"/></svg>';
+        ? '<svg data-icon="phone" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 3v13h10V5zm5 14.2a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>'
+        : '<svg data-icon="computer" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v12H3zm2 2v8h14V6zM8 18h8v2H8z"/></svg>';
     const text = el("div", "dev__text");
     const state = d.paired ? (d.connected ? "CONECTADO" : d.online ? "EN LÍNEA" : "SIN CONEXIÓN") : "SIN VINCULAR";
     text.append(el("div", "dev__name-l", d.name), el("div", "meta", [PLATFORM[d.platform], state].filter(Boolean).join(" · ")));

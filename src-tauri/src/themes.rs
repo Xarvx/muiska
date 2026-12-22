@@ -26,7 +26,7 @@ use crate::error::{AppError, AppResult};
 
 pub const SCHEME: &str = "theme";
 /// Versión de `window.MuiskaAPI` que entiende esta app.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 /// Temas incluidos con la app (carpeta `themes/` del repositorio).
 static BUNDLED: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../themes");
 /// El puente que se inyecta en cada página de tema.
@@ -191,6 +191,12 @@ pub struct Manifest {
     /// CSS que se aplica a la interfaz normal (cualquier tipo de tema).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub styles: Option<String>,
+    /// SVG con un `<symbol id="…">` por icono de la interfaz (docs/temas/partes.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icons: Option<String>,
+    /// Temas `app`: `"hidden"` quita el botón «Muiska» cuando el usuario ya aceptó el tema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_button: Option<String>,
     /// Tokens de color: `{ "dark": { "--accent": "#…" }, "light": { … } }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<BTreeMap<String, BTreeMap<String, String>>>,
@@ -284,6 +290,15 @@ pub fn validate(m: &Manifest, folder: Option<&Path>) -> Result<(), String> {
     }
     if let Some(p) = &m.preview {
         check_file("preview", p)?;
+    }
+    if let Some(p) = &m.icons {
+        if !p.to_ascii_lowercase().ends_with(".svg") {
+            return Err("«icons» debe ser un archivo .svg".into());
+        }
+        check_file("icons", p)?;
+    }
+    if m.exit_button.as_deref().is_some_and(|v| v != "auto" && v != "hidden") {
+        return Err("«exitButton» solo admite \"auto\" o \"hidden\"".into());
     }
     if let Some(tokens) = &m.tokens {
         for (scheme, map) in tokens {
@@ -447,7 +462,7 @@ pub fn save(id: &str, files: &BTreeMap<String, String>, create: bool) -> AppResu
     let mut probe = m.clone();
     probe.id = if id == PREVIEW_ID { "vista-previa".into() } else { m.id.clone() };
     validate(&probe, None).map_err(AppError::Other)?;
-    for rel in [m.styles.as_deref(), m.preview.as_deref(), matches!(m.kind, Kind::Player | Kind::App).then(|| m.entry.as_deref().unwrap_or("index.html"))]
+    for rel in [m.styles.as_deref(), m.icons.as_deref(), m.preview.as_deref(), matches!(m.kind, Kind::Player | Kind::App).then(|| m.entry.as_deref().unwrap_or("index.html"))]
         .into_iter()
         .flatten()
     {
@@ -830,6 +845,26 @@ mod tests {
         assert_eq!(imported.id, "vinilo-copia-2");
         assert!(imported.error.is_none(), "{:?}", imported.error);
         assert!(root().unwrap().join("vinilo-copia-2/fonts/jetbrains-mono.woff2").is_file());
+
+        // Los temas de `temas-extra/` no vienen con la app, pero sus paquetes se importan tal cual
+        // y están al día con su carpeta.
+        let extra = Path::new(env!("CARGO_MANIFEST_DIR")).join("../temas-extra");
+        for id in ["cristal", "holo"] {
+            assert!(BUNDLED.get_dir(id).is_none(), "{id} no debe ir incluido");
+            let pkg = std::fs::read_to_string(extra.join(format!("{id}.muiska-tema"))).unwrap();
+            let t = import(&pkg).unwrap();
+            assert_eq!((t.id.as_str(), t.bundled, t.error.as_deref()), (id, false, None));
+            for rel in ["manifest.json", "base.css", "icons.svg", "preview.svg"] {
+                let src = std::fs::read_to_string(extra.join(id).join(rel)).unwrap().replace("\r\n", "\n");
+                if rel == "manifest.json" {
+                    let json = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+                    assert_eq!(json(&read_text(id, rel).unwrap()), json(&src));
+                } else {
+                    assert_eq!(read_text(id, rel).unwrap(), src, "{id}/{rel}: ejecuta scripts/pack-theme.mjs");
+                }
+            }
+            delete(id).unwrap();
+        }
 
         // Paquetes maliciosos: rutas que escapan y paquetes que no son temas.
         let evil = r#"{"format":"muiska-tema","version":1,"id":"x","files":{"../fuera.txt":{"text":"a"},"manifest.json":{"text":"{}"}}}"#;

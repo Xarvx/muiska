@@ -1,0 +1,5 @@
+/* Cristal: la interfaz de Muiska con materiales de vidrio. Solo CSS sobre las partes
+   documentadas en docs/temas/partes.md. */
+@import "base.css";
+@import "escritorio.css";
+@import "movil.css";

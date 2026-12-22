@@ -16,14 +16,14 @@
         <span class="titlebar__title meta" id="titlebar-title" data-tauri-drag-region>MUISKA</span>
         <div class="wc" role="group" aria-label="Ventana">
           <button type="button" class="wc__btn" id="wc-min" aria-label="Minimizar">
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5h8" /></svg>
+            <svg data-icon="minimize" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6.5h8" /></svg>
           </button>
           <button type="button" class="wc__btn" id="wc-max" aria-label="Maximizar">
-            <svg class="i-max" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5h7v7h-7z" /></svg>
-            <svg class="i-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5h5.5V8M2.5 4h5.5v5.5H2.5z" /></svg>
+            <svg data-icon="maximize" class="i-max" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5h7v7h-7z" /></svg>
+            <svg data-icon="restore" class="i-restore" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5h5.5V8M2.5 4h5.5v5.5H2.5z" /></svg>
           </button>
           <button type="button" class="wc__btn wc__btn--close" id="wc-close" aria-label="Cerrar">
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
+            <svg data-icon="close" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /></svg>
           </button>
         </div>
       </header>
@@ -31,25 +31,25 @@
         <header class="rail__head">
           <span class="brand"><img class="brand__mark" src="/icon.png" alt="" width="26" height="26" draggable="false" /><span class="wordmark">muiska</span></span>
           <span class="meta" id="lib-count">0 PL</span>
-          <button type="button" class="icon-btn rail__fold" id="rail-fold" aria-label="Plegar el panel" title="Plegar el panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
-          <button type="button" class="ctl ctl--stroke head-gear" id="head-settings" aria-label="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
+          <button type="button" class="icon-btn rail__fold" id="rail-fold" aria-label="Plegar el panel" title="Plegar el panel"><svg data-icon="panel-left" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+          <button type="button" class="ctl ctl--stroke head-gear" id="head-settings" aria-label="Ajustes"><svg data-icon="settings" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
         </header>
 
         <nav class="nav" id="nav" aria-label="Secciones">
           <button type="button" class="nav__item" data-view="home">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Inicio</span>
+            <svg data-icon="home" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Inicio</span>
           </button>
           <button type="button" class="nav__item" data-view="search">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><span>Buscar</span>
+            <svg data-icon="search" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg><span>Buscar</span>
           </button>
           <button type="button" class="nav__item" data-view="library">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zM9 4h3v16H9zM14.2 5.1l2.9-.8 3.3 15.5-2.9.8z"/></svg><span>Biblioteca</span>
+            <svg data-icon="library" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h3v16H4zM9 4h3v16H9zM14.2 5.1l2.9-.8 3.3 15.5-2.9.8z"/></svg><span>Biblioteca</span>
           </button>
           <button type="button" class="nav__item" data-view="profile">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 20c0-3.6 3.6-6 8-6s8 2.4 8 6z"/></svg><span>Perfil</span>
+            <svg data-icon="profile" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM4 20c0-3.6 3.6-6 8-6s8 2.4 8 6z"/></svg><span>Perfil</span>
           </button>
           <button type="button" class="nav__item nav__item--stroke" data-view="settings">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg><span>Ajustes</span>
+            <svg data-icon="settings" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg><span>Ajustes</span>
           </button>
         </nav>
 
@@ -62,7 +62,7 @@
           <header class="view__head home__head">
             <h1 class="view__title" id="home-greet">Inicio</h1>
             <button type="button" class="icon-btn" id="home-refresh" aria-label="Actualizar recomendaciones" title="Actualizar recomendaciones">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z"/></svg>
+              <svg data-icon="refresh" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.7 6.3A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z"/></svg>
             </button>
           </header>
           <div class="block block--quick" id="home-quick-block" hidden>
@@ -86,7 +86,7 @@
         <!-- Buscar -->
         <section class="view" id="view-search" data-view="search" hidden>
           <form class="search" id="search-form" role="search" autocomplete="off">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>
+            <svg data-icon="search" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 4.2 12.6l5 5 1.4-1.4-5-5A7 7 0 0 0 10 3zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10z"/></svg>
             <input id="search-input" type="search" spellcheck="false" enterkeyhint="search"
                    placeholder="Canciones, álbumes, artistas, playlists…" aria-label="Buscar en YouTube Music" />
             <kbd class="meta">/</kbd>
@@ -121,7 +121,7 @@
           </header>
           <div class="hint" id="library-hint" hidden>
             <p>¿Tienes playlists en otra plataforma? En <button type="button" class="hint__link" id="library-hint-go">Ajustes → Importación</button> puedes traerlas desde Spotify (añadiremos más después).</p>
-            <button type="button" class="icon-btn" id="library-hint-close" aria-label="Descartar aviso"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
+            <button type="button" class="icon-btn" id="library-hint-close" aria-label="Descartar aviso"><svg data-icon="close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
           </div>
           <div class="block">
             <div class="block__row">
@@ -155,7 +155,7 @@
               <button type="button" class="profile__name" id="profile-name" translate="no" title="Cambiar nombre"></button>
               <p class="meta profile__line" id="profile-line"></p>
             </div>
-            <button type="button" class="ctl ctl--stroke profile__gear" id="profile-settings" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
+            <button type="button" class="ctl ctl--stroke profile__gear" id="profile-settings" aria-label="Ajustes" title="Ajustes"><svg data-icon="settings" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4z"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></button>
           </header>
           <div class="block" id="profile-artists-block" hidden>
             <div class="block__row"><h2 class="section-title">Artistas del mes</h2><span class="meta">Últimos 30 días</span></div>
@@ -188,49 +188,49 @@
           </header>
           <div class="scards" id="settings-home">
             <button type="button" class="scard" data-page="appearance" id="scard-appearance">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="appearance" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18c1 0 1.5-.7 1.5-1.5 0-.4-.2-.8-.4-1-.3-.3-.4-.6-.4-1 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.4-4-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg></span>
               <span class="scard__title">Apariencia</span>
               <span class="scard__sub">Idioma, temas, color, animaciones</span>
             </button>
             <button type="button" class="scard" data-page="playback" id="scard-playback">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="playback" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
               <span class="scard__title">Reproducción</span>
               <span class="scard__sub">Radio automática, precarga, pantalla completa</span>
             </button>
             <button type="button" class="scard" data-page="import" id="scard-import">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5zm7-3 5-5h-3V4h-4v8H7z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="import" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14v-2H5zm7-3 5-5h-3V4h-4v8H7z"/></svg></span>
               <span class="scard__title">Importación</span>
               <span class="scard__sub">Trae playlists de Spotify</span>
             </button>
             <button type="button" class="scard" data-page="devices" id="scard-devices">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v9H4zm-2 11h20v2H2zM21 8h1M6 8v5h12V8z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="devices" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v9H4zm-2 11h20v2H2zM21 8h1M6 8v5h12V8z"/></svg></span>
               <span class="scard__title">Dispositivos</span>
               <span class="scard__sub">Controla y escucha en otros equipos de tu red</span>
             </button>
             <button type="button" class="scard" data-page="downloads" id="scard-downloads">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16l-5-5h3V4h4v7h3zm-7 2h14v2H5z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="download" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16l-5-5h3V4h4v7h3zm-7 2h14v2H5z"/></svg></span>
               <span class="scard__title">Descargas</span>
               <span class="scard__sub">Música sin conexión</span>
             </button>
             <button type="button" class="scard" data-page="backup" id="scard-backup">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7h-3V4H8v3H5l7 7zm-14 9v4h14v-4z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="backup" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7h-3V4H8v3H5l7 7zm-14 9v4h14v-4z"/></svg></span>
               <span class="scard__title">Respaldo</span>
               <span class="scard__sub">Lleva tu biblioteca a otro dispositivo</span>
             </button>
             <button type="button" class="scard" data-page="engine" id="scard-engine" hidden>
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="engine" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.4 7.4 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.4 7.4 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.4 7.4 0 0 0 2.6-1.5l2.4 1 2-3.4z"/></svg></span>
               <span class="scard__title">Motor de audio</span>
               <span class="scard__sub">yt-dlp y actualizaciones</span>
             </button>
             <button type="button" class="scard" data-page="about" id="scard-about">
-              <span class="scard__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/></svg></span>
+              <span class="scard__icon"><svg data-icon="about" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/></svg></span>
               <span class="scard__title">Acerca de</span>
               <span class="scard__sub">Versión y licencias</span>
             </button>
           </div>
           <div class="spage" data-page="appearance" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Apariencia</h2>
             </div>
             <div class="block">
@@ -309,7 +309,7 @@
           </div>
           <div class="spage" data-page="playback" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Reproducción</h2>
             </div>
             <div class="block">
@@ -344,7 +344,7 @@
           </div>
           <div class="spage" data-page="import" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Importación</h2>
             </div>
             <div class="block">
@@ -354,7 +354,7 @@
             <div class="import__row">
               <input id="import-url" name="url" type="text" spellcheck="false"
                      placeholder="open.spotify.com/playlist/…" />
-              <button type="submit" id="import-btn" aria-label="Importar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7v4H6.8l3.6-3.6L9 6l-6 6 6 6 1.4-1.4L6.8 13H21V7z"/></svg></button>
+              <button type="submit" id="import-btn" aria-label="Importar"><svg data-icon="import-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7v4H6.8l3.6-3.6L9 6l-6 6 6 6 1.4-1.4L6.8 13H21V7z"/></svg></button>
             </div>
             <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
           </form>
@@ -363,7 +363,7 @@
           </div>
           <div class="spage" data-page="devices" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Dispositivos</h2>
             </div>
             <div class="block">
@@ -372,7 +372,7 @@
           </div>
           <div class="spage" data-page="downloads" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Descargas</h2>
             </div>
             <div class="block">
@@ -387,7 +387,7 @@
           </div>
           <div class="spage" data-page="backup" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Respaldo</h2>
             </div>
             <div class="block">
@@ -402,7 +402,7 @@
           </div>
           <div class="spage" data-page="engine" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Motor de audio</h2>
             </div>
             <div class="block">
@@ -417,7 +417,7 @@
           </div>
           <div class="spage" data-page="about" hidden>
             <div class="spage__head">
-              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+              <button type="button" class="icon-btn spage__back" aria-label="Volver a Ajustes"><svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
               <h2 class="spage__title">Acerca de</h2>
             </div>
             <div class="block">
@@ -456,10 +456,10 @@
               <h1 class="detail__title" id="detail-title" translate="no"></h1>
               <div class="detail__actions">
                 <button class="btn-play" id="detail-play" type="button" aria-label="Reproducir">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+                  <svg data-icon="play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
                 </button>
                 <button class="btn-round" id="detail-shuffle" type="button" aria-label="Reproducir en aleatorio" title="Aleatorio">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6l-2.3-2.3-4.4 4.4-1.4-1.4 4.4-4.4zM4 5.4 5.4 4l14.6 14.6V14h0v6h-6l2.3-2.3L4 5.4zM9.6 13l1.4 1.4-5.6 5.6L4 18.6z"/></svg>
+                  <svg data-icon="shuffle" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6l-2.3-2.3-4.4 4.4-1.4-1.4 4.4-4.4zM4 5.4 5.4 4l14.6 14.6V14h0v6h-6l2.3-2.3L4 5.4zM9.6 13l1.4 1.4-5.6 5.6L4 18.6z"/></svg>
                 </button>
                 <span class="meta" id="detail-stats"></span>
                 <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>
@@ -472,7 +472,7 @@
           </header>
           <ol class="tracks" id="tracks"></ol>
           <div class="selbar" id="selbar" role="toolbar" aria-label="Pistas seleccionadas" hidden>
-            <button type="button" class="icon-btn" data-sel="close" aria-label="Terminar selección"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 7.1 16.9 5.7 12 10.6 7.1 5.7 5.7 7.1l4.9 4.9-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></svg></button>
+            <button type="button" class="icon-btn" data-sel="close" aria-label="Terminar selección"><svg data-icon="close" viewBox="0 0 24 24" aria-hidden="true"><path d="M18.3 7.1 16.9 5.7 12 10.6 7.1 5.7 5.7 7.1l4.9 4.9-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></svg></button>
             <span class="meta selbar__n" data-sel="count" aria-live="polite"></span>
             <button type="button" class="btn-ghost btn-ghost--text" data-sel="all">Todas</button>
             <span class="selbar__acts">
@@ -494,7 +494,7 @@
         <header class="nowpanel__head">
           <span class="nowpanel__ctx" id="nowpanel-ctx"></span>
           <button type="button" class="ctl ctl--stroke" id="nowpanel-close" aria-label="Ocultar panel" title="Ocultar panel">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+            <svg data-icon="close" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
           </button>
         </header>
         <img class="nowpanel__cover" id="nowpanel-cover" alt="" />
@@ -504,7 +504,7 @@
             <div class="nowpanel__artist" id="nowpanel-artist" translate="no"></div>
           </div>
           <button class="like" id="nowpanel-like" type="button" aria-label="Me gusta" aria-pressed="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
+            <svg data-icon="like" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
           </button>
         </div>
         <p class="meta nowpanel__meta" id="nowpanel-meta"></p>
@@ -529,8 +529,8 @@
         <p class="meta lyrics__meta" id="lyrics-meta"></p>
         <div class="lyrics__ctl" data-state="paused">
           <button type="button" class="lyrics__play" aria-label="Reproducir">
-            <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
-            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+            <svg data-icon="play" class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+            <svg data-icon="pause" class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
           </button>
           <span class="lyrics__time lyrics__cur">0:00</span>
           <div class="lyrics__prog" role="slider" aria-label="Posición" tabindex="-1"><div class="lyrics__fill"></div></div>
@@ -551,14 +551,14 @@
         <!-- Solo en la vista «Reproduciendo» (móvil): cerrar, origen y más acciones -->
         <header class="np__top">
           <button type="button" class="ctl ctl--stroke" id="np-close" aria-label="Cerrar reproductor">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <svg data-icon="down" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
           </button>
           <div class="np__from">
             <span class="meta">Reproduciendo desde</span>
             <span class="np__ctx" id="np-ctx"></span>
           </div>
           <button type="button" class="ctl" id="np-more" aria-label="Más acciones" data-act="more">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>
+            <svg data-icon="more" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm7 0a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z"/></svg>
           </button>
         </header>
         <div class="bar__now" id="bar-now">
@@ -568,28 +568,28 @@
             <div class="bar__artist" id="bar-artist" translate="no"></div>
           </div>
           <button class="like" id="ctl-like" type="button" aria-label="Me gusta" aria-pressed="false" title="Me gusta (L)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
+            <svg data-icon="like" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5 4.6 13.3a4.8 4.8 0 0 1 6.8-6.8l.6.6.6-.6a4.8 4.8 0 0 1 6.8 6.8z"/></svg>
           </button>
         </div>
 
         <div class="bar__center">
           <div class="bar__controls">
             <button class="ctl ctl--stroke ctl--mode" id="ctl-shuffle" type="button" aria-label="Aleatorio" aria-pressed="false" title="Aleatorio">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+              <svg data-icon="shuffle" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
             </button>
             <button class="ctl" id="ctl-prev" type="button" aria-label="Anterior" title="Anterior (Ctrl+←)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+              <svg data-icon="prev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
             </button>
             <button class="ctl ctl--main" id="ctl-toggle" type="button" aria-label="Reproducir" title="Reproducir / pausa (Espacio)">
-              <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
-              <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+              <svg data-icon="play" class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+              <svg data-icon="pause" class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
               <span class="i-load" aria-hidden="true"></span>
             </button>
             <button class="ctl" id="ctl-next" type="button" aria-label="Siguiente" title="Siguiente (Ctrl+→)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+              <svg data-icon="next" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
             </button>
             <button class="ctl ctl--stroke ctl--mode" id="ctl-repeat" type="button" aria-label="Repetir: desactivado" aria-pressed="false" data-mode="off" title="Repetir">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>
+              <svg data-icon="repeat" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg>
             </button>
           </div>
           <div class="seek">
@@ -606,22 +606,22 @@
         <div class="bar__side">
           <span class="meta bar__codec" id="bar-codec"></span>
           <button class="ctl ctl--stroke ctl--mode ctl--desk" id="ctl-nowpanel" type="button" aria-label="Panel Reproduciendo" aria-pressed="false" title="Panel «Reproduciendo»">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM14 5v14"/></svg>
+            <svg data-icon="panel-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM14 5v14"/></svg>
           </button>
           <button class="ctl ctl--stroke ctl--mode" id="ctl-lyrics" type="button" aria-label="Letra" aria-pressed="false" title="Letra (Y)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 10h14M4 14h8M4 18h11M18 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7M18 13.5l3-1"/></svg>
+            <svg data-icon="lyrics" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 10h14M4 14h8M4 18h11M18 13.5v5.2a1.8 1.8 0 1 1-1.2-1.7M18 13.5l3-1"/></svg>
           </button>
           <button class="ctl ctl--stroke ctl--mode" id="ctl-devices" type="button" aria-label="Reproducir en otro dispositivo" title="Dispositivos">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 6V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/></svg>
+            <svg data-icon="devices" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 6V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/></svg>
           </button>
           <button class="ctl ctl--stroke ctl--mode fs-only-desktop" id="ctl-fullscreen" type="button" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa (F11)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <svg data-icon="fullscreen" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
           </button>
           <button class="ctl ctl--stroke ctl--mode" id="ctl-queue" type="button" aria-label="Cola de reproducción" aria-pressed="false" title="Cola (Q)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h6M15 14v7l6-3.5z"/></svg>
+            <svg data-icon="queue" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h12M4 11h12M4 16h6M15 14v7l6-3.5z"/></svg>
           </button>
           <label class="vol" title="Volumen (↑/↓)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7"/></svg>
+            <svg data-icon="volume" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7"/></svg>
             <input id="vol" type="range" min="0" max="1" step="0.01" aria-label="Volumen" />
           </label>
         </div>
@@ -648,22 +648,22 @@
       <div class="fs__lyrics" id="fs-lyrics" translate="no"></div>
       <label class="fs__vol" title="Volumen">
         <input type="range" id="fs-vol" min="0" max="1" step="0.01" aria-label="Volumen" />
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zm12.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
+        <svg data-icon="volume" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9zm12.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg>
       </label>
       <div class="fs__foot">
         <span class="meta" id="fs-cur">0:00</span>
         <div class="fs__prog" id="fs-prog"><div class="fs__fill" id="fs-fill"></div></div>
         <span class="meta" id="fs-dur">0:00</span>
         <div class="fs__ctls">
-          <button type="button" class="fs__btn" id="fs-shuffle" aria-label="Aleatorio" title="Aleatorio" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
-          <button type="button" class="fs__btn" id="fs-prev" aria-label="Anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+          <button type="button" class="fs__btn" id="fs-shuffle" aria-label="Aleatorio" title="Aleatorio" aria-pressed="false"><svg data-icon="shuffle" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></button>
+          <button type="button" class="fs__btn" id="fs-prev" aria-label="Anterior"><svg data-icon="prev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
           <button type="button" class="fs__btn fs__btn--main" id="fs-play" aria-label="Reproducir o pausar">
-            <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
-            <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
+            <svg data-icon="play" class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+            <svg data-icon="pause" class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zm8 0h4v16h-4z"/></svg>
           </button>
-          <button type="button" class="fs__btn" id="fs-next-btn" aria-label="Siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
-          <button type="button" class="fs__btn" id="fs-repeat" aria-label="Repetir" title="Repetir" aria-pressed="false" data-mode="off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
-          <button type="button" class="fs__btn" id="fs-exit" aria-label="Salir de pantalla completa" title="Salir (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
+          <button type="button" class="fs__btn" id="fs-next-btn" aria-label="Siguiente"><svg data-icon="next" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+          <button type="button" class="fs__btn" id="fs-repeat" aria-label="Repetir" title="Repetir" aria-pressed="false" data-mode="off"><svg data-icon="repeat" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></button>
+          <button type="button" class="fs__btn" id="fs-exit" aria-label="Salir de pantalla completa" title="Salir (Esc)"><svg data-icon="fullscreen-exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
         </div>
       </div>
     </div>

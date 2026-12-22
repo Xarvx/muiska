@@ -32,7 +32,7 @@ import { setupFullscreen } from "./fullscreen";
 import { setupRemote } from "./remote";
 import { setupDevices } from "./devices";
 import { setupThemes, type ThemeManager } from "./themes/manager";
-import { setupThemeUi } from "./themes/ui";
+import { ask, setupThemeUi } from "./themes/ui";
 import { clearDrop, markDrop, setupSelection, setupTouchReorder, useHandle } from "./selection";
 import { setupSession } from "./session";
 import { setupUpdates } from "./update";
@@ -193,6 +193,7 @@ let backTo: ViewName = "home";
 function showView(next: ViewName) {
   if (next === "detail" && view !== "detail") backTo = view;
   view = next;
+  document.documentElement.dataset.section = next;
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = v.dataset.view !== next));
   const navView = next === "detail" ? backTo : next;
   els.nav.querySelectorAll<HTMLElement>(".nav__item").forEach((b) => {
@@ -787,7 +788,7 @@ async function openGenre(g: Genre) {
   const back = el("button", "icon-btn", "");
   back.type = "button";
   back.setAttribute("aria-label", "Volver a explorar");
-  back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>';
+  back.innerHTML = '<svg data-icon="back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg>';
   back.addEventListener("click", closeGenre);
   head.append(back, el("h2", "genre-head__title", g.name));
   box.replaceChildren(head, el("p", "meta search__status", "Cargando…"));
@@ -918,6 +919,8 @@ $("head-settings").addEventListener("click", () => showView("settings"));
 let settingsPage: string | null = null;
 function openSettingsPage(page: string | null) {
   settingsPage = page;
+  if (page) document.documentElement.dataset.page = page;
+  else delete document.documentElement.dataset.page;
   if (page === "devices") void devices.load();
   if (page === "appearance") themeUi?.render();
   $("settings-home").hidden = page !== null;
@@ -930,6 +933,7 @@ $("settings-home").addEventListener("click", (e) => {
   if (c) openSettingsPage(c.dataset.page!);
 });
 document.querySelectorAll(".spage__back").forEach((b) => b.addEventListener("click", () => openSettingsPage(null)));
+let appVersion = "";
 const updates = setupUpdates({ toast });
 $("diag-copy").addEventListener("click", async () => {
   try {
@@ -949,6 +953,7 @@ void api
 void import("@tauri-apps/api/app")
   .then((m) => m.getVersion())
   .then((v) => {
+    appVersion = v;
     $("about-version").textContent = `VERSIÓN ${v}`;
     updates.announce(v);
   })
@@ -2723,6 +2728,7 @@ function handleBack(): boolean {
     openSettingsPage(null);
     return true;
   }
+  if (!genreOpen() && themeMgr?.nativeBack(view)) return true;
   if (genreOpen()) {
     closeGenre();
     return true;
@@ -2928,6 +2934,12 @@ $("nowpanel-queue").addEventListener("click", () => toggleQueue());
 syncNowPanel();
 
 // ---------- Temas (Ajustes → Apariencia → Temas; docs/temas/README.md) ----------
+/** Una playlist cambió desde un tema: listas, detalle abierto y «Me gusta» al día. */
+async function afterEdit(id: number) {
+  if (liked?.id === id) await loadLiked();
+  await refresh();
+  if (detailPlaylist?.id === id) await reloadDetail();
+}
 themeMgr = setupThemes({
   player,
   playlists: () => playlists,
@@ -2940,7 +2952,53 @@ themeMgr = setupThemes({
     fullscreen.syncVolume();
   },
   toast: (text) => toast(text, "ok"),
+  ask,
+  profileName,
+  appVersion: () => appVersion,
+  library: {
+    create: async (name) => {
+      const p = await api.createPlaylist(name);
+      await refresh();
+      return p;
+    },
+    rename: async (id, name) => {
+      await api.renamePlaylist(id, name);
+      await refresh();
+    },
+    remove: async (id) => {
+      const p = playlists.find((x) => x.id === id);
+      if (p) await deletePlaylistNow(p);
+    },
+    add: addRowsTo,
+    removeAt: async (id, index) => {
+      await api.removePlaylistTrack(id, index);
+      await afterEdit(id);
+    },
+    move: async (id, from, to) => {
+      await api.movePlaylistTrack(id, from, to);
+      await afterEdit(id);
+    },
+    importSpotify: async (url) => {
+      const p = await api.importPlaylist(url);
+      await refresh();
+      return p;
+    },
+    resync: async (id) => {
+      const { added, removed } = await api.resyncPlaylist(id);
+      await afterEdit(id);
+      return { added, removed };
+    },
+    download: (rows) => startDownload(rows),
+    deleteDownloads: async (ids) => {
+      await api.deleteDownloads(ids);
+      await refreshDownloads();
+    },
+  },
   openNative: (section) => {
+    if (section.startsWith("settings/")) {
+      showView("settings");
+      return openSettingsPage(section.slice("settings/".length));
+    }
     switch (section) {
       case "search":
       case "library":

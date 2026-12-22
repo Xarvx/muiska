@@ -1,5 +1,5 @@
 /**
- * Tipos de window.MuiskaAPI (versión 1) para autocompletado en tu editor.
+ * Tipos de window.MuiskaAPI (versión 2) para autocompletado en tu editor.
  *
  * Uso: copia este archivo junto a tu tema y pon al principio de theme.js:
  *   /// <reference path="muiska-api.d.ts" />
@@ -9,7 +9,8 @@
 
 declare namespace Muiska {
   type RepeatMode = "off" | "all" | "one";
-  type Section = "home" | "search" | "library" | "profile" | "settings" | "queue" | "lyrics" | "nowplaying";
+  type SettingsPage = "appearance" | "playback" | "import" | "devices" | "downloads" | "backup" | "engine" | "about";
+  type Section = "home" | "search" | "library" | "profile" | "settings" | `settings/${SettingsPage}` | "queue" | "lyrics" | "nowplaying";
   /** Una pista o su `ref`. Solo valen pistas que te dio la propia API. */
   type TrackLike = Track | string;
 
@@ -40,6 +41,99 @@ declare namespace Muiska {
     /** true en la playlist «Me gusta». */
     readonly liked: boolean;
     readonly source: "local" | "spotify";
+  }
+
+  interface Album {
+    readonly id: string;
+    readonly name: string;
+    readonly artist: string;
+    readonly year: number | null;
+    readonly cover: string | null;
+  }
+
+  interface Artist {
+    readonly id: string;
+    readonly name: string;
+    readonly subscribers: number | null;
+    readonly cover: string | null;
+  }
+
+  /** Playlist de YouTube Music (se abre con `library.onlinePlaylist`). */
+  interface OnlinePlaylist {
+    readonly id: string;
+    readonly name: string;
+    readonly owner: string | null;
+    readonly trackCount: number | null;
+    readonly cover: string | null;
+  }
+
+  /** Radio de Inicio: `library.mix(id)` da sus pistas. */
+  interface Mix {
+    readonly id: string;
+    readonly name: string;
+    readonly subtitle: string | null;
+    readonly cover: string | null;
+  }
+
+  /** Estante de Inicio. Las listas que no le tocan vienen vacías. */
+  interface Shelf {
+    readonly key: string;
+    readonly title: string;
+    readonly subtitle: string | null;
+    readonly tracks: readonly Track[];
+    readonly albums: readonly Album[];
+    readonly artists: readonly Artist[];
+    readonly playlists: readonly OnlinePlaylist[];
+    readonly mixes: readonly Mix[];
+  }
+
+  interface Collection {
+    readonly kind: "album" | "artist" | "playlist";
+    readonly id: string;
+    readonly name: string;
+    readonly subtitle: string | null;
+    readonly cover: string | null;
+    readonly tracks: readonly Track[];
+    readonly albums: readonly Album[];
+  }
+
+  interface Genre {
+    readonly id: string;
+    readonly name: string;
+    /** true si es un estado de ánimo o momento. */
+    readonly isMood: boolean;
+    readonly color: string | null;
+  }
+
+  interface Profile {
+    readonly name: string;
+    readonly plays: number;
+    readonly msPlayed: number;
+    readonly topArtists: readonly { readonly name: string; readonly plays: number; readonly cover: string | null }[];
+    readonly topTracks: readonly { readonly track: Track; readonly plays: number }[];
+    /** `playedAt`: segundos Unix. */
+    readonly recent: readonly { readonly track: Track; readonly playedAt: number }[];
+  }
+
+  interface Download extends StreamInfo {
+    readonly track: Track;
+    readonly bytes: number;
+  }
+
+  /** Ajustes de Muiska que un tema puede leer y cambiar con `app.set`. */
+  interface AppSettings {
+    motion: "full" | "subtle" | "off";
+    speed: "normal" | "fast";
+    scheme: "system" | "dark" | "light";
+    accent: "cover" | "custom";
+    /** "#rrggbb" */
+    accentColor: string;
+    prefetch: boolean;
+    autoplay: boolean;
+    nowPanel: boolean;
+    railCompact: boolean;
+    upNext: "0" | "5" | "10" | "15";
+    lang: "auto" | "es" | "en";
   }
 
   interface LyricLine {
@@ -100,6 +194,9 @@ declare namespace Muiska {
     readonly locale: string;
     /** Ajustes → Apariencia → Animaciones (también en `<html data-motion>`). */
     readonly motion: "full" | "subtle" | "off";
+    readonly settings: Readonly<AppSettings>;
+    /** Versión de Muiska. */
+    readonly appVersion: string;
   }
 
   type SettingValue = boolean | string | number;
@@ -124,10 +221,12 @@ declare namespace Muiska {
     localeChange: { locale: string };
     /** El usuario cambió el ajuste de animaciones. */
     motionChange: { motion: "full" | "subtle" | "off" };
+    /** Cambió un ajuste de Muiska de los de `app.settings`. */
+    appSettingsChange: Readonly<AppSettings>;
   }
 
   interface API {
-    readonly version: 1;
+    readonly version: 2;
     /** Instantánea inmutable; se reemplaza en cada cambio. */
     readonly state: State;
     /** Valores de las opciones de manifest.json → settings. */
@@ -175,13 +274,54 @@ declare namespace Muiska {
     readonly library: {
       playlists(): Promise<Playlist[]>;
       playlist(id: number): Promise<{ playlist: Playlist; tracks: Track[] }>;
-      search(query: string): Promise<{ tracks: Track[] }>;
+      search(query: string): Promise<{ tracks: Track[]; albums: Album[]; artists: Artist[]; playlists: OnlinePlaylist[] }>;
       lyrics(track?: TrackLike): Promise<Lyrics | null>;
+      /** Recomendaciones de Inicio; `true` pide unas nuevas. */
+      home(refresh?: boolean): Promise<Shelf[]>;
+      suggest(query: string): Promise<string[]>;
+      genres(): Promise<Genre[]>;
+      genre(id: string): Promise<{ id: string; name: string; sections: { name: string; playlists: OnlinePlaylist[] }[] }>;
+      album(id: string): Promise<Collection>;
+      artist(id: string): Promise<Collection>;
+      onlinePlaylist(id: string): Promise<Collection>;
+      radio(track: TrackLike): Promise<{ tracks: Track[] }>;
+      mix(id: string): Promise<{ tracks: Track[] }>;
+      findArtist(name: string): Promise<Artist | null>;
+      /** Escuchas de los últimos `days` días (30 por defecto; 0 = todo). */
+      profile(days?: number): Promise<Profile>;
+      createPlaylist(name: string): Promise<Playlist>;
+      renamePlaylist(id: number, name: string): Promise<void>;
+      /** Muiska pide confirmación. Devuelve si se borró. */
+      deletePlaylist(id: number): Promise<boolean>;
+      addToPlaylist(id: number, tracks: TrackLike | readonly TrackLike[]): Promise<void>;
+      removeFromPlaylist(id: number, index: number): Promise<void>;
+      moveInPlaylist(id: number, from: number, to: number): Promise<void>;
+      importSpotify(url: string): Promise<Playlist>;
+      resyncPlaylist(id: number): Promise<{ added: number; removed: number }>;
+    };
+
+    readonly downloads: {
+      list(): Promise<Download[]>;
+      add(tracks: TrackLike | readonly TrackLike[]): Promise<void>;
+      /** Muiska pide confirmación. Devuelve si se borraron. */
+      remove(tracks: TrackLike | readonly TrackLike[]): Promise<boolean>;
+    };
+
+    readonly app: {
+      /** Igual que `state.settings`. */
+      readonly settings: Readonly<AppSettings>;
+      set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): Promise<void>;
     };
 
     readonly ui: {
       close(): Promise<void>;
       openNative(section?: Section): Promise<void>;
+      /** Temas `app`: «Atrás» y Esc. Devuelve `false` si no había nada que cerrar. */
+      onBack(fn: () => boolean | void): () => void;
+      confirm(text: string, ok?: string): Promise<boolean>;
+      prompt(text: string, placeholder?: string): Promise<string | null>;
+      /** Cambia en vivo los tokens CSS de la interfaz de Muiska; `null` los quita. */
+      setTokens(tokens: Record<string, string> | null): Promise<void>;
       toast(text: string): Promise<void>;
       toggleFullscreen(): Promise<void>;
       enterFullscreen(): Promise<void>;
