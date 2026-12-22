@@ -10,6 +10,9 @@ Las descargas de cada versión están en [Releases](../../releases).
   brazo del tocadiscos nunca terminaba de animarse y el WebView dibujaba a 120 fps todo el rato.
   Ahora el brazo avanza a saltos casi invisibles (~20 % con «Sutiles», antes ~81 %). En Android el
   disco gira a 30 fps desde JS en vez de con una animación CSS infinita (~48 %, antes ~104 %).
+- **Tocar la portada del mini-reproductor en Android activaba el aleatorio.** El reproductor se
+  abría al levantar el dedo y el «click» que llega justo después caía en el botón de aleatorio de
+  la vista ya abierta. Ahora ese click se descarta.
 - **Cartel y Terminal en Android:** el ticker y el parpadeo se quedan quietos, como con
   «Sutiles», porque un bucle CSS infinito tiene el mismo coste.
 - **Inglés:** «♥ Me gusta» seguía en español al cambiar de idioma; «N ESCUCHAS» del Perfil, el

@@ -2646,6 +2646,21 @@ matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
   let d: Drag | null = null;
   const DEAD = 8;
 
+  /** Tras abrir con un toque, el «click» sintético que sigue al pointerup caería en lo que
+   *  ahora hay bajo el dedo en la vista abierta (bajo la portada, el botón de aleatorio). */
+  function swallowClick() {
+    const eat = (ev: Event) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      done();
+    };
+    const done = () => {
+      document.removeEventListener("click", eat, true);
+      clearTimeout(timer);
+    };
+    document.addEventListener("click", eat, true);
+    const timer = window.setTimeout(done, 450);
+  }
   els.bar.addEventListener("pointerdown", (e) => {
     if (!isMobile() || (e.pointerType === "mouse" && e.button !== 0)) return;
     const t = e.target as HTMLElement;
@@ -2685,7 +2700,10 @@ matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
     const g = d;
     d = null;
     if (!g.moved) {
-      if (g.opening && e.type === "pointerup") openNowPlaying();
+      if (g.opening && e.type === "pointerup") {
+        openNowPlaying();
+        swallowClick();
+      }
       return;
     }
     const v = (e.clientY - g.y0) / Math.max(1, e.timeStamp - g.t0); // px/ms (negativo = arriba)
