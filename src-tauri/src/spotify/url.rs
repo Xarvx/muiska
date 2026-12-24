@@ -38,7 +38,7 @@ pub fn parse_playlist_id(input: &str) -> AppResult<String> {
     }
 }
 
-fn is_base62_id(s: &str) -> bool {
+pub fn is_base62_id(s: &str) -> bool {
     s.len() == 22 && s.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 

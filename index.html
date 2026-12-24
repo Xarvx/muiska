@@ -120,7 +120,7 @@
             <h1 class="view__title">Biblioteca</h1>
           </header>
           <div class="hint" id="library-hint" hidden>
-            <p>¿Tienes playlists en otra plataforma? En <button type="button" class="hint__link" id="library-hint-go">Ajustes → Importación</button> puedes traerlas desde Spotify (añadiremos más después).</p>
+            <p>¿Tienes playlists en Spotify o YouTube? En <button type="button" class="hint__link" id="library-hint-go">Ajustes → Importación</button> puedes traerlas.</p>
             <button type="button" class="icon-btn" id="library-hint-close" aria-label="Descartar aviso"><svg data-icon="close" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></svg></button>
           </div>
           <div class="block">
@@ -250,6 +250,13 @@
             <div class="block">
             <div class="setting">
               <div class="setting__text">
+                <div class="setting__label">Pronunciación en alfabeto latino</div>
+                <p class="setting__hint">Junto a títulos, artistas y letras en japonés, coreano, chino, ruso y otros alfabetos: 愛してます → Aishitemasu. No traduce, solo indica cómo se lee.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Pronunciación en alfabeto latino" data-setting="romanize"></button>
+            </div>
+            <div class="setting">
+              <div class="setting__text">
                 <div class="setting__label">Animaciones</div>
                 <p class="setting__hint">Completas: entradas y transiciones suaves. Sutiles: solo cambios de estado. Ninguna: todo instantáneo.</p>
               </div>
@@ -328,6 +335,13 @@
               </div>
               <button type="button" class="switch" role="switch" aria-label="Radio automática" data-setting="autoplay"></button>
             </div>
+            <div class="setting setting--touch">
+              <div class="setting__text">
+                <div class="setting__label">Gestos</div>
+                <p class="setting__hint">Desliza una canción a la derecha para «Me gusta» y a la izquierda para quitarla de tu playlist (o ponerla a continuación). En el reproductor, desliza a los lados para cambiar de canción.</p>
+              </div>
+              <button type="button" class="switch" role="switch" aria-label="Gestos" data-setting="gestures"></button>
+            </div>
             <div class="setting setting--desktop">
               <div class="setting__text">
                 <div class="setting__label">Aviso de la siguiente canción</div>
@@ -349,15 +363,24 @@
             </div>
             <div class="block">
             <form class="import" id="import-form" autocomplete="off">
-            <label class="setting__label" for="import-url">Spotify</label>
-            <p class="setting__hint">Pega el enlace de una playlist pública. Muiska busca cada canción en YouTube Music.</p>
+            <label class="setting__label" for="import-url">Spotify o YouTube</label>
+            <p class="setting__hint">Pega el enlace de una playlist pública, o los enlaces de las canciones que quieras. Las de Spotify se buscan en YouTube Music.</p>
             <div class="import__row">
-              <input id="import-url" name="url" type="text" spellcheck="false"
-                     placeholder="open.spotify.com/playlist/…" />
+              <textarea id="import-url" name="url" rows="1" spellcheck="false" enterkeyhint="go"
+                     placeholder="open.spotify.com/playlist/…"></textarea>
               <button type="submit" id="import-btn" aria-label="Importar"><svg data-icon="import-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 7v4H6.8l3.6-3.6L9 6l-6 6 6 6 1.4-1.4L6.8 13H21V7z"/></svg></button>
             </div>
             <p class="import__status meta" id="import-status" role="status" aria-live="polite"></p>
           </form>
+            <div class="import__rest" id="import-rest" hidden>
+              <h3 class="setting__label" id="import-rest-title" translate="no"></h3>
+              <p class="setting__hint">Spotify solo enseña 100 canciones fuera de su app. Para traer las demás:</p>
+              <ol class="import__steps">
+                <li>Abre la playlist en Spotify para ordenador.</li>
+                <li>Selecciona todas las canciones con Ctrl+A y cópialas con Ctrl+C.</li>
+                <li>Pégalas aquí arriba. Muiska completa la playlist, sin límite de canciones.</li>
+              </ol>
+            </div>
             <p class="meta spage__soon">Más plataformas pronto</p>
             </div>
           </div>
@@ -441,6 +464,7 @@
             </div>
             <p class="meta" id="update-status" role="status" aria-live="polite"></p>
             <p class="setting__hint">Código abierto (GPL-3.0). Sin cuentas, sin telemetría y sin claves de pago: el catálogo viene de enlaces públicos y el audio de YouTube Music.</p>
+            <details class="license"><summary>Diccionario japonés: IPADIC</summary><pre id="ipadic-license" translate="no" lang="en"></pre></details>
             </div>
           </div>
         </section>
@@ -465,6 +489,7 @@
                 <button type="button" class="btn-ghost" id="detail-add" hidden>＋ Guardar en playlist</button>
                 <button type="button" class="btn-ghost" id="detail-download" hidden>↓ Descargar</button>
                 <button type="button" class="btn-ghost" id="detail-sync" hidden title="Volver a leer la playlist de Spotify">↻ Sincronizar</button>
+                <button type="button" class="btn-ghost" id="detail-complete" hidden>Traer el resto</button>
                 <button type="button" class="btn-ghost" id="detail-rename" hidden>Renombrar</button>
                 <button type="button" class="btn-ghost btn-ghost--danger" id="detail-delete" hidden>Eliminar</button>
               </div>
@@ -477,7 +502,8 @@
             <button type="button" class="btn-ghost btn-ghost--text" data-sel="all">Todas</button>
             <span class="selbar__acts">
               <button type="button" class="btn-ghost" data-sel="add">＋ Playlist</button>
-              <button type="button" class="btn-ghost" data-sel="queue">A la cola</button>
+              <button type="button" class="btn-ghost" data-sel="next">A continuación</button>
+              <button type="button" class="btn-ghost" data-sel="queue">A la lista</button>
               <button type="button" class="btn-ghost" data-sel="download">↓ Descargar</button>
               <button type="button" class="btn-ghost btn-ghost--danger" data-sel="remove">Quitar</button>
             </span>
@@ -540,10 +566,17 @@
 
       <aside class="queue" id="queue" aria-label="Cola de reproducción" hidden>
         <header class="queue__head">
-          <h2 class="queue__title">A continuación</h2>
-          <span class="meta" id="queue-count"></span>
+          <h2 class="queue__title">Cola</h2>
           <button type="button" class="queue__close" id="queue-close" aria-label="Cerrar cola">✕</button>
         </header>
+        <div class="queue__tabs" id="queue-tabs" role="tablist" aria-label="Qué lista se ve">
+          <button type="button" role="tab" data-queue="next" aria-selected="false"><span>A continuación</span> <b id="queue-n-next">0</b></button>
+          <button type="button" role="tab" data-queue="list" aria-selected="true"><span>Lista de reproducción</span> <b id="queue-n-list">0</b></button>
+        </div>
+        <div class="queue__info">
+          <span class="queue__from" id="queue-count"></span>
+          <button type="button" class="btn-ghost btn-ghost--text" id="queue-clear" hidden>Vaciar</button>
+        </div>
         <ol class="queue__list" id="queue-list"></ol>
       </aside>
 

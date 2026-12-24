@@ -35,6 +35,9 @@ import { setupThemes, type ThemeManager } from "./themes/manager";
 import { ask, setupThemeUi } from "./themes/ui";
 import { clearDrop, markDrop, setupSelection, setupTouchReorder, useHandle } from "./selection";
 import { setupSession } from "./session";
+import { ICONS, setupPullDown, setupSwipe, swallowClick, type SwipeAction } from "./gestures";
+import { setupRoma } from "./roma";
+import ipadicLicense from "../src-tauri/data/IPADIC-LICENSE.txt?raw";
 import { setupUpdates } from "./update";
 import {
   badgeSlot,
@@ -49,7 +52,7 @@ import {
   removeAllDownloads,
   removeDownloads,
 } from "./downloads";
-import { closeMenu, openMenu, type MenuAnchor, type MenuItem } from "./menu";
+import { closeMenu, menuIsOpen, openMenu, type MenuAnchor, type MenuItem } from "./menu";
 import { Player, type QueueContext } from "./player";
 import { motionMs, onSettings, setSetting, settings, type Settings } from "./settings";
 
@@ -129,6 +132,7 @@ const els = {
   dDelete: $<HTMLButtonElement>("detail-delete"),
   dSync: $<HTMLButtonElement>("detail-sync"),
   dDownload: $<HTMLButtonElement>("detail-download"),
+  dComplete: $<HTMLButtonElement>("detail-complete"),
 };
 
 const player = new Player();
@@ -176,12 +180,21 @@ function setStatus(text: string, tone: "ok" | "error" | "" = "") {
 }
 
 let toastTimer = 0;
-function toast(text: string, tone: "ok" | "error" = "error") {
-  els.toast.textContent = text;
+function toast(text: string, tone: "ok" | "error" = "error", action?: { label: string; run: () => void }) {
+  els.toast.replaceChildren(el("span", "", text));
+  if (action) {
+    const b = el("button", "toast__act", action.label);
+    b.type = "button";
+    b.addEventListener("click", () => {
+      els.toast.hidden = true;
+      action.run();
+    });
+    els.toast.append(b);
+  }
   els.toast.dataset.tone = tone;
   els.toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (els.toast.hidden = true), 4200);
+  toastTimer = window.setTimeout(() => (els.toast.hidden = true), action ? 6500 : 4200);
 }
 
 // ---------- Navegación ----------
@@ -190,7 +203,26 @@ let view: ViewName = "home";
 /** Vista a la que vuelve el botón "Volver" del detalle. */
 let backTo: ViewName = "home";
 
-function showView(next: ViewName) {
+/** Dónde estaba cada pantalla al salir de ella: al volver, sigue ahí. */
+const scrollMemo = new Map<string, number>();
+const stage = $("stage");
+function screenKey(): string {
+  if (view === "settings") return `settings/${settingsPage ?? ""}`;
+  if (view === "search") return genreOpen() ? "search/genre" : `search/${searchTab}`;
+  return view;
+}
+const rememberScroll = () => void scrollMemo.set(screenKey(), stage.scrollTop);
+const restoreScroll = () => stage.scrollTo({ top: scrollMemo.get(screenKey()) ?? 0 });
+
+/** `back`: se vuelve a ella (Ajustes conserva la página que estaba abierta). */
+function showView(next: ViewName, back = false) {
+  // Tocar la pestaña en la que ya estás sube al principio.
+  if (next === view && next !== "detail" && next !== "settings" && !back) {
+    stage.scrollTo({ top: 0, behavior: motionMs("med") ? "smooth" : "auto" });
+    if (next === "search" && !isMobile()) els.searchInput.focus({ preventScroll: true });
+    return;
+  }
+  rememberScroll();
   if (next === "detail" && view !== "detail") backTo = view;
   view = next;
   document.documentElement.dataset.section = next;
@@ -202,9 +234,8 @@ function showView(next: ViewName) {
     if (on) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
-  document.getElementById("stage")?.scrollTo({ top: 0 });
   if (next === "search") {
-    if (!isMobile()) els.searchInput.focus();
+    if (!isMobile()) els.searchInput.focus({ preventScroll: true });
     if (!els.searchInput.value.trim()) {
       renderRecentSearches();
       void renderGenres();
@@ -212,20 +243,20 @@ function showView(next: ViewName) {
   }
   if (next === "profile") void renderProfile();
   if (next === "settings") {
-    openSettingsPage(null);
+    if (!back) openSettingsPage(null, true);
     syncSettingsUi();
     renderDownloadSettings();
     void loadEngine();
   }
+  if (next === "detail") stage.scrollTo({ top: 0 });
+  else restoreScroll();
 }
 
 els.nav.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>(".nav__item");
   if (b) showView(b.dataset.view as ViewName);
 });
-els.back.addEventListener("click", () => {
-  showView(backTo);
-});
+els.back.addEventListener("click", () => closeDetail());
 
 // Panel izquierdo plegado: solo iconos y carátulas, con el nombre al pasar el ratón.
 function syncRail() {
@@ -780,6 +811,7 @@ async function renderGenres() {
 
 async function openGenre(g: Genre) {
   const box = $("explore-genre");
+  rememberScroll();
   $("explore-genres").hidden = true;
   $("recent-searches-block").hidden = true;
   box.hidden = false;
@@ -814,6 +846,7 @@ function closeGenre() {
   $("explore-genre").hidden = true;
   $("explore-genres").hidden = false;
   renderRecentSearches();
+  restoreScroll();
 }
 const genreOpen = () => !$("explore-genre").hidden && view === "search";
 
@@ -917,7 +950,9 @@ $("head-settings").addEventListener("click", () => showView("settings"));
 // ---------- Ajustes ----------
 // Portada de tarjetas; cada una abre su página. «Atrás» vuelve a la portada.
 let settingsPage: string | null = null;
-function openSettingsPage(page: string | null) {
+function openSettingsPage(page: string | null, fresh = false) {
+  if (fresh) scrollMemo.delete("settings/");
+  else rememberScroll();
   settingsPage = page;
   if (page) document.documentElement.dataset.page = page;
   else delete document.documentElement.dataset.page;
@@ -926,7 +961,8 @@ function openSettingsPage(page: string | null) {
   $("settings-home").hidden = page !== null;
   document.querySelectorAll<HTMLElement>(".spage").forEach((p) => (p.hidden = p.dataset.page !== page));
   document.querySelector<HTMLElement>("#view-settings .view__head")!.hidden = page !== null;
-  document.getElementById("stage")?.scrollTo({ top: 0 });
+  if (page) stage.scrollTo({ top: 0 });
+  else restoreScroll();
 }
 $("settings-home").addEventListener("click", (e) => {
   const c = (e.target as HTMLElement).closest<HTMLElement>(".scard");
@@ -1077,7 +1113,7 @@ function card(o: CardOpts): HTMLElement {
   return wrap;
 }
 
-async function selectPlaylist(id: number) {
+async function selectPlaylist(id: number, top?: number) {
   const p = playlists.find((x) => x.id === id);
   if (!p) return;
   const rows = await api.playlistTracks(id);
@@ -1088,12 +1124,12 @@ async function selectPlaylist(id: number) {
     cover: p.coverUrl,
     stats:
       `${nTracks(p.trackCount)} · ${hhmm(p.durationMs)}` +
-      (p.maybeTruncated ? " · LÍMITE EMBED 100" : "") +
+      (p.maybeTruncated ? " · PRIMERAS 100" : "") +
       (p.source === "spotify" ? ` · SINCRONIZADA ${ago(p.updatedAt)}` : ""),
     tracks: rows,
     albums: [],
     playlist: p,
-  });
+  }, top);
   // Las listas importadas no traen carátula por pista: se completan en segundo plano.
   if (rows.some((r) => !r.coverUrl)) void api.startCoverFill(p.id).catch(() => {});
 }
@@ -1109,7 +1145,30 @@ interface DetailData {
   playlist?: PlaylistSummary;
 }
 
-function openDetail(d: DetailData) {
+/** Páginas de detalle por debajo de la actual: artista → álbum → «Atrás» vuelve al artista. */
+let detailNow: DetailData | null = null;
+const detailStack: { d: DetailData; top: number }[] = [];
+
+function closeDetail() {
+  for (let e = detailStack.pop(); e; e = detailStack.pop()) {
+    if (e.d.key === DOWNLOADS_KEY) return openDownloads(false, e.top);
+    const pl = e.d.playlist;
+    if (!pl) return openDetail(e.d, e.top);
+    if (playlists.some((p) => p.id === pl.id)) return void selectPlaylist(pl.id, e.top);
+  }
+  detailNow = null;
+  showView(backTo, true);
+}
+
+/** `top`: se vuelve a una página ya abierta, en esa posición. */
+function openDetail(d: DetailData, top?: number) {
+  const same = view === "detail" && detailNow?.key === d.key;
+  if (same) top ??= stage.scrollTop;
+  else if (top === undefined) {
+    if (view === "detail" && detailNow) detailStack.push({ d: detailNow, top: stage.scrollTop });
+    else detailStack.length = 0;
+  }
+  detailNow = d;
   detailKey = d.key;
   detailTracks = d.tracks;
   detailCtx = { key: d.key, coverUrl: d.cover, name: d.title };
@@ -1131,9 +1190,11 @@ function openDetail(d: DetailData) {
   els.stats.textContent = d.stats;
   els.albumsBlock.hidden = d.albums.length === 0;
   els.albums.replaceChildren(...d.albums.map(albumCard));
+  els.dComplete.hidden = !detailPlaylist?.maybeTruncated;
   renderTracks();
   renderPlaylists();
   showView("detail");
+  if (top) stage.scrollTo({ top });
 }
 
 const KIND_LABEL: Record<CollectionKind, string> = { album: "ÁLBUM", playlist: "PLAYLIST", artist: "ARTISTA", radio: "MIX" };
@@ -1322,10 +1383,11 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
   const items: MenuItem[] = [
     { label: "Reproducir", run: o.play },
     { label: isLiked(t) ? "Quitar de «Me gusta»" : "Me gusta", hint: "L", run: () => void toggleLike(t) },
-    { label: "Reproducir a continuación", run: () => void player.playNext(t) },
-    { label: "Añadir a la cola", run: () => void player.enqueue(t) },
+    { label: "Reproducir justo después", run: () => addNext([t], true) },
+    { label: "Añadir a «A continuación»", run: () => addNext([t]) },
+    { label: "Añadir a la lista de reproducción", run: () => addToList([t]) },
     { separator: true },
-    { label: "Añadir a una playlist…", run: () => openMenu(addItems([t]), at) },
+    { label: "Guardar en una playlist…", run: () => openMenu(addItems([t]), at) },
   ];
   if (t.id > 0) {
     items.push({ label: "Elegir otra versión…", run: () => void pickVersion(t, at) });
@@ -1344,6 +1406,23 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
     items.push({ separator: true }, { label: "Quitar de la playlist", danger: true, run: () => void removeFromPlaylist(o.removeIndex!) });
   }
   return items;
+}
+
+/** «A continuación»: suena antes de seguir con la lista. `first`: la primera de todas. */
+function addNext(rows: TrackRow[], first = false) {
+  if (!rows.length) return;
+  const idle = !player.current;
+  void (first ? player.playNext(...rows) : player.queueNext(...rows));
+  if (idle) return;
+  toast(rows.length > 1 ? `${rows.length} canciones en «A continuación»` : first ? "Suena justo después de esta" : "Añadida a «A continuación»", "ok");
+}
+/** Al final de la lista de reproducción (la que está sonando). */
+function addToList(rows: TrackRow[]) {
+  if (!rows.length) return;
+  const idle = !player.current;
+  void player.enqueue(...rows);
+  if (idle) return;
+  toast(rows.length > 1 ? `${rows.length} canciones al final de la lista` : "Añadida al final de la lista de reproducción", "ok");
 }
 
 /// Corrección manual: si la versión de YouTube Music no es la buena, se elige otra de la búsqueda.
@@ -1387,6 +1466,16 @@ async function playPlaylist(p: PlaylistSummary) {
   }
 }
 
+async function withTracks(p: PlaylistSummary, f: (rows: TrackRow[]) => void) {
+  try {
+    const rows = await api.playlistTracks(p.id);
+    if (!rows.length) return toast("La playlist está vacía");
+    f(rows);
+  } catch (err) {
+    toast(errMessage(err));
+  }
+}
+
 async function deletePlaylistNow(pl: PlaylistSummary) {
   try {
     await api.deletePlaylist(pl.id);
@@ -1407,6 +1496,8 @@ function playlistMenu(p: PlaylistSummary, at: MenuAnchor): MenuItem[] {
   const items: MenuItem[] = [
     { label: "Abrir", run: () => void selectPlaylist(p.id) },
     { label: "Reproducir", run: () => void playPlaylist(p) },
+    { label: "Añadir a «A continuación»", run: () => void withTracks(p, addNext) },
+    { label: "Añadir a la lista de reproducción", run: () => void withTracks(p, addToList) },
   ];
   if (isLocal(p) && !isLikedPl(p)) {
     items.push({
@@ -1553,7 +1644,7 @@ function fmtBytes(n: number) {
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
-function openDownloads(refresh = false) {
+function openDownloads(refresh = false, top?: number) {
   // Con pista de la biblioteca: se reproduce como esa pista; si no, como video suelto (id < 0).
   const rows: TrackRow[] = downloadList().map((d, i) => ({
     id: d.trackId ?? -(i + 1) * 1_000_003,
@@ -1585,7 +1676,7 @@ function openDownloads(refresh = false) {
     stats,
     tracks: rows,
     albums: [],
-  });
+  }, top);
 }
 
 function renderDownloadSettings() {
@@ -1670,12 +1761,29 @@ async function moveTrack(from: number, to: number, keepFocus: boolean) {
   }
 }
 
-async function removeFromPlaylist(index: number) {
+async function removeFromPlaylist(index: number, focus = true) {
   if (!detailPlaylist) return;
-  try {
-    await api.removePlaylistTrack(detailPlaylist.id, index);
+  const { id, name } = detailPlaylist;
+  const gone = detailTracks[index];
+  const isLikes = isLikedPl(detailPlaylist);
+  const after = async () => {
+    if (isLikes) await loadLiked();
     await refresh();
-    await reloadDetail(Math.min(index, detailTracks.length - 2));
+  };
+  try {
+    await api.removePlaylistTrack(id, index);
+    await after();
+    await reloadDetail(focus ? Math.min(index, detailTracks.length - 2) : undefined);
+    toast(isLikes ? "Quitada de «Me gusta»" : `Quitada de «${name}»`, "ok", {
+      label: "Deshacer",
+      run: () =>
+        void (async () => {
+          const s = await api.addLibraryTracks(id, [gone.id]);
+          if (index < s.trackCount - 1) await api.movePlaylistTrack(id, s.trackCount - 1, index);
+          await after();
+          if (detailPlaylist?.id === id) await reloadDetail();
+        })().catch((err) => toast(errMessage(err))),
+    });
   } catch (err) {
     toast(errMessage(err));
   }
@@ -1765,7 +1873,7 @@ let lastResults: SearchResults | null = null;
 let lastQuery = "";
 const exhausted = new Set<Exclude<SearchTab, "all">>();
 const MORE_STEP = 24;
-const MORE_MAX = 100;
+const MORE_MAX = 300;
 let searchRows: TrackRow[] = [];
 const searchCtx: QueueContext = { key: "search", coverUrl: null, name: "Búsqueda" };
 
@@ -1884,7 +1992,7 @@ function selectSearchTab(kind: SearchTab) {
   searchTab = kind;
   els.searchTabs.querySelectorAll<HTMLElement>("button").forEach((x) => x.setAttribute("aria-selected", String(x.dataset.kind === kind)));
   renderResults();
-  document.getElementById("stage")?.scrollTo({ top: 0 });
+  stage.scrollTo({ top: 0 });
 }
 els.searchTabs.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-kind]");
@@ -2030,10 +2138,8 @@ const selection = setupSelection({
   rows: () => detailTracks,
   editable: () => isLocal(detailPlaylist),
   add: (anchor, rows) => openAddMenu(anchor, rows),
-  queue: (rows) => {
-    void player.enqueue(...rows);
-    toast(rows.length === 1 ? "1 canción en la cola" : `${rows.length} canciones en la cola`, "ok");
-  },
+  next: (rows) => addNext(rows),
+  queue: (rows) => addToList(rows),
   download: (rows) => void startDownload(rows),
   remove: (indexes) => void removeManyFromPlaylist(indexes),
 });
@@ -2130,6 +2236,66 @@ async function refresh() {
   themeMgr?.playlistsChanged();
 }
 
+/**
+ * Lo pegado puede ser: el enlace de una playlist de Spotify, el de una de YouTube (completa) o
+ * los enlaces de las canciones copiados desde Spotify, sin límite de cuántas.
+ */
+async function importText(text: string): Promise<PlaylistSummary> {
+  const songs = [...text.matchAll(/(?:\/track\/|spotify:track:)([A-Za-z0-9]{22})/g)].map((m) => m[1]);
+  if (songs.length) {
+    const r = await api.importSpotifyTracks(songs, "");
+    const n = nTracks(r.playlist.trackCount).toLowerCase();
+    const lost = r.failed ? ` · ${r.failed} no disponibles` : "";
+    setStatus((r.completed ? `«${r.playlist.name}» completa: ${n}` : `${n} importadas`) + lost, "ok");
+    return r.playlist;
+  }
+  const yt = /(?:youtube\.com|youtu\.be)\/\S*[?&]list=([\w-]+)/.exec(text)?.[1];
+  if (yt) {
+    const c = await api.openCollection("playlist", yt);
+    if (!c.tracks.length) throw new Error("La playlist está vacía");
+    const p = await api.createPlaylist(c.name);
+    const done = await api.addYtTracks(p.id, rowsToNew(c.tracks.map(toTrackRow)).yt);
+    setStatus(`${done.trackCount} pistas importadas`, "ok");
+    return done;
+  }
+  const p = await api.importPlaylist(text);
+  setStatus(`${p.trackCount} pistas importadas`, "ok");
+  return p;
+}
+void listen<{ done: number; total: number }>("import-progress", ({ payload: { done, total } }) => {
+  if (done < total) setStatus(`Leyendo canciones… ${done} de ${total}`);
+});
+
+let restFor = 0;
+/** Spotify solo deja leer 100 desde fuera: se explica cómo traer las demás. */
+function askForRest(p: PlaylistSummary, total: number | null) {
+  if (view !== "settings" || settingsPage !== "import") {
+    showView("settings");
+    openSettingsPage("import");
+  }
+  $("import-rest-title").textContent = total
+    ? `«${p.name}»: ${t("{0} de {1} canciones", { 0: p.trackCount, 1: total })}`
+    : `«${p.name}»`;
+  $("import-rest").hidden = false;
+  restFor = p.id;
+  setStatus("");
+  $("import-rest").scrollIntoView({ block: "nearest" });
+}
+els.dComplete.addEventListener("click", () => {
+  const p = detailPlaylist;
+  if (!p) return;
+  askForRest(p, null);
+  void api
+    .spotifyTotal(p.sourceId)
+    .then((n) => n && settingsPage === "import" && askForRest(p, n))
+    .catch(() => {});
+});
+els.input.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey) return;
+  e.preventDefault();
+  els.form.requestSubmit();
+});
+
 els.form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const url = els.input.value.trim();
@@ -2138,10 +2304,16 @@ els.form.addEventListener("submit", async (e) => {
   els.btn.disabled = true;
   setStatus("Leyendo playlist…");
   try {
-    const p = await api.importPlaylist(url);
+    const p = await importText(url);
     els.input.value = "";
-    setStatus(`${p.trackCount} pistas importadas${p.maybeTruncated ? " (máx. 100)" : ""}`, "ok");
+    if (p.id === restFor) $("import-rest").hidden = true;
     await refresh();
+    if (p.maybeTruncated) {
+      setStatus("Spotify solo enseña las 100 primeras.", "ok");
+      const total = await api.spotifyTotal(p.sourceId).catch(() => null);
+      if (total && total > p.trackCount) return askForRest(p, total);
+      if (total) setStatus(`${p.trackCount} pistas importadas`, "ok");
+    }
     await selectPlaylist(p.id);
   } catch (err) {
     setStatus(errMessage(err), "error");
@@ -2153,7 +2325,7 @@ els.form.addEventListener("submit", async (e) => {
 // ---------- Barra de reproducción ----------
 let lastCtxKey: string | null = null;
 player.on("trackChange", ({ track, context }) => {
-  $("np-ctx").textContent = context?.name ?? "Cola";
+  $("np-ctx").textContent = context?.name ?? "Lista de reproducción";
   if (context && context.key !== lastCtxKey) {
     lastCtxKey = context.key;
     rememberContext(context);
@@ -2322,28 +2494,62 @@ const devices = setupDevices({
   menuButton: $<HTMLButtonElement>("ctl-devices"),
 });
 
+/** Pestaña del panel: lo añadido a mano o la lista que suena. */
+let queueTab: "next" | "list" = "list";
 function toggleQueue(open = els.queue.hidden) {
   if (open && lyricsPanel.isOpen()) lyricsPanel.toggle(false);
   els.queue.hidden = !open;
   els.queueBtn.setAttribute("aria-pressed", String(open));
-  if (open) renderQueue();
+  if (open) {
+    queueTab = player.upNextList.length ? "next" : "list";
+    renderQueue();
+    showCurrentInQueue();
+  }
 }
 els.queueBtn.addEventListener("click", () => toggleQueue());
 $("queue-close").addEventListener("click", () => toggleQueue(false));
+$("queue-tabs").addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-queue]");
+  if (!b) return;
+  queueTab = b.dataset.queue as typeof queueTab;
+  renderQueue();
+  if (queueTab === "list") showCurrentInQueue();
+  else els.queueList.scrollTop = 0;
+});
+$("queue-clear").addEventListener("click", () => player.clearUpNext());
+const showCurrentInQueue = () => els.queueList.querySelector(".q.is-current")?.scrollIntoView({ block: "nearest" });
 
 function renderQueue() {
   if (els.queue.hidden) return;
   const q = player.queueList;
   const cur = player.currentIndex;
-  els.queueCount.textContent = q.length ? nTracks(q.length) : "";
-  if (!q.length) {
-    els.queueList.replaceChildren(el("li", "queue__empty meta", "Nada en cola"));
+  const mine = player.upNextList.length;
+  const inList = q.reduce((n, _, i) => n + (player.isUpNext(i) ? 0 : 1), 0);
+  $("queue-n-next").textContent = String(mine);
+  $("queue-n-list").textContent = String(inList);
+  $("queue-tabs").querySelectorAll<HTMLElement>("[data-queue]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.queue === queueTab)));
+  els.queueCount.textContent =
+    queueTab === "next" ? "Suenan antes de seguir con la lista." : (player.queueContext?.name ?? "");
+  els.queueCount.toggleAttribute("data-name", queueTab === "list");
+  $("queue-clear").hidden = queueTab !== "next" || !mine;
+  const top = els.queueList.scrollTop;
+  const rows = q.map((t, i) => ({ t, i })).filter(({ i }) => player.isUpNext(i) === (queueTab === "next") || i === cur);
+  // En «A continuación» la que suena encabeza la lista; en la otra solo sale si es suya.
+  const shown = queueTab === "next" ? rows : rows.filter(({ i }) => i !== cur || !player.isUpNext(i));
+  if (queueTab === "next" ? !mine : !shown.length) {
+    const p = el("li", "queue__empty");
+    p.append(
+      el("p", "queue__big", queueTab === "next" ? "Nada añadido todavía" : "Nada en la lista"),
+      el("p", "", queueTab === "next" ? "Usa «Añadir a «A continuación»» en el menú de una canción: sonará antes de seguir con la lista." : "Reproduce una playlist, un álbum o una canción y aparecerá aquí."),
+    );
+    els.queueList.replaceChildren(p);
     return;
   }
   els.queueList.replaceChildren(
-    ...q.map((t, i) => {
-      const li = el("li", "q" + (i === cur ? " is-current" : ""));
+    ...shown.map(({ t, i }) => {
+      const li = el("li", "q" + (i === cur ? " is-current" : i < cur ? " is-past" : ""));
       li.tabIndex = 0;
+      li.dataset.index = String(i);
       const img = el("img", "q__cover");
       img.alt = "";
       img.loading = "lazy";
@@ -2367,12 +2573,72 @@ function renderQueue() {
       li.addEventListener("keydown", (e) => {
         if (e.key === "Enter") go();
       });
+      attachMenu(li, (at) => queueMenu(t, i, at));
       return li;
     }),
   );
-  els.queueList.querySelector(".q.is-current")?.scrollIntoView({ block: "nearest" });
+  els.queueList.scrollTop = top;
+}
+function queueMenu(t: TrackRow, i: number, at: MenuAnchor): MenuItem[] {
+  const items: MenuItem[] = [{ label: isLiked(t) ? "Quitar de «Me gusta»" : "Me gusta", run: () => void toggleLike(t) }];
+  if (i !== player.currentIndex) {
+    items.unshift(
+      { label: "Reproducir ahora", run: () => void player.playIndex(i) },
+      { label: "Reproducir justo después", run: () => player.bringNext(i) },
+    );
+    items.push({ label: "Quitar de la cola", danger: true, run: () => player.removeFromQueue(i) });
+  }
+  items.splice(-1, 0, { label: "Guardar en una playlist…", run: () => openMenu(addItems([t]), at) });
+  return items;
 }
 player.on("queueChange", renderQueue);
+player.on("trackChange", () => queueMicrotask(() => !els.queue.hidden && showCurrentInQueue()));
+
+// ---------- Deslizar canciones ----------
+const likeSwipe = (t: TrackRow): SwipeAction => ({
+  label: isLiked(t) ? "Quitar de «Me gusta»" : "Me gusta",
+  icon: ICONS.heart,
+  tone: "accent",
+  run: () => void toggleLike(t),
+});
+const nextSwipe = (t: TrackRow): SwipeAction => ({ label: "A continuación", icon: ICONS.next, tone: "plain", run: () => addNext([t]) });
+setupSwipe({
+  root: els.tracks,
+  item: ".trk",
+  actions: (li) => {
+    const i = Number(li.dataset.index);
+    const t = detailTracks[i];
+    if (!t || selection.active) return null;
+    return {
+      right: likeSwipe(t),
+      left: isLocal(detailPlaylist)
+        ? { label: "Quitar", icon: ICONS.remove, tone: "danger", leave: true, run: () => void removeFromPlaylist(i, false) }
+        : nextSwipe(t),
+    };
+  },
+});
+setupSwipe({
+  root: els.searchResults,
+  item: ".trk",
+  actions: (li) => {
+    const t = searchRows[Number(li.dataset.index)];
+    return t ? { right: likeSwipe(t), left: nextSwipe(t) } : null;
+  },
+});
+setupSwipe({
+  root: els.queueList,
+  item: ".q",
+  actions: (li) => {
+    const i = Number(li.dataset.index);
+    const t = player.queueList[i];
+    if (!t) return null;
+    if (i === player.currentIndex) return { right: likeSwipe(t) };
+    return { right: likeSwipe(t), left: { label: "Quitar", icon: ICONS.remove, tone: "danger", leave: true, run: () => player.removeFromQueue(i) } };
+  },
+});
+const sheetPanels = () => isMobile() && settings.gestures;
+setupPullDown({ handle: $("queue").querySelector<HTMLElement>(".queue__head")!, panel: els.queue, enabled: sheetPanels, close: () => toggleQueue(false) });
+setupPullDown({ handle: $("lyrics").querySelector<HTMLElement>(".lyrics__head")!, panel: $("lyrics"), enabled: sheetPanels, close: () => lyricsPanel.toggle(false) });
 
 els.toggle.addEventListener("click", () => player.toggle());
 els.next.addEventListener("click", () => void player.next());
@@ -2693,14 +2959,14 @@ function closeNowPlaying() {
  * Android salga de la app. MainActivity.kt llama a `window.__muiskaBack()`.
  */
 function handleBack(): boolean {
+  if (menuIsOpen()) {
+    closeMenu();
+    return true;
+  }
   if (themeUi?.handleBack()) return true;
   if (themeMgr?.handleBack()) return true;
   if (fullscreen.isOpen()) {
     void fullscreen.toggle(false);
-    return true;
-  }
-  if (document.querySelector(".menu")) {
-    closeMenu();
     return true;
   }
   if (updates.handleBack()) return true;
@@ -2721,7 +2987,7 @@ function handleBack(): boolean {
     return true;
   }
   if (view === "detail") {
-    showView(backTo);
+    closeDetail();
     return true;
   }
   if (view === "settings" && settingsPage) {
@@ -2773,25 +3039,35 @@ matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
     y: number;
     moved: boolean;
     opening: boolean;
+    x0: number;
+    /** El gesto resultó ser lateral (cambiar de canción). */
+    side: boolean;
   }
   let d: Drag | null = null;
   const DEAD = 8;
 
-  /** Tras abrir con un toque, el «click» sintético que sigue al pointerup caería en lo que
-   *  ahora hay bajo el dedo en la vista abierta (bajo la portada, el botón de aleatorio). */
-  function swallowClick() {
-    const eat = (ev: Event) => {
-      ev.stopPropagation();
-      ev.preventDefault();
-      done();
-    };
-    const done = () => {
-      document.removeEventListener("click", eat, true);
-      clearTimeout(timer);
-    };
-    document.addEventListener("click", eat, true);
-    const timer = window.setTimeout(done, 450);
+  /** Desliza a los lados para cambiar de canción: la barra entera en el mini, la portada en grande. */
+  function slideTrack(dx: number, fire: boolean) {
+    const n = npOpen() ? els.barCover : $("bar-now");
+    const ms = motionMs("fast");
+    const go = fire && (dx < 0 ? player.currentIndex < player.queueList.length - 1 || player.repeat === "all" : player.currentIndex > 0);
+    const clear = () => (n.style.transition = n.style.transform = n.style.opacity = "");
+    n.style.transition = ms ? `transform ${ms}ms var(--ease), opacity ${ms}ms var(--ease)` : "none";
+    n.style.transform = go ? `translateX(${Math.sign(dx) * 40}%)` : "";
+    n.style.opacity = go ? "0" : "";
+    window.setTimeout(() => {
+      if (!go) return clear();
+      // La siguiente entra por el lado contrario.
+      void (dx < 0 ? player.next() : player.prev(true));
+      n.style.transition = "none";
+      n.style.transform = `translateX(${-Math.sign(dx) * 24}%)`;
+      void n.offsetWidth;
+      n.style.transition = ms ? `transform ${ms}ms var(--ease), opacity ${ms}ms var(--ease)` : "none";
+      n.style.transform = n.style.opacity = "";
+      window.setTimeout(clear, ms + 20);
+    }, ms);
   }
+  let tapAt = 0;
   els.bar.addEventListener("pointerdown", (e) => {
     if (!isMobile() || (e.pointerType === "mouse" && e.button !== 0)) return;
     const t = e.target as HTMLElement;
@@ -2800,13 +3076,30 @@ matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
     if (opening && !player.current) return;
     if (!opening && !t.closest(".np__top, .bar__cover, .bar__text")) return;
     const base = opening ? els.bar.getBoundingClientRect().top : 0;
-    d = { id: e.pointerId, y0: e.clientY, t0: e.timeStamp, base, y: base, moved: false, opening };
+    d = { id: e.pointerId, y0: e.clientY, t0: e.timeStamp, base, y: base, moved: false, opening, x0: e.clientX, side: false };
   });
 
   els.bar.addEventListener("pointermove", (e) => {
     if (!d || e.pointerId !== d.id) return;
     const dy = e.clientY - d.y0;
+    const dx = e.clientX - d.x0;
+    if (d.side) {
+      const n = npOpen() ? els.barCover : $("bar-now");
+      n.style.transition = "none";
+      n.style.transform = `translateX(${dx}px)`;
+      n.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / 320));
+      return;
+    }
     if (!d.moved) {
+      if (settings.gestures && Math.abs(dx) >= DEAD && Math.abs(dx) > Math.abs(dy)) {
+        d.moved = d.side = true;
+        try {
+          els.bar.setPointerCapture(e.pointerId);
+        } catch {
+          /* igual que abajo */
+        }
+        return;
+      }
       if (Math.abs(dy) < DEAD) return;
       // Al abrir solo cuenta hacia arriba; al cerrar, hacia abajo.
       if ((d.opening && dy > 0) || (!d.opening && dy < 0)) {
@@ -2834,8 +3127,21 @@ matchMedia(MOBILE_QUERY).addEventListener("change", (m) => {
       if (g.opening && e.type === "pointerup") {
         openNowPlaying();
         swallowClick();
+      } else if (e.type === "pointerup" && settings.gestures && (e.target as HTMLElement).closest(".bar__cover")) {
+        // Dos toques en la portada: «Me gusta» (nunca lo quita).
+        if (e.timeStamp - tapAt < 320) {
+          tapAt = 0;
+          popLike(els.like);
+          if (!isLiked(player.current)) void toggleLike(player.current);
+        } else tapAt = e.timeStamp;
       }
       return;
+    }
+    if (g.side) {
+      const dx = e.clientX - g.x0;
+      const fast = Math.abs(dx) / Math.max(1, e.timeStamp - g.t0) > 0.45;
+      swallowClick();
+      return slideTrack(dx, e.type === "pointerup" && (Math.abs(dx) > 80 || (fast && Math.abs(dx) > 28)));
     }
     const v = (e.clientY - g.y0) / Math.max(1, e.timeStamp - g.t0); // px/ms (negativo = arriba)
     if (g.opening) {
@@ -2894,7 +3200,7 @@ function syncNowPanel() {
   $("ctl-nowpanel").setAttribute("aria-pressed", String(settings.nowPanel));
   panel.hidden = !settings.nowPanel || !t;
   if (!t) return;
-  $("nowpanel-ctx").textContent = player.queueContext?.name ?? "Cola";
+  $("nowpanel-ctx").textContent = player.queueContext?.name ?? "Lista de reproducción";
   const cover = coverSrc(t.coverUrl ?? player.queueContext?.coverUrl ?? null);
   const img = $<HTMLImageElement>("nowpanel-cover");
   if (img.getAttribute("src") !== cover) {
@@ -3029,3 +3335,5 @@ themeMgr = setupThemes({
 themeUi = setupThemeUi({ manager: themeMgr, mount: $("themes-block"), toast });
 void themeMgr.init();
 setupSession(player);
+setupRoma();
+$("ipadic-license").textContent = ipadicLicense;

@@ -190,6 +190,10 @@ export interface AppError {
 
 export const api = {
   importPlaylist: (url: string) => invoke<PlaylistSummary>("import_spotify_playlist", { url }),
+  /** Canciones que dice Spotify que tiene la playlist (importar trae hasta 100). */
+  spotifyTotal: (url: string) => invoke<number | null>("spotify_playlist_total", { url }),
+  importSpotifyTracks: (ids: string[], name: string) =>
+    invoke<{ playlist: PlaylistSummary; completed: boolean; failed: number }>("import_spotify_tracks", { ids, name }),
   listPlaylists: () => invoke<PlaylistSummary[]>("list_playlists"),
   playlistTracks: (playlistId: number) => invoke<TrackRow[]>("get_playlist_tracks", { playlistId }),
   prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),

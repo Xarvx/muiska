@@ -57,7 +57,7 @@ async fn ensure_local(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<()
     }
 }
 
-async fn order(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<Vec<i64>> {
+pub(super) async fn order(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<Vec<i64>> {
     let rows: Vec<(i64,)> =
         sqlx::query_as("SELECT track_id FROM playlist_tracks WHERE playlist_id = ?1 ORDER BY position")
             .bind(id)
@@ -68,7 +68,7 @@ async fn order(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResult<Vec<i64>>
 
 /// Reescribe las posiciones (la clave primaria incluye `position`, así que no se
 /// puede desplazar fila a fila sin colisiones transitorias).
-async fn write_order(tx: &mut Transaction<'_, Sqlite>, id: i64, ids: &[i64]) -> AppResult<()> {
+pub(super) async fn write_order(tx: &mut Transaction<'_, Sqlite>, id: i64, ids: &[i64]) -> AppResult<()> {
     sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1").bind(id).execute(&mut **tx).await?;
     for (pos, track_id) in ids.iter().enumerate() {
         sqlx::query("INSERT INTO playlist_tracks (playlist_id, position, track_id) VALUES (?1, ?2, ?3)")

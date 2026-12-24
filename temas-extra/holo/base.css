@@ -56,13 +56,13 @@ html[lang="es"] .switch::after { content: "NO"; } html[lang="es"] .switch[aria-c
 .chip[aria-checked="true"] { background: var(--accent); color: var(--accent-ink); } .chip[aria-checked="true"]::before { content: none; }
 
 /* Campos: solo una línea con las esquinas dobladas. */
-.newpl input, .detail__rename, .menu__new input, .import input, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input, .search {
+.newpl input, .detail__rename, .menu__new input, .import input, .import textarea, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input, .search {
   background: linear-gradient(var(--fl, var(--text-muted)), var(--fl, var(--text-muted))) bottom / 100% 1px no-repeat, linear-gradient(var(--fl, var(--text-muted)), var(--fl, var(--text-muted))) left bottom / 1px 6px no-repeat, linear-gradient(var(--fl, var(--text-muted)), var(--fl, var(--text-muted))) right bottom / 1px 6px no-repeat;
   border: 0; border-radius: 0; font-family: var(--font-display); font-weight: 400;
 }
-:is(.newpl input, .detail__rename, .menu__new input, .import input, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input):focus, .search:focus-within { --fl: var(--holo); outline: none; box-shadow: none; }
+:is(.newpl input, .detail__rename, .menu__new input, .import input, .import textarea, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input):focus, .search:focus-within { --fl: var(--holo); outline: none; box-shadow: none; }
 .search { background-color: var(--bg-primary); } .search input { font-weight: 400; font-size: 18px; }
-.import input { height: 42px; font-size: 15px; } .import button { height: 42px; width: 48px; border-radius: 2px; margin-left: 8px; }
+.import :is(input, textarea) { height: 42px; font-size: 15px; } .import button { height: 42px; width: 48px; border-radius: 2px; margin-left: 8px; }
 
 /* Barras: línea fina, relleno azul y tirador con halo. */
 .seek__track::before, .seek__buf, .seek__fill, .seek__track:hover::before, .seek__track:hover .seek__buf, .seek__track:hover .seek__fill { height: 2px; border-radius: 0; }
@@ -108,7 +108,7 @@ html[lang="es"] .switch::after { content: "NO"; } html[lang="es"] .switch[aria-c
 .tdialog__row { gap: 0; margin: 0; border-top: 1px solid var(--line); }
 .tdialog__row .btn-ghost { flex: 1; height: 50px; background: none; box-shadow: none; color: var(--text-primary); } .tdialog__row .btn-ghost + .btn-ghost { border-left: 1px solid var(--line); }
 .update { border-radius: 2px; border-top: 2px solid var(--holo); } .update__title { font-weight: 300; font-size: 22px; color: var(--accent); }
-.queue, .lyrics, .nowpanel { background: var(--surface-1); } .queue__head { border-bottom: 2px solid var(--holo); }
+.queue, .lyrics, .nowpanel { background: var(--surface-1); } .queue__tabs { border-bottom: 2px solid var(--holo); }
 .ly { font-weight: 300; letter-spacing: 0; } .lyrics__body.is-synced .ly.is-active { font-weight: 400; border-left-color: var(--holo); }
 .lyrics__play { border-radius: 0; background: none; color: var(--text-primary); }
 .back { border-radius: 0; background: none; backdrop-filter: none; padding-left: 0; }

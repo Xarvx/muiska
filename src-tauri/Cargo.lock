@@ -48,6 +48,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "any_ascii"
+version = "0.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90c6333e01ba7235575b6ab53e5af10f1c327927fd97c36462917e289557ea64"
+
+[[package]]
 name = "anyhow"
 version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2466,7 +2472,9 @@ dependencies = [
 name = "muiska"
 version = "0.4.0"
 dependencies = [
+ "any_ascii",
  "base64 0.22.1",
+ "brotli",
  "getrandom 0.3.4",
  "if-addrs",
  "include_dir",

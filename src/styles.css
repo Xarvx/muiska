@@ -69,7 +69,9 @@ html {
   touch-action: manipulation;
   overscroll-behavior: none;
 }
-button, a, [role="button"], [role="option"], .trk, .card, .q { touch-action: manipulation; }
+button, a, [role="button"], [role="option"], .card { touch-action: manipulation; }
+/* Arriba y abajo desplaza la lista; a los lados es un gesto de la fila (gestures.ts). */
+.trk, .q { touch-action: pan-y; }
 :focus:not(:focus-visible) { outline: none; }
 
 body {
@@ -139,7 +141,7 @@ svg { display: block; fill: currentColor; }
 
 .import__row { display: flex; }
 
-.import input {
+.import input, .import textarea {
   flex: 1;
   min-width: 0;
   height: 34px;
@@ -153,8 +155,9 @@ svg { display: block; fill: currentColor; }
   outline: none;
   transition: border-color var(--t-fast) var(--ease);
 }
-.import input:focus { border-color: var(--accent); }
-.import input::placeholder { color: var(--text-muted); }
+.import textarea { padding-block: 9px; resize: none; line-height: 1.3; overflow: hidden; white-space: nowrap; }
+.import input:focus, .import textarea:focus { border-color: var(--accent); }
+.import input::placeholder, .import textarea::placeholder { color: var(--text-muted); }
 
 .import button {
   width: 38px;
@@ -208,7 +211,7 @@ svg { display: block; fill: currentColor; }
 }
 
 /* ---------- Stage ---------- */
-.stage { overflow-y: auto; min-height: 0; }
+.stage { overflow-x: hidden; overflow-y: auto; min-height: 0; }
 
 .empty {
   min-height: 60vh;
@@ -625,6 +628,10 @@ html.is-maximized .wc .i-restore { display: block; }
 }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
 ::-webkit-scrollbar-corner { background: transparent; }
+/* En pantallas táctiles nada enseña barra horizontal: se desliza con el dedo, como en una app. */
+@media (pointer: coarse) {
+  ::-webkit-scrollbar:horizontal { height: 0; display: none; }
+}
 
 /* ---------- Botones secundarios ---------- */
 .btn-ghost {
@@ -716,10 +723,12 @@ html.is-maximized .wc .i-restore { display: block; }
 .menu__sep { height: 1px; margin: 4px 2px; background: var(--line); }
 .menu-backdrop { position: fixed; inset: 0; z-index: 49; background: var(--overlay); animation: fade-in var(--t-med) var(--ease); }
 @keyframes fade-in { from { opacity: 0; } }
+/* Con una hoja abierta lo de atrás se queda quieto. */
+html.has-sheet :is(.stage, .queue__list, .lyrics__body, .cards--row, .picks) { overflow: hidden; }
 /* Hoja inferior: móvil y pantallas táctiles. Objetivos ≥ 48 px, sin pulsado largo obligatorio. */
 .menu--sheet {
   left: 0; right: 0; bottom: 0; top: auto;
-  max-width: none; max-height: 75vh;
+  max-width: none; max-height: 75vh; overscroll-behavior: contain; touch-action: pan-y;
   padding: 6px 8px calc(10px + env(safe-area-inset-bottom));
   border-radius: 10px 10px 0 0; border-width: 1px 0 0;
   animation: sheet-in var(--t-med) var(--ease);
@@ -779,12 +788,77 @@ html.is-maximized .wc .i-restore { display: block; }
 }
 html.has-titlebar .queue { top: var(--title-h); }
 @keyframes queue-in { from { transform: translateX(16px); opacity: 0; } }
-.queue__head { display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 10px; border-bottom: 1px solid var(--line); }
+.queue__head { display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 10px; touch-action: none; }
+.queue__tabs { display: flex; padding: 0 16px; gap: 18px; border-bottom: 1px solid var(--line); }
+.queue__tabs button {
+  display: flex; align-items: baseline; gap: 6px; padding: 8px 0 10px; margin-bottom: -1px;
+  background: none; border: 0; border-bottom: 2px solid transparent; color: var(--text-secondary); cursor: pointer;
+  font-weight: 600; font-size: 13px; white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.queue__tabs button:hover { color: var(--text-primary); }
+.queue__tabs button[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); }
+.queue__tabs button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.queue__tabs b { font: 500 11px var(--font-mono); color: var(--text-muted); }
+.queue__info { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 6px 16px 0; }
+.queue__from { flex: 1; min-width: 0; font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) { .queue__tabs button { min-height: 44px; align-items: center; } }
 .queue__title { flex: 1; font-size: 18px; font-weight: 700; letter-spacing: -0.03em; }
 .queue__close { background: none; border: 0; color: var(--text-secondary); cursor: pointer; font: 14px var(--font-mono); padding: 6px; }
 .queue__close:hover { color: var(--text-primary); }
-.queue__list { list-style: none; overflow-y: auto; padding: 6px 0 12px; }
-.queue__empty { padding: 20px 16px; }
+.queue__list { flex: 1; list-style: none; overflow-x: hidden; overflow-y: auto; padding: 6px 0 12px; }
+.queue__empty { display: grid; gap: 6px; padding: 28px 16px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.queue__big { font-size: 16px; font-weight: 600; color: var(--text-primary); }
+.q.is-past { opacity: 0.55; }
+
+/* ---------- Deslizar una fila ---------- */
+.trk, .q { position: relative; }
+.is-swiping { z-index: 1; animation: none !important; will-change: transform; }
+.swipe {
+  position: absolute; top: 0; bottom: 0; width: var(--w, 0); overflow: hidden;
+  display: flex; align-items: center; gap: 8px; padding: 0 16px;
+  background: var(--surface-2); color: var(--text-secondary);
+  font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.swipe svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.swipe span { display: none; }
+.swipe--right { right: 100%; justify-content: flex-end; }
+.swipe--left { left: 100%; }
+.swipe--accent.is-armed { background: var(--accent); color: var(--accent-ink); }
+.swipe--accent.is-armed svg { fill: currentColor; }
+.swipe--danger.is-armed { background: var(--danger); color: var(--bg-primary); }
+.swipe--plain.is-armed { background: var(--text-primary); color: var(--bg-primary); }
+.bar.is-expanded .bar__cover, .bar__now { will-change: auto; }
+
+/* ---------- Pronunciación en alfabeto latino (roma.ts) ---------- */
+[data-roma]::after { content: " · " attr(data-roma); color: var(--text-secondary); font-weight: 400; }
+.bar.is-expanded .bar__title[data-roma]::after, .nowpanel__title[data-roma]::after,
+.detail__title[data-roma]::after, .fs__title[data-roma]::after, .card__title[data-roma]::after {
+  content: attr(data-roma); display: block; margin-top: 4px;
+  overflow: hidden; text-overflow: ellipsis;
+  font-size: max(0.6em, 12px); font-weight: 500; letter-spacing: 0; line-height: 1.25;
+}
+:is(.ly, .fs__line)[data-roma]::after {
+  content: attr(data-roma); display: block; margin-top: 2px; white-space: pre-line;
+  color: inherit; opacity: 0.78; font-size: 0.68em; font-weight: 500; letter-spacing: 0;
+}
+
+/* ---------- Aviso con acción («Deshacer») ---------- */
+.toast:has(.toast__act) { display: flex; align-items: center; gap: 14px; padding-block: 4px; padding-right: 6px; }
+.toast[hidden] { display: none; }
+/* Con el reproductor grande abierto, arriba: abajo taparía los controles. */
+html:has(.bar.is-expanded) .toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 64px); }
+.toast__act { padding: 0 12px; min-height: 32px; background: none; border: 0; border-radius: var(--radius-s); color: var(--accent); font-weight: 700; cursor: pointer; }
+.toast__act:hover { background: var(--surface-1); }
+@media (pointer: coarse) { .toast__act { min-height: 40px; } }
+
+.license summary { padding: 10px 0; color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+.license pre { max-width: 70ch; font: 11px/1.5 var(--font-mono); color: var(--text-secondary); white-space: pre-wrap; }
+
+/* ---------- Importar: traer el resto ---------- */
+.import__rest { margin-top: 18px; max-width: 520px; padding-left: 14px; border-left: 2px solid var(--accent); }
+.import__steps { margin: 10px 0 0 18px; display: grid; gap: 6px; font-size: 13px; line-height: 1.45; }
 .q { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 12px 6px 16px; cursor: pointer; }
 .q:hover { background: var(--surface-2); }
 .q.is-current { box-shadow: inset 2px 0 0 var(--accent); background: var(--surface-2); }
@@ -897,7 +971,7 @@ html.has-titlebar .queue { top: var(--title-h); }
   .bar:not(.is-expanded) .ctl:not(.ctl--main) { display: none; }
   .bar:not(.is-expanded) .ctl--main { width: 44px; height: 44px; background: none; color: var(--text-primary); }
   .bar:not(.is-expanded) .ctl--main svg { width: 24px; height: 24px; }
-  .bar:not(.is-expanded) .seek { position: absolute; left: 10px; right: 10px; bottom: 1px; max-width: none; pointer-events: none; }
+  .bar:not(.is-expanded) .seek { position: absolute; left: 10px; right: 10px; bottom: 1px; width: auto; max-width: none; pointer-events: none; }
   .bar:not(.is-expanded) .seek__t { display: none; }
   .bar:not(.is-expanded) .seek__track { height: 2px; }
   .bar:not(.is-expanded) .seek__track::before,
@@ -981,7 +1055,8 @@ html.has-titlebar .queue { top: var(--title-h); }
   .quick__name { font-size: 12.5px; }
   .stats { padding-inline: 16px; }
   .trk { padding-block: 11px; }
-  .import input, .import button { height: 44px; }
+  .import input, .import textarea, .import button { height: 44px; }
+  .import textarea { padding-block: 14px; }
   .import button { width: 48px; }
   /* Inicio: la cabecera de la app ya dice dónde estás. */
   #view-home .view__head { display: none; }

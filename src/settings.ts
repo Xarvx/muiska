@@ -32,13 +32,17 @@ export interface Settings {
   railCompact: boolean;
   /** Pantalla completa: segundos antes del final en que se anuncia la siguiente (0 = nunca). */
   upNext: "0" | "5" | "10" | "15";
+  /** Deslizar filas, el mini-reproductor y los paneles con el dedo. */
+  gestures: boolean;
+  /** Pronunciación en alfabeto latino junto a títulos y letras en otros alfabetos. */
+  romanize: boolean;
   /** Idioma de la interfaz. */
   lang: LangPref;
 }
 
 const KEY = "muiska.settings";
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, updates: true, railCompact: false, upNext: "5", lang: "auto" };
+const DEFAULTS: Settings = { motion: reduced ? "subtle" : "full", speed: "normal", scheme: "system", accent: "cover", accentColor: BASE_ACCENT, prefetch: true, nowPanel: true, autoplay: true, updates: true, railCompact: false, upNext: "5", gestures: true, romanize: true, lang: "auto" };
 
 function load(): Settings {
   try {
@@ -54,7 +58,7 @@ function load(): Settings {
     delete (s as { tint?: unknown }).tint;
     if (!["cover", "custom"].includes(s.accent)) s.accent = DEFAULTS.accent;
     if (typeof s.accentColor !== "string" || !/^#[0-9a-f]{6}$/i.test(s.accentColor)) s.accentColor = BASE_ACCENT;
-    for (const k of ["prefetch", "nowPanel", "autoplay", "updates", "railCompact"] as const) s[k] = Boolean(s[k]);
+    for (const k of ["prefetch", "nowPanel", "autoplay", "updates", "railCompact", "gestures", "romanize"] as const) s[k] = Boolean(s[k]);
     return s;
   } catch {
     return { ...DEFAULTS };

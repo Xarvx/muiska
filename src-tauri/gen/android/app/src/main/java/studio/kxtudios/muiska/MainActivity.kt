@@ -44,6 +44,8 @@ class MainActivity : TauriActivity() {
     webView.settings.builtInZoomControls = false
     webView.settings.displayZoomControls = false
     webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.isHorizontalScrollBarEnabled = false
+    webView.isVerticalScrollBarEnabled = false
 
     onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {

@@ -15,6 +15,82 @@ pub async fn import_spotify_playlist(state: State<'_, AppState>, url: String) ->
     db::save_playlist(&state.db, &playlist).await
 }
 
+/// Canciones que Spotify dice que tiene una playlist pública (la importación trae hasta 100).
+#[tauri::command]
+pub async fn spotify_playlist_total(state: State<'_, AppState>, url: String) -> AppResult<Option<u32>> {
+    spotify::playlist_total(&state.http, &url).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackListResult {
+    pub playlist: PlaylistSummary,
+    /// Se completó una playlist que se había importado a medias.
+    pub completed: bool,
+    /// Canciones que Spotify no quiso dar.
+    pub failed: usize,
+}
+
+/// Tope de enlaces por importación.
+const MAX_LINKS: usize = 10_000;
+
+/// Importa canciones sueltas de Spotify por su id, sin límite de 100. Si son las de una playlist
+/// importada a medias, la completa. Progreso: evento `import-progress` `{ done, total }`.
+#[tauri::command]
+pub async fn import_spotify_tracks(app: tauri::AppHandle, state: State<'_, AppState>, ids: Vec<String>, name: String) -> AppResult<TrackListResult> {
+    use tauri::Emitter;
+    let mut seen = std::collections::HashSet::new();
+    let uris: Vec<String> = ids
+        .into_iter()
+        .filter(|i| spotify::is_base62_id(i))
+        .map(|i| format!("spotify:track:{i}"))
+        .filter(|u| seen.insert(u.clone()))
+        .take(MAX_LINKS)
+        .collect();
+    if uris.is_empty() {
+        return Err(crate::error::AppError::Other("No hay enlaces de canciones en ese texto".into()));
+    }
+    let target = db::truncated_within(&state.db, &seen).await?;
+    let known = db::known_tracks(&state.db, &uris).await?;
+    let missing: Vec<&String> = uris.iter().filter(|u| !known.contains_key(*u)).collect();
+    let total = missing.len();
+    let mut fetched = Vec::with_capacity(total);
+    let (mut done, mut failed, mut last) = (0usize, 0usize, None);
+    // De seis en seis: rápido sin agobiar a Spotify.
+    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+    let mut set = tokio::task::JoinSet::new();
+    for u in missing {
+        let (http, gate, id) = (state.http.clone(), gate.clone(), u.rsplit(':').next().unwrap_or_default().to_owned());
+        set.spawn(async move {
+            let _slot = gate.acquire_owned().await;
+            spotify::fetch_track(&http, &id).await.map(|mut t| {
+                // Spotify puede redirigir a otra edición: manda el id pedido.
+                t.uri = format!("spotify:track:{id}");
+                t
+            })
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        done += 1;
+        match r {
+            Ok(Ok(t)) => fetched.push(t),
+            Ok(Err(e)) => {
+                failed += 1;
+                last = Some(e);
+            }
+            Err(_) => failed += 1,
+        }
+        let _ = app.emit("import-progress", serde_json::json!({ "done": done, "total": total }));
+    }
+    if fetched.is_empty() && known.is_empty() {
+        return Err(last.unwrap_or_else(|| crate::error::AppError::Other("Spotify no dio ninguna de esas canciones".into())));
+    }
+    let name = name.trim();
+    let name = if name.is_empty() { "Canciones de Spotify" } else { name };
+    let playlist = db::save_track_list(&state.db, target, name, &uris, &fetched).await?;
+    Ok(TrackListResult { playlist, completed: target.is_some(), failed })
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResyncResult {

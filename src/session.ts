@@ -5,7 +5,7 @@ import type { Player, Session } from "./player";
 const QUEUE_KEY = "muiska.session";
 const POS_KEY = "muiska.session.pos";
 /** Con colas enormes se guarda una ventana alrededor de lo que suena. */
-const MAX_TRACKS = 500;
+const MAX_TRACKS = 2000;
 const POS_EVERY = 5000;
 
 function save(player: Player) {
@@ -15,7 +15,7 @@ function save(player: Player) {
   const queue = s.queue.slice(from, from + MAX_TRACKS);
   const base = s.base.map((i) => i - from).filter((i) => i >= 0 && i < queue.length);
   try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify({ queue, base, index: s.index - from, context: s.context }));
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ queue, base, index: s.index - from, context: s.context, upNext: s.upNext, fromUpNext: s.fromUpNext }));
   } catch {
     localStorage.removeItem(QUEUE_KEY); // sin espacio: mejor nada que una sesión a medias
   }
@@ -33,6 +33,8 @@ function load(): Session | null {
       queue: rows.map((t) => (t.id < 0 ? adhocRow(t) : t)),
       base: Array.isArray(s.base) ? s.base.filter((i: unknown) => typeof i === "number") : [],
       index,
+      upNext: Number(s.upNext) || 0,
+      fromUpNext: s.fromUpNext === true,
       position: Number(localStorage.getItem(POS_KEY)) || 0,
       context: s.context && typeof s.context.key === "string" ? s.context : null,
     };

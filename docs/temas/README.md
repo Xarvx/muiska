@@ -383,8 +383,8 @@ Todas devuelven una **promesa**. Si la orden no es válida, la promesa se rechaz
 | `playTrack(track)` | Reproducir una pista sola. |
 | `playTracks(tracks, index?, nombre?)` | Reemplazar la cola por esas pistas y empezar en `index`. |
 | `loadPlaylist(playlistId, index?)` | Reproducir una playlist de la biblioteca. |
-| `playNext(track)` | Poner una pista justo después de la actual. |
-| `enqueue(track)` | Añadir una pista al final de la cola. |
+| `playNext(track)` | Poner una pista justo después de la actual, la primera de «A continuación». |
+| `enqueue(track)` | Añadir una pista al final de la lista de reproducción. |
 | `removeFromQueue(i)` | Quitar una pista de la cola. La actual no se puede quitar. |
 | `like(on?, track?)` | Sin argumentos alterna «Me gusta» de la canción actual. `like(true)` y `like(false)` la fijan. Devuelve el estado final. |
 

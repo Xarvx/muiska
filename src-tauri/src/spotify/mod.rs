@@ -12,7 +12,7 @@ mod parse;
 mod url;
 
 pub use parse::parse_embed_html;
-pub use url::parse_playlist_id;
+pub use url::{is_base62_id, parse_playlist_id};
 
 use serde::Serialize;
 
@@ -44,6 +44,47 @@ pub struct SpotifyTrack {
     pub artists: String,
     pub duration_ms: u64,
     pub explicit: bool,
+    /// Solo la trae la página de cada canción; la de la playlist no.
+    #[serde(default)]
+    pub cover_url: Option<String>,
+}
+
+/// Datos de una canción a partir de su id (página embed de la propia canción).
+pub async fn fetch_track(client: &reqwest::Client, id: &str) -> AppResult<SpotifyTrack> {
+    let mut wait = 1;
+    loop {
+        let res = client
+            .get(format!("https://open.spotify.com/embed/track/{id}"))
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en")
+            .send()
+            .await?;
+        let s = res.status();
+        // Muchas canciones seguidas: si Spotify pide calma, se espera y se sigue.
+        if (s == reqwest::StatusCode::TOO_MANY_REQUESTS || s.is_server_error()) && wait <= 8 {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            wait *= 2;
+            continue;
+        }
+        if !s.is_success() {
+            return Err(AppError::Other(format!("Spotify respondió HTTP {s}")));
+        }
+        return parse::parse_track_html(&res.text().await?);
+    }
+}
+
+/// Cuántas canciones dice Spotify que tiene la playlist (la página embed solo enseña 100).
+pub async fn playlist_total(client: &reqwest::Client, input: &str) -> AppResult<Option<u32>> {
+    let id = parse_playlist_id(input)?;
+    // Sin cabecera de navegador Spotify sirve la página con sus metadatos ya escritos.
+    let html = client
+        .get(format!("https://open.spotify.com/playlist/{id}"))
+        .header(reqwest::header::USER_AGENT, "Muiska")
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    Ok(parse::song_count(&html))
 }
 
 /// Cliente HTTP compartido con cabeceras de navegador.
@@ -83,4 +124,24 @@ pub async fn fetch_playlist(client: &reqwest::Client, input: &str) -> AppResult<
         playlist.id = id;
     }
     Ok(playlist)
+}
+
+#[cfg(test)]
+mod live {
+    /// Red real: `cargo test live_track_list -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn live_track_list() {
+        let http = super::http_client().unwrap();
+        let p = super::fetch_playlist(&http, "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M").await.unwrap();
+        // La app pregunta el total con el id a secas.
+        let total = super::playlist_total(&http, "37i9dQZF1DXcBWIGoYBM5M").await.unwrap();
+        println!("{} pistas, total {total:?}", p.tracks.len());
+        assert!(total.is_some_and(|n| n as usize >= p.tracks.len()));
+        for t in p.tracks.iter().take(8) {
+            let got = super::fetch_track(&http, t.uri.rsplit(':').next().unwrap()).await.unwrap();
+            println!("{} / {} / {} ms / {:?}", got.title, got.artists, got.duration_ms, got.cover_url.is_some());
+            assert_eq!(got.title, t.title);
+        }
+    }
 }

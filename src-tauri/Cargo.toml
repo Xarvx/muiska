@@ -41,6 +41,9 @@ if-addrs = "0.16.0"
 include_dir = "0.7"
 base64 = "0.22"
 minisign-verify = "0.3.2"
+# Pronunciación en alfabeto latino (romanize.rs); brotli abre el diccionario japonés.
+any_ascii = "0.3"
+brotli = "9"
 
 # rquickjs-sys (lo usa rustypipe) no trae bindings pregenerados para Android:
 # se generan con bindgen usando la libclang del NDK (ver scripts/android-build.ps1).

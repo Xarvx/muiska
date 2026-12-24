@@ -102,7 +102,7 @@ function compile(d: Dict) {
 function lookup(text: string, depth = 0): string | null {
   const hit = exact[text];
   if (hit !== undefined) return hit;
-  if (depth > 1 || text.length < 2) return null;
+  if (depth > 3 || text.length < 2) return null;
   const candidates = byPrefix.get(text.slice(0, PREFIX));
   for (const list of [candidates, floating]) {
     if (!list) continue;

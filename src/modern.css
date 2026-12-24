@@ -292,8 +292,8 @@ html[data-scheme="light"] .genre { background: color-mix(in srgb, var(--g) 30%, 
 .spage .import { padding: 0; }
 .spage__soon { margin-top: 18px; }
 .import { display: grid; gap: 8px; }
-.import input, .import button { border-radius: var(--r-full); }
-.import input { padding-inline: 18px; }
+.import input, .import textarea, .import button { border-radius: var(--r-full); }
+.import input, .import textarea { padding-inline: 18px; }
 .about { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
 .about__mark { width: 64px; height: 64px; border-radius: var(--r-lg); background: var(--tone-2); padding: 8px; }
 .about__name { font: 700 24px var(--font-display); letter-spacing: -0.03em; }

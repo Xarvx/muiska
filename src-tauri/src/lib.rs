@@ -14,6 +14,8 @@ pub mod backup_io;
 pub mod lan;
 pub mod lyrics;
 pub mod recs;
+pub mod romanize;
+mod japanese;
 pub mod downloads;
 pub mod spotify;
 pub mod themes;
@@ -103,6 +105,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::import_spotify_playlist,
             commands::list_playlists,
+            romanize::romanize_texts,
+            commands::import_spotify_tracks,
+            commands::spotify_playlist_total,
             commands::resync_playlist,
             commands::get_lyrics,
             commands::download_tracks,

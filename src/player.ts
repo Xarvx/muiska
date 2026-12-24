@@ -30,6 +30,10 @@ export interface Session {
   index: number;
   position: number;
   context: QueueContext | null;
+  /** Cuántas pistas de «A continuación» hay justo detrás de la actual. */
+  upNext?: number;
+  /** La pista actual salió de «A continuación» (no es de la lista). */
+  fromUpNext?: boolean;
 }
 
 /** Unos 20 minutos esperando a que vuelva la conexión antes de rendirse. */
@@ -68,8 +72,17 @@ export class Player {
   }
   // Tipado laxo internamente; `on`/`emit` garantizan la correspondencia evento↔payload.
   private handlers = new Map<keyof PlayerEvents, Set<(payload: never) => void>>();
-  /** Orden activo (barajado si `shuffle`). */
+  /**
+   * Lo que va a sonar, en orden: la lista de reproducción (barajada si `shuffle`) con el bloque
+   * de «A continuación» metido justo detrás de la pista actual.
+   */
   private queue: TrackRow[] = [];
+  /** Tamaño del bloque «A continuación». Sus pistas se gastan al sonar. */
+  private upNext = 0;
+  /** La pista actual salió de «A continuación»: al dejarla desaparece de la cola. */
+  private fromUpNext = false;
+  /** Última pista de la lista que sonó: ahí sigue la lista al vaciarse «A continuación». */
+  private lastOfList: TrackRow | null = null;
   /** Orden original de la lista de origen más lo añadido a mano. */
   private base: TrackRow[] = [];
   private shuffleOn = localStorage.getItem(SHUFFLE_KEY) === "1";
@@ -208,60 +221,132 @@ export class Player {
   }
 
   // ---------- Controles ----------
-  /** Reemplaza la cola y empieza en `index`. */
-  async playQueue(tracks: TrackRow[], index: number, context: QueueContext) {
+  /** Reemplaza la lista de reproducción y empieza en `index`. «A continuación» se conserva. */
+  async playQueue(tracks: TrackRow[], index: number, context: QueueContext, keepUpNext = true) {
+    const mine = keepUpNext ? this.upNextList : [];
     this.base = [...tracks];
     this.context = context;
     const first = tracks[index];
-    this.queue = this.shuffleOn && first ? [first, ...shuffled(tracks.filter((_, i) => i !== index))] : [...tracks];
-    await this.playIndex(this.shuffleOn && first ? 0 : index);
+    const list = this.shuffleOn && first ? [first, ...shuffled(tracks.filter((_, i) => i !== index))] : [...tracks];
+    const at = this.shuffleOn && first ? 0 : index;
+    this.fromUpNext = false;
+    this.lastOfList = null;
+    this.ghost = null;
+    this.index = -1;
+    this.queue = [...list.slice(0, at + 1), ...mine, ...list.slice(at + 1)];
+    this.upNext = mine.length;
+    this.index = at; // «A continuación» ya está detrás de la que va a sonar
+    await this.playIndex(at);
   }
 
-  /** Sustituye la cola (la playlist se editó) sin interrumpir la pista que suena. */
-  replaceQueue(tracks: TrackRow[]) {
-    const cur = this.current;
-    this.base = [...tracks];
-    const inList = cur ? tracks.findIndex((t) => t.id === cur.id) : -1;
-    if (this.shuffleOn && cur && inList >= 0) {
-      this.queue = [tracks[inList], ...shuffled(tracks.filter((_, i) => i !== inList))];
-      this.index = 0;
-      this.ghost = null;
+  /** Pistas añadidas a mano que suenan antes de seguir con la lista. */
+  get upNextList(): TrackRow[] {
+    const at = this.nextAt;
+    return this.queue.slice(at, at + this.upNext);
+  }
+  /** ¿La posición `i` de la cola es de «A continuación» (o la actual, si salió de ahí)? */
+  isUpNext(i: number): boolean {
+    if (i === this.index) return this.fromUpNext;
+    const at = this.nextAt;
+    return i >= at && i < at + this.upNext;
+  }
+  private get nextAt() {
+    return this.index >= 0 ? this.index + 1 : Math.min(this.ghostAt, this.queue.length);
+  }
+  /** La lista de reproducción sola, sin «A continuación». */
+  private get listOnly(): TrackRow[] {
+    return this.queue.filter((_, i) => !this.isUpNext(i));
+  }
+
+  /** Recoloca todo alrededor de `track`, que pasa a ser la actual. */
+  private arrive(track: TrackRow) {
+    const at = this.queue.indexOf(track);
+    if (at < 0 || at === this.index) return;
+    const manual = this.isUpNext(at);
+    const mine = this.upNextList.filter((t) => t !== track);
+    const list = this.listOnly;
+    const cur = this.index >= 0 && !this.fromUpNext ? this.queue[this.index] : null;
+    if (cur) this.lastOfList = cur;
+    const ghostAt = this.index < 0 ? this.nextAt : -1;
+    this.ghost = null;
+    this.fromUpNext = manual;
+    this.upNext = mine.length;
+    if (manual) {
+      // Suena entre la última de la lista y la que le sigue.
+      const last = this.lastOfList ? list.indexOf(this.lastOfList) : -1;
+      const cut = last >= 0 ? last + 1 : Math.max(0, Math.min(ghostAt, list.length));
+      this.queue = [...list.slice(0, cut), track, ...mine, ...list.slice(cut)];
+      this.index = cut;
     } else {
-      this.queue = this.shuffleOn ? shuffled(tracks) : [...tracks];
-      if (cur) {
-        const i = this.queue.findIndex((t) => t.id === cur.id);
-        if (i >= 0) {
-          this.index = i;
-          this.ghost = null;
-        } else {
-          this.ghostAt = Math.min(this.index >= 0 ? this.index : this.ghostAt, this.queue.length);
-          this.ghost = cur;
-          this.index = -1;
-        }
-      }
+      const i = list.indexOf(track);
+      this.queue = [...list.slice(0, i + 1), ...mine, ...list.slice(i + 1)];
+      this.index = i;
     }
+  }
+
+  /** Pone `list` como lista de reproducción sin mover la pista actual ni «A continuación». */
+  private relist(list: TrackRow[], cur: TrackRow | null, mine: TrackRow[]) {
+    this.upNext = mine.length;
+    if (cur && this.fromUpNext) {
+      const cut = this.lastOfList ? list.findIndex((t) => t === this.lastOfList || t.id === this.lastOfList!.id) + 1 : 0;
+      this.queue = [...list.slice(0, cut), cur, ...mine, ...list.slice(cut)];
+      this.index = cut;
+      this.lastOfList = list[cut - 1] ?? null;
+      return;
+    }
+    let i = cur ? list.indexOf(cur) : -1;
+    if (cur && i < 0) i = list.findIndex((t) => t.id === cur.id);
+    if (cur && i < 0) {
+      // La que suena ya no está en la lista: sigue sonando y luego continúa en su hueco.
+      this.ghostAt = Math.min(this.index >= 0 ? this.index : this.ghostAt, list.length);
+      this.ghost = cur;
+      this.index = -1;
+      this.queue = [...list.slice(0, this.ghostAt), ...mine, ...list.slice(this.ghostAt)];
+      return;
+    }
+    if (cur) this.ghost = null;
+    this.index = i;
+    this.queue = [...list.slice(0, i + 1), ...mine, ...list.slice(i + 1)];
+    if (i < 0) this.ghostAt = 0;
+  }
+
+  /** Añadidas al final de la lista a mano (o por la radio automática). */
+  private added = new WeakSet<TrackRow>();
+
+  /** Sustituye la lista (la playlist se editó) sin interrumpir la pista que suena. */
+  replaceQueue(tracks: TrackRow[]) {
+    const mine = this.upNextList;
+    const cur = this.current;
+    // Lo que el usuario añadió al final no es de la playlist: editarla no lo borra.
+    this.base = [...tracks, ...this.base.filter((t) => this.added.has(t))];
+    let list = [...this.base];
+    if (this.shuffleOn) {
+      const head = this.fromUpNext ? this.lastOfList : cur;
+      const first = head ? (list.find((t) => t === head) ?? list.find((t) => t.id === head.id)) : undefined;
+      list = first ? [first, ...shuffled(list.filter((t) => t !== first))] : shuffled(list);
+    }
+    this.relist(list, cur, mine);
     this.emitQueue();
   }
 
   setShuffle(on: boolean) {
     if (on === this.shuffleOn) return;
+    const mine = this.upNextList;
+    const cur = this.current;
+    const old = this.listOnly;
     this.shuffleOn = on;
     localStorage.setItem(SHUFFLE_KEY, on ? "1" : "0");
-    const cur = this.current;
+    let list: TrackRow[];
     if (on) {
-      const rest = this.queue.filter((t) => t !== cur);
-      if (cur && this.index >= 0) {
-        this.queue = [cur, ...shuffled(rest)];
-        this.index = 0;
-      } else {
-        this.queue = shuffled(rest);
-      }
+      const head = this.fromUpNext ? this.lastOfList : cur;
+      const first = head && old.includes(head) ? head : null;
+      const rest = shuffled(old.filter((t) => t !== first));
+      list = first ? [first, ...rest] : rest;
     } else {
-      // Vuelve al orden de origen (más lo añadido a mano que siga en la cola).
-      const extra = this.queue.filter((t) => !this.base.includes(t));
-      this.queue = [...this.base, ...extra];
-      if (cur && this.index >= 0) this.index = Math.max(0, this.queue.indexOf(cur));
+      // Vuelve al orden de origen.
+      list = [...this.base, ...old.filter((t) => !this.base.includes(t))];
     }
+    this.relist(list, cur, mine);
     this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
     this.emitQueue();
   }
@@ -275,35 +360,62 @@ export class Player {
     return this.repeatMode;
   }
 
-  /** Inserta justo después de la pista actual. Si no suena nada, empieza a reproducir. */
+  /** Lo primero de «A continuación». Si no suena nada, empieza a reproducir. */
   async playNext(...tracks: TrackRow[]) {
+    await this.addUpNext(tracks, true);
+  }
+
+  /** Lo último de «A continuación»: detrás de lo ya añadido y antes de seguir con la lista. */
+  async queueNext(...tracks: TrackRow[]) {
+    await this.addUpNext(tracks, false);
+  }
+
+  private async addUpNext(tracks: TrackRow[], first: boolean) {
     if (!tracks.length) return;
-    if (!this.current) {
-      await this.playQueue(tracks, 0, { key: "adhoc", coverUrl: tracks[0].coverUrl, name: "Cola" });
-      return;
-    }
-    const at = this.index >= 0 ? this.index + 1 : this.ghostAt;
-    this.queue.splice(at, 0, ...tracks);
-    const bi = this.index >= 0 ? this.base.indexOf(this.queue[this.index]) : -1;
-    this.base.splice(bi >= 0 ? bi + 1 : this.base.length, 0, ...tracks);
+    // Copias: la misma pista puede estar a la vez en la lista.
+    const copies = tracks.map((t) => ({ ...t }));
+    if (!this.current) return this.startWith(copies);
+    this.queue.splice(this.nextAt + (first ? 0 : this.upNext), 0, ...copies);
+    this.upNext += copies.length;
+    this.emitQueue();
+  }
+  private startWith(tracks: TrackRow[]) {
+    return this.playQueue(tracks, 0, { key: "adhoc", coverUrl: tracks[0].coverUrl, name: "Lista de reproducción" });
+  }
+
+  /** Vacía «A continuación»; la lista sigue igual. */
+  clearUpNext() {
+    if (!this.upNext) return;
+    this.queue.splice(this.nextAt, this.upNext);
+    this.upNext = 0;
     this.emitQueue();
   }
 
-  /** Añade al final de la cola. */
+  /** Pasa una pista de la cola al principio de «A continuación». */
+  bringNext(i: number) {
+    const t = this.queue[i];
+    if (!t || i === this.index) return;
+    if (!this.isUpNext(i)) return void this.playNext(t);
+    this.queue.splice(i, 1);
+    this.queue.splice(this.nextAt, 0, t);
+    this.emitQueue();
+  }
+
+  /** Añade al final de la lista de reproducción. */
   async enqueue(...tracks: TrackRow[]) {
     if (!tracks.length) return;
-    if (!this.current) {
-      await this.playQueue(tracks, 0, { key: "adhoc", coverUrl: tracks[0].coverUrl, name: "Cola" });
-      return;
-    }
-    this.queue.push(...tracks);
-    this.base.push(...tracks);
+    const copies = tracks.map((t) => ({ ...t }));
+    if (!this.current) return this.startWith(copies);
+    copies.forEach((t) => this.added.add(t));
+    this.queue.push(...copies);
+    this.base.push(...copies);
     this.emitQueue();
   }
 
   /** Añade varias al final de una vez (radio automática al acabarse la cola). */
   appendTracks(tracks: TrackRow[]) {
     if (!tracks.length || !this.current) return;
+    tracks.forEach((t) => this.added.add(t));
     this.queue.push(...tracks);
     this.base.push(...tracks);
     this.emitQueue();
@@ -312,10 +424,14 @@ export class Player {
 
   removeFromQueue(i: number) {
     if (i < 0 || i >= this.queue.length || i === this.index) return;
+    const manual = this.isUpNext(i);
     const [t] = this.queue.splice(i, 1);
-    this.base = this.base.filter((x) => x !== t);
-    if (i < this.index) this.index--;
-    else if (this.index < 0 && i < this.ghostAt) this.ghostAt--;
+    if (manual) this.upNext--;
+    else {
+      this.base = this.base.filter((x) => x !== t);
+      if (i < this.index) this.index--;
+      else if (this.index < 0 && i < this.ghostAt) this.ghostAt--;
+    }
     this.emitQueue();
   }
 
@@ -374,9 +490,8 @@ export class Player {
     if (!n || n.token !== token) return;
     this.cancelWait();
     this.needsLoad = false;
-    this.ghost = null;
     ++this.generation;
-    this.index = this.queue[n.index] === n.track ? n.index : Math.max(0, this.queue.indexOf(n.track));
+    this.arrive(n.track);
     this.consecutiveFailures = 0;
     this.emit("trackChange", { track: n.track, index: this.index, context: this.context });
     this.lastPrepared = n.prepared;
@@ -398,11 +513,10 @@ export class Player {
   async playIndex(index: number) {
     const track = this.queue[index];
     if (!track) return;
-    this.ghost = null;
-    this.index = index;
+    this.arrive(track);
     this.waitTries = 0;
     this.begin(0);
-    this.emit("trackChange", { track, index, context: this.context });
+    this.emit("trackChange", { track, index: this.index, context: this.context });
     this.emitQueue();
     this.emitTime();
     await this.load(track);
@@ -560,7 +674,16 @@ export class Player {
   /** Cola, posición y origen para seguir otro día (ver session.ts). `null` si no hay nada. */
   snapshot(): Session | null {
     if (!this.queue.length || this.index < 0) return null;
-    return { queue: this.queue, base: this.base.map((t) => this.queue.indexOf(t)), index: this.index, position: this.position, context: this.context };
+    const where = new Map(this.queue.map((t, i) => [t, i]));
+    return {
+      queue: this.queue,
+      base: this.base.map((t) => where.get(t) ?? -1),
+      index: this.index,
+      position: this.position,
+      context: this.context,
+      upNext: this.upNext,
+      fromUpNext: this.fromUpNext,
+    };
   }
 
   /** Repone una sesión guardada, en pausa. No hace nada si ya hay algo en la cola. */
@@ -569,8 +692,11 @@ export class Player {
     if (this.current || !track) return;
     this.queue = [...s.queue];
     const base = s.base.map((i) => this.queue[i]).filter(Boolean);
-    this.base = base.length ? base : [...this.queue];
     this.index = s.index;
+    this.upNext = Math.max(0, Math.min(s.upNext ?? 0, this.queue.length - s.index - 1));
+    this.fromUpNext = !!s.fromUpNext;
+    this.lastOfList = this.fromUpNext ? (this.queue[s.index - 1] ?? null) : null;
+    this.base = base.length ? base : this.listOnly;
     this.context = s.context;
     this.resumeAt = Math.max(0, s.position);
     this.needsLoad = true;
@@ -634,14 +760,15 @@ export class Player {
       this.emitState();
     }
   }
-  async prev() {
+  /** `always`: pasa a la anterior aunque la actual lleve rato (gesto de deslizar). */
+  async prev(always = false) {
     // Como en cualquier reproductor: si ya avanzó, vuelve al inicio de la pista.
     if (this.index < 0 && this.ghost) {
-      if (this.position > 3 || this.ghostAt <= 0) this.seek(0);
+      if ((this.position > 3 && !always) || this.ghostAt <= 0) this.seek(0);
       else await this.playIndex(this.ghostAt - 1);
       return;
     }
-    if (this.position > 3 || this.index <= 0) this.seek(0);
+    if ((this.position > 3 && !always) || this.index <= 0) this.seek(0);
     else await this.playIndex(this.index - 1);
   }
   seek(seconds: number) {

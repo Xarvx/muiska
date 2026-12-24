@@ -80,8 +80,8 @@ html[data-setting-fondo="true"][data-has-track="true"] .app::before {
 .seg button[aria-checked="true"]::before, .chip[aria-checked="true"]::before { content: none; }
 .tabs button, .chip { height: 34px; border: 0; border-radius: 999px; background: var(--cell); font-weight: 600; font-size: 14px; color: var(--text-primary); }
 .tabs button[aria-selected="true"], .chip[aria-checked="true"] { background: var(--fill); color: var(--fill-ink); }
-.newpl input, .detail__rename, .menu__new input, .import input, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input { border: 0; border-radius: 12px; background: var(--cell); font-family: var(--font-display); }
-.import__row { gap: 8px; } .import input { border-radius: 999px; height: 42px; font-size: 15px; } .import button { width: 42px; height: 42px; border-radius: 50%; }
+.newpl input, .detail__rename, .menu__new input, .import input, .import textarea, .dev__name, .tinput, .tselect, .dev__pair input, .dev__manual input { border: 0; border-radius: 12px; background: var(--cell); font-family: var(--font-display); }
+.import__row { gap: 8px; } .import :is(input, textarea) { border-radius: 999px; height: 42px; font-size: 15px; } .import button { width: 42px; height: 42px; border-radius: 50%; }
 .seek__track::before, .seek__buf, .seek__fill, .fs__prog::before, .fs__fill { height: 6px; }
 .seek__track:hover::before, .seek__track:hover .seek__buf, .seek__track:hover .seek__fill { height: 9px; }
 .seek__track::before, .lyrics__prog::before { background: rgb(130 130 145 / .35); }

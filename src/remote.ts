@@ -191,7 +191,7 @@ export function setupRemote(o: {
   function load(tracks: WireTrack[], index: number, pos: number, play: boolean, name: string) {
     const rows = tracks.filter((t) => t?.videoId).map((t, i) => toTrackRow(t, i));
     if (!rows.length) return;
-    void player.playQueue(rows, Math.min(index, rows.length - 1), { key: "lan", coverUrl: rows[0].coverUrl, name }).then(() => {
+    void player.playQueue(rows, Math.min(index, rows.length - 1), { key: "lan", coverUrl: rows[0].coverUrl, name }, false).then(() => {
       if (pos > 2) player.seek(pos);
       if (!play) player.pause();
     });

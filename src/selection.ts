@@ -9,6 +9,7 @@ export function setupSelection(o: {
   rows: () => TrackRow[];
   editable: () => boolean;
   add: (anchor: HTMLElement, rows: TrackRow[]) => void;
+  next: (rows: TrackRow[]) => void;
   queue: (rows: TrackRow[]) => void;
   download: (rows: TrackRow[]) => void;
   remove: (indexes: number[]) => void;
@@ -30,7 +31,7 @@ export function setupSelection(o: {
     });
     const n = picked.size;
     q("count").textContent = n === 1 ? "1 SELECCIONADA" : `${n} SELECCIONADAS`;
-    for (const a of ["add", "queue", "download", "remove"]) q<HTMLButtonElement>(a).disabled = n === 0;
+    for (const a of ["add", "next", "queue", "download", "remove"]) q<HTMLButtonElement>(a).disabled = n === 0;
     q("remove").hidden = !o.editable();
     q("all").textContent = n === o.rows().length && n > 0 ? "Ninguna" : "Todas";
   }
@@ -72,6 +73,7 @@ export function setupSelection(o: {
     // «Añadir a…» abre un menú: la selección sigue hasta que se cierre.
     if (act === "add") return o.add(b, chosen);
     clear();
+    if (act === "next") o.next(chosen);
     if (act === "queue") o.queue(chosen);
     if (act === "download") o.download(chosen);
     if (act === "remove") o.remove(idx);

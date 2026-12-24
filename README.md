@@ -47,6 +47,7 @@ Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
 | Búsqueda y recomendaciones | YouTube Music vía [`rustypipe`](https://crates.io/crates/rustypipe) |
 | Audio en escritorio | [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (se descarga y actualiza solo) |
 | Audio en Android | servicio nativo en Kotlin con Media3 + [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) |
+| Pronunciación en alfabeto latino | análisis morfológico propio en Rust con el diccionario IPADIC (japonés) y `any_ascii` (los demás) |
 | Red local | descubrimiento UDP + control TCP con vinculación por código |
 | Temas | iframe aislado (sandbox + CSP) servido por un protocolo propio, con `window.MuiskaAPI` como único puente |
 
@@ -75,9 +76,11 @@ cargo test -- --ignored --nocapture         # contra Spotify / YouTube reales
 
 ### Limitaciones conocidas
 
-- La página pública de Spotify expone como máximo **100 pistas** por playlist.
+- La página pública de Spotify expone como máximo **100 pistas** por playlist. Para traer las demás, copia las canciones en Spotify de escritorio (Ctrl+A, Ctrl+C) y pégalas en Ajustes → Importación. Las playlists de YouTube se importan completas (hasta 5000).
 - Algunas pistas solo existen en YouTube como subidas de terceros; se marcan con baja confianza.
 
 ## Licencia
 
 [GPL-3.0-or-later](LICENSE.md). Muiska no está afiliado a Spotify, YouTube ni Google; úsalo respetando los términos de esos servicios y los derechos de autor de la música.
+
+La pronunciación del japonés usa el diccionario IPADIC, © Nara Institute of Science and Technology ([licencia](src-tauri/data/IPADIC-LICENSE.txt)).

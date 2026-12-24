@@ -121,7 +121,10 @@ En Android la pantalla equivalente es `.bar.is-expanded`.
 | Selector | Qué es |
 |---|---|
 | `.queue` | Panel de la cola: `.queue__head`, `.queue__title`, `.queue__list`, `.queue__close` |
-| `.q` | Pista de la cola: `.q__cover`, `.q__title`, `.q__artist`. La actual lleva `.is-current` |
+| `.queue__tabs`, `.queue__info` | Pestañas «A continuación» / «Lista de reproducción» (la activa, `[aria-selected="true"]`) y la línea de debajo: `.queue__from` |
+| `.q` | Pista de la cola: `.q__cover`, `.q__title`, `.q__artist`, `.q__now`. La actual lleva `.is-current` y las ya oídas `.is-past` |
+| `.swipe` | Lo que asoma al deslizar una canción con el dedo: `swipe--accent`, `swipe--danger` o `swipe--plain`, y `.is-armed` cuando soltar ya hace algo |
+| `[data-roma]` | Texto con pronunciación en alfabeto latino. Se pinta con `::after { content: attr(data-roma) }` |
 | `.lyrics` | Panel de letra: `.lyrics__head`, `.lyrics__title`, `.lyrics__song`, `.lyrics__close` |
 | `.lyrics__body` | El texto (`.is-synced` si va sincronizado). `.ly` por línea; `.is-active` la actual y `.is-past` las cantadas |
 | `.lyrics__ctl` | Controles al pie: `.lyrics__play`, `.lyrics__prog`, `.lyrics__fill`, `.lyrics__time` |
@@ -161,7 +164,7 @@ En Android la pantalla equivalente es `.bar.is-expanded`.
 | `.swatches`, `.swatch` | Colores de acento |
 | `.tcard`, `.tcard__badge`, `.tpl` | Tarjetas de temas y de plantillas |
 | `.dev`, `.dev__icon`, `.dev__name` | Dispositivos |
-| `.import`, `.import__row` | Importar de Spotify |
+| `.import`, `.import__row` | Importar de Spotify o YouTube |
 
 ---
 

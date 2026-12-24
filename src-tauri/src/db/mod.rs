@@ -18,7 +18,7 @@ pub use local::{
     rename_playlist, ensure_liked,
 };
 pub use safety::{Opened, daily as daily_copy, open_safe};
-pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist};
+pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist, known_tracks, truncated_within, save_track_list};
 
 use std::path::Path;
 use std::str::FromStr;

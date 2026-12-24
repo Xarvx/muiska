@@ -141,10 +141,10 @@ impl YtMusic {
     }
 
     /// Un solo tipo con más resultados (pestaña de la búsqueda → «Ver más»). Pide páginas
-    /// hasta tener `limit` (como mucho 100); si una página falla, se queda con lo que haya.
+    /// hasta tener `limit` (como mucho 300); si una página falla, se queda con lo que haya.
     pub async fn search_kind(&self, kind: &str, query: &str, limit: usize) -> AppResult<SearchResults> {
         let q = self.rp.query();
-        let limit = limit.clamp(1, 100);
+        let limit = limit.clamp(1, 300);
         let mut out = SearchResults::default();
         match kind {
             "tracks" => {
@@ -215,8 +215,8 @@ impl YtMusic {
     pub async fn open_playlist(&self, id: &str) -> AppResult<Collection> {
         let q = self.rp.query();
         let mut p = q.music_playlist(id).await.map_err(yt_err)?;
-        // La primera respuesta trae ~100 pistas: se piden las demás (tope 1000).
-        if let Err(e) = p.tracks.extend_limit(&q, 1000).await {
+        // La primera respuesta trae ~100 pistas: se piden las demás (tope 5000).
+        if let Err(e) = p.tracks.extend_limit(&q, 5000).await {
             crate::applog!("[ytm] playlist {id}: solo la primera página ({e})");
         }
         let cover = best_cover(&p.thumbnail);

@@ -147,6 +147,7 @@ pub fn parse_embed_html(html: &str) -> AppResult<SpotifyPlaylist> {
                 artists: normalize_artists(t.subtitle.as_deref().unwrap_or_default()),
                 duration_ms: t.duration.unwrap_or(0),
                 explicit: t.is_explicit.unwrap_or(false),
+                cover_url: None,
             })
         })
         .collect();
@@ -159,6 +160,43 @@ pub fn parse_embed_html(html: &str) -> AppResult<SpotifyPlaylist> {
         maybe_truncated: raw_count >= EMBED_TRACK_LIMIT,
         tracks,
     })
+}
+
+/// Parsea el HTML de `open.spotify.com/embed/track/<id>`.
+pub fn parse_track_html(html: &str) -> AppResult<SpotifyTrack> {
+    let bad = || AppError::SpotifyFormat("la canción no trae datos".into());
+    let doc = Html::parse_document(html);
+    let selector = Selector::parse(r#"script#__NEXT_DATA__"#).expect("selector estático válido");
+    let json = doc.select(&selector).next().map(|el| el.text().collect::<String>()).ok_or_else(bad)?;
+    let data: serde_json::Value = serde_json::from_str(&json).map_err(|e| AppError::SpotifyFormat(format!("JSON inesperado: {e}")))?;
+    let e = data.pointer("/props/pageProps/state/data/entity").ok_or_else(bad)?;
+    let text = |k: &str| e.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    let artists = e
+        .get("artists")
+        .and_then(|a| a.as_array())
+        .map(|a| a.iter().filter_map(|x| x.get("name")?.as_str()).collect::<Vec<_>>().join(", "))
+        .unwrap_or_default();
+    let cover_url = e
+        .pointer("/visualIdentity/image")
+        .and_then(|i| i.as_array())
+        .and_then(|i| i.iter().max_by_key(|x| x.get("maxWidth").and_then(serde_json::Value::as_u64).unwrap_or(0)))
+        .and_then(|x| x.get("url")?.as_str())
+        .map(str::to_owned);
+    Ok(SpotifyTrack {
+        uri: text("uri").filter(|u| u.starts_with("spotify:track:")).ok_or_else(bad)?.to_owned(),
+        title: text("name").or_else(|| text("title")).ok_or_else(bad)?.to_owned(),
+        artists,
+        duration_ms: e.get("duration").and_then(serde_json::Value::as_u64).unwrap_or(0),
+        explicit: e.get("isExplicit").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        cover_url,
+    })
+}
+
+/// `<meta name="music:song_count" content="150"/>`
+pub fn song_count(html: &str) -> Option<u32> {
+    let doc = Html::parse_document(html);
+    let sel = Selector::parse(r#"meta[name="music:song_count"]"#).expect("selector estático válido");
+    doc.select(&sel).next()?.value().attr("content")?.parse().ok()
 }
 
 /// El embed mezcla `"A, B"` y `"A,B"`; unificamos a `"A, B"`.
@@ -178,6 +216,19 @@ mod tests {
     fn normalizes_artist_separators() {
         assert_eq!(normalize_artists("Justice,Tame Impala , SZA"), "Justice, Tame Impala, SZA");
         assert_eq!(normalize_artists("  "), "");
+    }
+
+    #[test]
+    fn parses_a_single_track() {
+        let html = r#"<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{
+            "type":"track","name":"Beat","uri":"spotify:track:190jyVPHYjAqEaOGmMzdyk","artists":[{"name":"A"},{"name":"B"}],
+            "duration":227986,"isExplicit":true,"visualIdentity":{"image":[{"url":"https://i/300","maxWidth":300},{"url":"https://i/640","maxWidth":640}]}}}}}}}</script>"#;
+        let t = parse_track_html(html).unwrap();
+        assert_eq!((t.title.as_str(), t.artists.as_str(), t.duration_ms, t.explicit), ("Beat", "A, B", 227_986, true));
+        assert_eq!(t.cover_url.as_deref(), Some("https://i/640"));
+        assert!(parse_track_html("<p>nada</p>").is_err());
+        assert_eq!(song_count(r#"<meta name="music:song_count" content="150"/>"#), Some(150));
+        assert_eq!(song_count("<p>nada</p>"), None);
     }
 
     /// Fixture sintético que reproduce la forma del embed real.

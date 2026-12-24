@@ -27,6 +27,7 @@ export function closeMenu(restoreFocus = true) {
   root?.remove();
   backdrop?.remove();
   root = backdrop = null;
+  document.documentElement.classList.remove("has-sheet");
   if (restoreFocus && lastFocus?.isConnected) lastFocus.focus();
   lastFocus = null;
 }
@@ -89,8 +90,14 @@ export function openMenu(items: MenuItem[], at: MenuAnchor) {
 
   if (sheet) {
     backdrop = node("div", "menu-backdrop");
-    backdrop.addEventListener("pointerdown", () => closeMenu());
+    // Se cierra al completar el toque, no al apoyar el dedo: el gesto «Atrás» de Android empieza
+    // tocando el borde (cerraba el menú y luego retrocedía otra vez), y si la capa desaparece
+    // antes de soltar, el toque acaba en la canción de debajo.
+    const openedAt = performance.now();
+    backdrop.addEventListener("click", () => performance.now() - openedAt > 250 && closeMenu());
     document.body.append(backdrop);
+    document.documentElement.classList.add("has-sheet");
+    setupSheetDrag(menu);
   }
   document.body.append(menu);
   root = menu;
@@ -116,6 +123,48 @@ export function openMenu(items: MenuItem[], at: MenuAnchor) {
   first?.focus({ preventScroll: true });
 }
 
+/**
+ * Tirar de la hoja hacia abajo desde su principio la cierra. Lo de atrás no se mueve mientras
+ * (`html.has-sheet`), ni aunque el dedo siga apoyado en la lista tras mantener pulsado.
+ */
+function setupSheetDrag(menu: HTMLElement) {
+  let y0 = 0;
+  let dy = 0;
+  let t0 = 0;
+  let pulling = false;
+  menu.addEventListener(
+    "touchstart",
+    (e) => {
+      y0 = e.touches[0].clientY;
+      t0 = e.timeStamp;
+      dy = 0;
+      pulling = false;
+    },
+    { passive: true },
+  );
+  menu.addEventListener(
+    "touchmove",
+    (e) => {
+      dy = e.touches[0].clientY - y0;
+      if (!pulling && (menu.scrollTop > 0 || dy < 6)) return;
+      pulling = true;
+      if (e.cancelable) e.preventDefault();
+      menu.style.transition = "none";
+      menu.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    },
+    { passive: false },
+  );
+  const end = (e: TouchEvent) => {
+    if (!pulling) return;
+    pulling = false;
+    const fast = dy / Math.max(1, e.timeStamp - t0) > 0.5;
+    if (e.type === "touchend" && (dy > 90 || (fast && dy > 24))) return closeMenu();
+    menu.style.transition = "transform var(--t-fast) var(--ease)";
+    menu.style.transform = "";
+  };
+  menu.addEventListener("touchend", end);
+  menu.addEventListener("touchcancel", end);
+}
 // Cierre por clic fuera, Escape y navegación con flechas.
 document.addEventListener("pointerdown", (e) => {
   if (root && !root.contains(e.target as Node) && !backdrop) closeMenu(false);
@@ -133,5 +182,7 @@ document.addEventListener("keydown", (e) => {
     items[next]?.focus();
   }
 });
-window.addEventListener("blur", () => closeMenu(false));
-window.addEventListener("resize", () => closeMenu(false));
+// La hoja del móvil no depende de dónde se abrió: ni el teclado (cambia el alto) ni el gesto del
+// sistema (quita el foco un instante) deben cerrarla.
+window.addEventListener("blur", () => !backdrop && closeMenu(false));
+window.addEventListener("resize", () => !backdrop && closeMenu(false));
