@@ -40,21 +40,40 @@ pub async fn open_safe(dir: &Path) -> AppResult<(SqlitePool, Opened)> {
     for ext in ["", "-wal", "-shm"] {
         let from = dir.join(format!("muiska.db{ext}"));
         if from.exists() {
-            std::fs::rename(&from, dir.join(format!("{aside}{ext}")))?;
+            let to = dir.join(format!("{aside}{ext}"));
+            insist(|| std::fs::rename(&from, &to)).await?;
         }
     }
     for copy in copies(&dir.join("backups")) {
-        std::fs::copy(&copy, &path)?;
+        insist(|| std::fs::copy(&copy, &path)).await?;
         if let Ok(pool) = try_open(&path, &dir.join("backups")).await {
             let name = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::applog!("[base] recuperada de {name}");
             return Ok((pool, Opened::Restored(name)));
         }
         for ext in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(dir.join(format!("muiska.db{ext}")));
+            let left = dir.join(format!("muiska.db{ext}"));
+            if left.exists() {
+                let _ = insist(|| std::fs::remove_file(&left)).await;
+            }
         }
     }
     Ok((super::open(&path).await?, Opened::Reset))
+}
+
+/// Repite la operación hasta ~2 s: Windows puede tardar en soltar un archivo recién cerrado
+/// (o tenerlo un antivirus) y mientras tanto responde «en uso por otro proceso».
+async fn insist<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut left = 20;
+    loop {
+        match f() {
+            Err(_) if left > 0 => {
+                left -= 1;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            r => return r,
+        }
+    }
 }
 
 async fn try_open(path: &Path, backups: &Path) -> AppResult<SqlitePool> {

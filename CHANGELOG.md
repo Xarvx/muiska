@@ -2,6 +2,35 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## 0.5.0 — 24 de diciembre de 2026
+
+### Nuevo
+
+- **Dos listas.** «A continuación» es lo que pones a mano y suena antes de seguir; «Lista de
+  reproducción» es la que está sonando. La cola tiene una pestaña para cada una, y los menús,
+  «Reproducir justo después», «Añadir a «A continuación»» y «Añadir a la lista de reproducción».
+- **Gestos.** Desliza una canción a la derecha para «Me gusta» y a la izquierda para quitarla de
+  tu playlist (con «Deshacer») o ponerla a continuación. Desliza el mini-reproductor o la portada
+  a los lados para cambiar de canción, toca dos veces la portada grande para «Me gusta» y baja la
+  cola o la letra para cerrarlas. Se apagan en Ajustes → Reproducción.
+- **Pronunciación en alfabeto latino** de títulos, artistas y letras en japonés, coreano, chino,
+  ruso y otros alfabetos: 愛してます → Aishitemasu. Se apaga en Ajustes → Apariencia.
+- **Playlists de Spotify de más de 100 canciones.** Spotify solo enseña 100 fuera de su app: para
+  traer las demás, copia las canciones en Spotify de escritorio (Ctrl+A, Ctrl+C) y pégalas en
+  Ajustes → Importación.
+- **Importar playlists de YouTube y YouTube Music** por su enlace, hasta 5000 canciones.
+- «Ver todo» en la búsqueda llega a 300 resultados (antes 100).
+
+### Arreglado
+
+- Con un menú abierto en el teléfono, lo de detrás seguía recibiendo toques y podía cambiar de
+  canción, y «Atrás» llevaba a la pantalla principal. Ahora «Atrás» cierra el menú.
+- La pantalla se podía desplazar a los lados y salía una barra, como en un navegador.
+- Al volver atrás se perdía la posición. Ahora cada pantalla sigue donde estaba, y desde un álbum
+  se vuelve al artista del que venías.
+- Los avisos ya no tapan los controles del reproductor grande.
+- Recuperar una biblioteca dañada podía fallar si Windows aún tenía el archivo en uso.
+
 ## 0.4.0 — 22 de diciembre de 2026
 
 ### Nuevo
