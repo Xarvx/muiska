@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::SqlitePool;
 
 use crate::db::now;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::ytm::YtMusic;
 use crate::ytm::browse::{YtAlbum, YtArtist, YtPlaylist, YtTrack};
 
@@ -51,9 +51,14 @@ pub struct Feed {
     pub generated_at: i64,
     /// Sin historial todavía: el Inicio enseña lo general (novedades, éxitos).
     pub cold_start: bool,
+    /// Es el de la última vez y ya toca renovarlo: la UI lo enseña y pide otro por detrás.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 const HOME_TTL: i64 = 6 * 3600;
+/// Un Inicio al que le faltan secciones (YouTube falló a medias) se renueva pronto.
+const PARTIAL_TTL: i64 = 10 * 60;
 const GENRES_TTL: i64 = 7 * 24 * 3600;
 const GENRE_TTL: i64 = 24 * 3600;
 
@@ -137,11 +142,71 @@ fn interleave(lists: Vec<Vec<YtTrack>>, skip: &HashSet<String>, max: usize) -> V
 }
 
 pub async fn home(pool: &SqlitePool, yt: &YtMusic, force: bool) -> AppResult<Feed> {
-    let key = format!("home:{}", crate::ytm::content_lang());
-    cached(pool, &key, HOME_TTL, force, || build_home(pool, yt)).await
+    home_with(pool, force, || build_home(pool, yt)).await
 }
 
-async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
+/// Lo guardado sale al instante, aunque haya caducado (`stale`). Un Inicio sin nada de YouTube
+/// nunca se guarda ni se da por bueno: antes, abrir la app con la red aún despertando dejaba el
+/// Inicio vacío durante horas.
+async fn home_with<F, Fut>(pool: &SqlitePool, force: bool, make: F) -> AppResult<Feed>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = AppResult<(Feed, bool)>>,
+{
+    let key = format!("home:{}", crate::ytm::content_lang());
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT json, fetched_at FROM feed_cache WHERE key = ?1").bind(&key).fetch_optional(pool).await?;
+    let old = row.and_then(|(j, at)| serde_json::from_str::<Feed>(&j).ok().map(|f| (f, at))).filter(|(f, _)| f.has_online());
+    if let (Some((f, at)), false) = (&old, force) {
+        return Ok(Feed { stale: now() - at >= HOME_TTL, ..f.clone() });
+    }
+    let (feed, complete) = match (make().await, old) {
+        (Ok((f, complete)), old) => match old {
+            // A medias y con menos que antes: mejor lo que ya había.
+            Some((o, _)) if !complete && f.shelves.len() < o.shelves.len() => return Ok(o),
+            _ => (f, complete),
+        },
+        (Err(_), Some((o, _))) => return Ok(o),
+        (Err(e), None) => return Err(e),
+    };
+    if feed.has_online() {
+        if let Ok(j) = serde_json::to_string(&feed) {
+            let at = if complete { now() } else { now() - HOME_TTL + PARTIAL_TTL };
+            let _ = sqlx::query("INSERT OR REPLACE INTO feed_cache (key, json, fetched_at) VALUES (?1, ?2, ?3)")
+                .bind(&key)
+                .bind(j)
+                .bind(at)
+                .execute(pool)
+                .await;
+        }
+    }
+    Ok(feed)
+}
+
+impl Feed {
+    /// ¿Trae algo de YouTube Music? («Tus mixes» sale solo del historial.)
+    fn has_online(&self) -> bool {
+        self.shelves.iter().any(|s| s.key != "mixes")
+    }
+}
+
+/// Al abrir la app la red puede tardar en estar lista: un segundo intento tras una pausa.
+async fn twice<T, F, Fut>(f: F) -> AppResult<T>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = AppResult<T>>,
+{
+    match f().await {
+        Ok(v) => Ok(v),
+        Err(_) => {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            f().await
+        }
+    }
+}
+
+/// El Inicio y si está completo. Falla solo si YouTube no respondió a nada.
+async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<(Feed, bool)> {
     let seeds = seeds(pool).await?;
     let skip = recently_played(pool).await;
     let mut shelves = Vec::new();
@@ -152,23 +217,31 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
         let seed = |i: usize| top.get(i).map(|s| s.video_id.clone());
         let one = |id: Option<String>| async move {
             match id {
-                Some(id) => yt.radio(&id).await,
+                Some(id) => twice(|| yt.radio(&id)).await,
                 None => Ok(Vec::new()),
             }
         };
         let (a, b, c) = tokio::join!(one(seed(0)), one(seed(1)), one(seed(2)));
         [a, b, c]
     };
-    let related = match seeds.first() {
-        Some(s) => yt.related(&s.video_id).await.ok(),
-        None => None,
+    let related = async {
+        match seeds.first() {
+            Some(s) => twice(|| yt.related(&s.video_id)).await.map(Some),
+            None => Ok(None),
+        }
     };
-    let (new_albums, charts) = tokio::join!(yt.new_albums(), yt.charts());
+    let (related, new_albums, charts) = tokio::join!(related, twice(|| yt.new_albums()), twice(|| yt.charts()));
+
+    let mut errors: Vec<AppError> = Vec::new();
+    let radios: Vec<Vec<YtTrack>> = radios.into_iter().map(|r| r.unwrap_or_else(|e| (errors.push(e), vec![]).1)).collect();
+    let related = related.unwrap_or_else(|e| (errors.push(e), None).1);
+    let new_albums = new_albums.unwrap_or_else(|e| (errors.push(e), vec![]).1);
+    let charts = charts.unwrap_or_else(|e| (errors.push(e), Default::default()).1);
 
     let radio_lists: Vec<Vec<YtTrack>> = radios
         .into_iter()
         // La primera pista de una radio es la semilla misma.
-        .map(|r| r.map(|v| v.into_iter().skip(1).collect()).unwrap_or_default())
+        .map(|v| v.into_iter().skip(1).collect())
         .collect();
     let for_you = interleave(radio_lists, &skip, 24);
     if !for_you.is_empty() {
@@ -221,12 +294,11 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
         }
     }
 
-    if let Ok(albums) = new_albums {
-        if !albums.is_empty() {
-            shelves.push(Shelf { key: "new".into(), title: "Novedades".into(), albums: albums.into_iter().take(16).collect(), ..Default::default() });
-        }
+    if !new_albums.is_empty() {
+        shelves.push(Shelf { key: "new".into(), title: "Novedades".into(), albums: new_albums.into_iter().take(16).collect(), ..Default::default() });
     }
-    if let Ok(c) = charts {
+    {
+        let c = charts;
         let list = if c.trending.is_empty() { c.top } else { c.trending };
         if !list.is_empty() {
             shelves.push(Shelf { key: "charts".into(), title: "Tendencias".into(), tracks: list.into_iter().take(20).collect(), ..Default::default() });
@@ -239,7 +311,14 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Feed> {
         }
     }
 
-    Ok(Feed { shelves, generated_at: now(), cold_start: seeds.is_empty() })
+    let feed = Feed { shelves, generated_at: now(), cold_start: seeds.is_empty(), stale: false };
+    if let Some(e) = errors.first() {
+        crate::applog!("[inicio] {} peticiones fallidas: {e}", errors.len());
+    }
+    match errors.into_iter().next() {
+        Some(e) if !feed.has_online() => Err(e),
+        e => Ok((feed, e.is_none())),
+    }
 }
 
 pub async fn genres(pool: &SqlitePool, yt: &YtMusic) -> AppResult<Vec<crate::ytm::discover::Genre>> {
@@ -329,7 +408,8 @@ mod tests {
             track_id: None, video_id: Some(vid.clone()), title: "Freaks".into(), artists: "Surf Curse".into(),
             album: None, cover_url: None, duration_ms: 147_000,
         }).await.unwrap();
-        let f = build_home(&pool, &yt).await.unwrap();
+        let (f, complete) = build_home(&pool, &yt).await.unwrap();
+        assert!(complete);
         for s in &f.shelves {
             println!("{} · {} mixes {} tracks {} albums {} artists {} playlists", s.title, s.mixes.len(), s.tracks.len(), s.albums.len(), s.artists.len(), s.playlists.len());
         }
@@ -340,6 +420,37 @@ mod tests {
         println!("charts: {:?}", yt.charts().await.map(|c| (c.top.len(), c.playlists.len(), c.artists.len())));
         let s = yt.suggest("tv gi").await.unwrap();
         println!("sugerencias: {s:?}");
+    }
+
+    fn feed(keys: &[&str]) -> Feed {
+        Feed { shelves: keys.iter().map(|k| Shelf { key: (*k).into(), ..Default::default() }).collect(), ..Default::default() }
+    }
+    fn keys(f: &Feed) -> Vec<&str> {
+        f.shelves.iter().map(|s| s.key.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn home_never_sticks_to_an_empty_or_partial_feed() {
+        let pool = crate::db::open_in_memory().await.unwrap();
+        let fail = || async { Err(AppError::Offline("x".into())) };
+        // Sin red la primera vez: error, y la siguiente se vuelve a pedir.
+        assert!(home_with(&pool, false, fail).await.is_err());
+        // Vacío guardado por una versión anterior: no cuenta.
+        sqlx::query("INSERT INTO feed_cache VALUES ('home:es', '{\"shelves\":[],\"generatedAt\":0,\"coldStart\":false}', ?1)").bind(now()).execute(&pool).await.unwrap();
+        let f = home_with(&pool, false, || async { Ok((feed(&["mixes", "new", "charts"]), true)) }).await.unwrap();
+        assert_eq!(keys(&f), ["mixes", "new", "charts"]);
+        // Forzar sin red, o con menos de lo que había, conserva lo bueno.
+        assert_eq!(home_with(&pool, true, fail).await.unwrap().shelves.len(), 3);
+        assert_eq!(home_with(&pool, true, || async { Ok((feed(&["new"]), false)) }).await.unwrap().shelves.len(), 3);
+        // Caducado: sale al momento y avisa de que hay que renovarlo.
+        sqlx::query("UPDATE feed_cache SET fetched_at = 0").execute(&pool).await.unwrap();
+        let f = home_with(&pool, false, || async { unreachable!() }).await.unwrap();
+        assert!(f.stale && f.shelves.len() == 3);
+        // A medias pero mejor que nada: se guarda por poco tiempo.
+        sqlx::query("DELETE FROM feed_cache").execute(&pool).await.unwrap();
+        home_with(&pool, false, || async { Ok((feed(&["new"]), false)) }).await.unwrap();
+        let at: i64 = sqlx::query_scalar("SELECT fetched_at FROM feed_cache").fetch_one(&pool).await.unwrap();
+        assert!(at + HOME_TTL - now() <= PARTIAL_TTL);
     }
 
     #[tokio::test]

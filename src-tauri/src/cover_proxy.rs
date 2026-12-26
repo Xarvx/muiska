@@ -67,6 +67,12 @@ async fn serve(
 ) -> Result<(Vec<u8>, &'static str), StatusCode> {
     let raw = req.uri().path().trim_start_matches('/');
     let url = urlencoding::decode(raw).map_err(|_| StatusCode::BAD_REQUEST)?.into_owned();
+    // Portada elegida por el usuario: vive en la biblioteca, no en Internet.
+    if let Some(hash) = url.strip_prefix(crate::db::CUSTOM_COVER_PREFIX) {
+        let bytes = crate::db::custom_cover(&state.db, hash).await.ok().flatten().ok_or(StatusCode::NOT_FOUND)?;
+        let mime = sniff(&bytes).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+        return Ok((bytes, mime));
+    }
     if !allowed(&url) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -222,7 +228,7 @@ fn allowed(url: &str) -> bool {
     ALLOWED.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-fn sniff(b: &[u8]) -> Option<&'static str> {
+pub(crate) fn sniff(b: &[u8]) -> Option<&'static str> {
     match b {
         [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
@@ -234,7 +240,11 @@ fn sniff(b: &[u8]) -> Option<&'static str> {
 
 /// FNV-1a: estable entre versiones de Rust (a diferencia de `DefaultHasher`).
 fn fnv1a(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+    fnv1a_bytes(s.as_bytes())
+}
+
+pub(crate) fn fnv1a_bytes(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
 #[cfg(test)]

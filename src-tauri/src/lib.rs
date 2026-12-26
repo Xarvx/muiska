@@ -123,6 +123,7 @@ pub fn run() {
             commands::prepare_video,
             commands::create_playlist,
             commands::rename_playlist,
+            commands::set_playlist_cover,
             commands::delete_playlist,
             commands::add_yt_tracks,
             commands::add_library_tracks,

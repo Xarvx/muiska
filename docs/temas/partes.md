@@ -147,6 +147,8 @@ En Android la pantalla equivalente es `.bar.is-expanded`.
 | `.search`, `.tabs`, `.genre` | Buscar: campo, filtros y géneros |
 | `.chips`, `.chip` | Biblioteca: filtros. El activo, `aria-checked="true"` |
 | `.hint` | Avisos dentro de una sección |
+| `.trk__name` | El título dentro de `.trk__title`. Si no cabe se desliza solo y lleva `.is-long` |
+| `.artist` | Nombre de artista que se puede tocar |
 | `.detail` | Playlist, álbum o artista: `.detail__bg`, `.detail__head`, `.detail__cover`, `.detail__title`, `.detail__actions`, `.back` |
 | `.selbar` | Barra de selección múltiple |
 | `.profile` | Perfil: `.profile__hero`, `.profile__avatar`, `.profile__name`, `.profile__line` |
@@ -174,6 +176,7 @@ En Android la pantalla equivalente es `.bar.is-expanded`.
 |---|---|
 | `.btn-play`, `.btn-round` | Botón de reproducir y botones redondos |
 | `.btn-ghost` | Botón normal. Variantes: `.btn-ghost--accent`, `.btn-ghost--text`, `.btn-ghost--danger` |
+| `.btn-tool` | Acciones de una playlist: `#detail-download`, `#detail-add`, `#detail-sync`, `#detail-complete`, `#detail-cover-btn`, `#detail-rename`, `#detail-delete` |
 | `.icon-btn` | Botón de solo icono |
 | `.switch` | Interruptor. `aria-checked="true"`; el tirador es `::after` |
 | `.seg` | Selector de varias opciones; la elegida es `button[aria-checked="true"]` |
@@ -191,6 +194,8 @@ En Android la pantalla equivalente es `.bar.is-expanded`.
 | `.toast` | Aviso breve. `data-tone="ok\|error"` |
 | `.tdialog`, `.tdialog__box`, `.tdialog__title`, `.tdialog__text`, `.tdialog__row` | Diálogos de confirmar o escribir |
 | `.update`, `.update__title`, `.update__go` | Aviso de versión nueva |
+| `.news`, `.news__title`, `.news__body` | Tarjeta de novedades tras actualizar |
+| `.tip` | Nombre de un botón de solo icono |
 
 Dos cosas quedan **fuera del alcance de los temas** a propósito: la barra «¿Mantener este tema?» y el botón de salida de los temas HTML.
 
@@ -217,7 +222,7 @@ Con `"icons": "icons.svg"` en el manifest, tu tema cambia los iconos de toda la 
 |---|---|
 | Secciones | `home` `search` `library` `profile` `settings` |
 | Reproductor | `play` `pause` `next` `prev` `shuffle` `repeat` `like` `lyrics` `queue` `devices` `volume` `fullscreen` `fullscreen-exit` |
-| Interfaz | `more` `close` `back` `down` `refresh` `panel-left` `panel-right` `import-go` |
+| Interfaz | `more` `close` `back` `down` `refresh` `panel-left` `panel-right` `import-go` `add` `check` `edit` `image` `delete` `list-more` |
 | Ajustes | `appearance` `playback` `import` `download` `backup` `engine` `about` |
 | Dispositivos | `phone` `computer` |
 | Ventana | `minimize` `maximize` `restore` |

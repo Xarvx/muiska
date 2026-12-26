@@ -319,8 +319,13 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
 }
 .trk__artist, .trk__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trk__title { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
-.trk__name { min-width: 0; }
-.trk__title > :not(.trk__name) { flex: none; }
+.trk__clip { min-width: 0; overflow: hidden; }
+.trk__name { display: block; min-width: 0; }
+/* Título más largo que su hueco, deslizándose (marquee.ts) */
+.is-long { width: max-content; max-width: none; overflow: visible; text-overflow: clip; will-change: transform; padding-right: 14px; }
+.trk__clip:has(.is-long) { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent); }
+.bar__text, .q__text { overflow-x: clip; }
+.trk__title > :not(.trk__clip) { flex: none; }
 .trk__title { font-weight: 500; }
 .trk__artist { color: var(--text-secondary); font-size: 13px; }
 .trk__e {
@@ -476,7 +481,11 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
   border-radius: var(--radius-s);
 }
 .bar__cover:not([src]), .bar__cover[src=""] { visibility: hidden; }
-.bar__text { min-width: 0; }
+/* Ocupa todo el hueco: «Me gusta» queda siempre en el mismo sitio, sea cual sea el título. */
+.bar__text { flex: 1; min-width: 0; }
+.artist { cursor: pointer; }
+.artist:focus-visible { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; outline: none; }
+@media (hover: hover) { .artist:hover { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; } }
 .bar__title, .bar__artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar__title { font-weight: 600; }
 .bar__artist { font-size: 12px; color: var(--text-secondary); }
@@ -631,7 +640,16 @@ html.is-maximized .wc .i-restore { display: block; }
 /* En pantallas táctiles nada enseña barra horizontal: se desliza con el dedo, como en una app. */
 @media (pointer: coarse) {
   ::-webkit-scrollbar:horizontal { height: 0; display: none; }
+  /* La vertical tampoco ocupa sitio: la posición la enseña `.scrollhint` mientras se desliza. */
+  .stage, .queue__list, .lyrics__body { scrollbar-width: none; scrollbar-gutter: auto; }
+  :is(.stage, .queue__list, .lyrics__body)::-webkit-scrollbar { display: none; }
 }
+.scrollhint {
+  position: fixed; top: 0; right: 2px; z-index: 5; width: 3px; border-radius: 2px;
+  background: var(--text-muted); opacity: 0; pointer-events: none;
+  transition: opacity var(--t-med) var(--ease);
+}
+.scrollhint.is-on { opacity: 0.7; }
 
 /* ---------- Botones secundarios ---------- */
 .btn-ghost {
@@ -725,6 +743,8 @@ html.is-maximized .wc .i-restore { display: block; }
 @keyframes fade-in { from { opacity: 0; } }
 /* Con una hoja abierta lo de atrás se queda quieto. */
 html.has-sheet :is(.stage, .queue__list, .lyrics__body, .cards--row, .picks) { overflow: hidden; }
+/* …y en su sitio: sin esto, al quitarse la barra de desplazamiento todo se corre a un lado. */
+.stage, .queue__list, .lyrics__body { scrollbar-gutter: stable; }
 /* Hoja inferior: móvil y pantallas táctiles. Objetivos ≥ 48 px, sin pulsado largo obligatorio. */
 .menu--sheet {
   left: 0; right: 0; bottom: 0; top: auto;
@@ -964,6 +984,8 @@ html:has(.bar.is-expanded) .toast { bottom: auto; top: calc(env(safe-area-inset-
   .bar[data-state="idle"]:not(.is-expanded) { display: none; }
   .bar:not(.is-expanded) { touch-action: none; cursor: pointer; }
   .bar:not(.is-expanded) .bar__now { grid-area: now; gap: 10px; cursor: pointer; }
+  /* En pequeño, un toque abre el reproductor. */
+  .bar:not(.is-expanded) .artist { pointer-events: none; }
   .bar:not(.is-expanded) .bar__cover { width: 44px; height: 44px; }
   .bar:not(.is-expanded) .bar__title { font-size: 14px; }
   .bar:not(.is-expanded) .bar__center { display: contents; }

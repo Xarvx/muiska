@@ -116,7 +116,7 @@
   border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
 }
 .btn-ghost:hover { background: color-mix(in srgb, var(--text-primary) 6%, transparent); }
-.btn-ghost--accent { border-color: transparent; }
+.btn-ghost--accent { border-color: transparent; color: var(--accent-ink); }
 .btn-ghost--tonal { background: var(--accent-soft); border-color: transparent; }
 .btn-play { width: 52px; height: 52px; }
 .btn-play:hover { transform: scale(1.04); }
@@ -365,7 +365,9 @@ html[data-scheme="light"] .detail__bg { opacity: 0.35; }
   #detail-stats { text-align: center; }
   .detail__actions .btn-play { order: 0; margin-left: 0; width: 60px; height: 60px; }
   .detail__actions .btn-round { order: 0; width: 48px; height: 48px; }
-  .detail__actions .btn-ghost { order: 1; height: 38px; }
+  .detail__actions .btn-tool { order: 1; width: 44px; height: 44px; }
+  .detail__actions { gap: 4px; }
+  .detail__actions > :is(.btn-play, #detail-shuffle) { margin-right: 6px; }
 }
 
 /* ---------- Pantalla completa (escritorio) ---------- */
@@ -794,3 +796,70 @@ html[data-scheme="light"] .fs__bg { filter: blur(80px) saturate(1.2) brightness(
 svg .ic-on { display: none; }
 :is([aria-pressed="true"], [aria-current="page"], .is-active) > svg .ic-on { display: inline; }
 :is([aria-pressed="true"], [aria-current="page"], .is-active) > svg .ic-off { display: none; }
+
+/* ---------- Acciones de una playlist: solo iconos ---------- */
+#detail-stats { flex-basis: 100%; order: -1; }
+.btn-tool { position: relative; background: none; color: var(--text-secondary); }
+.btn-tool:hover { color: var(--text-primary); }
+.btn-tool svg { width: 21px; height: 21px; }
+.btn-tool svg:not([data-skinned]) { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.btn-tool:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.btn-tool:disabled { cursor: default; }
+.btn-tool--accent { color: var(--accent); }
+.btn-tool--danger:hover { color: var(--danger); }
+.btn-tool.is-busy svg { animation: spin 0.9s linear infinite; }
+#detail-download svg[data-icon="check"], #detail-download.is-done svg[data-icon="download"] { display: none; }
+#detail-download.is-done { color: var(--accent); }
+#detail-download.is-done svg[data-icon="check"] { display: block; }
+.btn-tool__n {
+  position: absolute; top: 2px; right: 0; min-width: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: var(--accent-ink); font: 600 10px/16px var(--font-mono);
+}
+.btn-tool__n:empty { display: none; }
+@media (min-width: 761px) {
+  .detail__actions { gap: 4px; }
+  .detail__actions > :is(.btn-play, #detail-shuffle) { margin-right: 8px; }
+}
+
+/* Nombre de un botón de solo icono (tips.ts) */
+.tip {
+  position: fixed; z-index: 2147483001; max-width: calc(100vw - 16px); padding: 6px 10px;
+  border-radius: 8px; background: var(--text-primary); color: var(--bg-primary);
+  font: 600 12.5px/1.3 var(--font-display); pointer-events: none;
+  animation: fade-in var(--t-fast) var(--ease);
+}
+
+/* ---------- Listas de pistas: más sitio para el título ---------- */
+.tracks { padding-inline: 8px; }
+.trk { padding-inline: 12px; }
+@media (hover: hover) and (pointer: fine) and (min-width: 761px) {
+  /* Los botones aparecen donde estaba la duración, en vez de reservar su hueco siempre. */
+  .trk, .tracks.is-editable .trk { grid-template-columns: 28px 40px minmax(0, 1fr) auto; }
+  .trk > :is(.trk__dur, .trk__acts) { grid-row: 1; grid-column: 4; justify-self: end; }
+  .trk:not(:hover, :focus-within) .trk__acts { width: 0; min-width: 0; overflow: hidden; }
+  .tracks:not(.is-selecting) .trk:is(:hover, :focus-within) .trk__dur { visibility: hidden; }
+}
+@media (max-width: 760px) {
+  .tracks { padding-inline: 4px; }
+  .trk, .tracks.is-editable .trk { grid-template-columns: 24px 44px minmax(0, 1fr) auto; gap: 10px; padding-inline: 6px 2px; }
+  .trk__cover { width: 44px; height: 44px; }
+  .trk__dur { display: none; }
+  .trk__acts { gap: 0; }
+  .trk__act { width: 36px; }
+}
+.empty--feed { min-height: 0; padding: 24px 32px 40px; }
+.empty--feed .empty__big { font-size: clamp(22px, 3vw, 32px); max-width: 22ch; line-height: 1.1; }
+@media (max-width: 760px) { .empty--feed { padding-inline: 16px; } }
+
+/* ---------- Tarjeta de novedades ---------- */
+.news { width: min(520px, 100%); max-height: min(720px, calc(100dvh - 40px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))); grid-template-rows: auto minmax(0, 1fr) auto; gap: 16px; padding: 22px; }
+.news__head { display: flex; align-items: center; gap: 14px; }
+.news__mark { width: 48px; height: 48px; }
+.news__title { font: 700 26px/1.1 var(--font-display); letter-spacing: -0.03em; }
+.news__head .meta { margin-top: 4px; }
+.news__body { max-height: none; margin: 0; font-size: 14px; outline: none; }
+.news__ver { margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--line); }
+.news__ver:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.news__ok { justify-self: end; }
+.tdialog:has(.news) { padding: calc(20px + env(safe-area-inset-top, 0px)) 16px calc(20px + env(safe-area-inset-bottom, 0px)); }
+@media (max-width: 760px) { .news__ok { justify-self: stretch; height: 46px; } }

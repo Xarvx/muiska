@@ -2,6 +2,34 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## 0.6.0 — 26 de diciembre de 2026
+
+### Nuevo
+
+- **Toca el nombre de un artista** para abrir su página: en el reproductor, en el panel lateral, en
+  los álbumes y, con ratón, en las listas. En cualquier menú «⋯» está también «Ir al artista».
+- **Portada personalizada** para cualquier playlist, con el botón de imagen o desde su menú. Va
+  incluida en los respaldos y se mantiene al sincronizar con Spotify.
+- **Los títulos largos se deslizan** hasta enseñar el final, en las listas, la cola y el
+  reproductor. Se paran si apagas las animaciones o si Muiska no está en primer plano.
+- **Esta tarjeta:** al actualizar, Muiska cuenta qué cambió. Se vuelve a abrir en Ajustes →
+  Acerca de → «Qué hay de nuevo».
+
+### Mejorado
+
+- Las opciones de una playlist son ahora iconos. Pasa el ratón por encima, o mantén pulsado en el
+  teléfono, para ver qué hace cada uno.
+- Las listas aprovechan el ancho de la pantalla y dejan más sitio al título.
+- «Me gusta» tiene un sitio fijo en el mini-reproductor, junto al botón de reproducir.
+
+### Arreglado
+
+- Al abrir la app, el Inicio salía en negro hasta tocar otra sección y volver (fallo de la 0.5.0).
+- A veces, al abrir la app, el Inicio se quedaba sin recomendaciones durante horas. Ahora salen
+  las últimas al instante, se renuevan por detrás y, si no hay conexión, se reintenta solo.
+- Al abrir un menú en el teléfono, la pantalla de detrás se corría hacia un lado.
+- Con la cola abierta sobre el reproductor, «Atrás» cerraba el reproductor en vez de la cola.
+
 ## 0.5.0 — 24 de diciembre de 2026
 
 ### Nuevo

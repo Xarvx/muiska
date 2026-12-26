@@ -17,6 +17,8 @@ pub struct PlaylistSummary {
     pub name: String,
     pub owner: Option<String>,
     pub cover_url: Option<String>,
+    /// `cover_url` es una imagen elegida por el usuario.
+    pub custom_cover: bool,
     pub track_count: i64,
     pub duration_ms: i64,
     pub maybe_truncated: bool,
@@ -43,9 +45,11 @@ pub struct TrackRow {
 
 pub(super) const SUMMARY_SELECT: &str = "
     SELECT p.id, p.source, p.source_id, p.name, p.owner,
-           COALESCE(p.cover_url, (SELECT t2.cover_url FROM playlist_tracks x JOIN tracks t2 ON t2.id = x.track_id
+           COALESCE((SELECT 'https://muiska.invalid/portada/' || c.hash FROM playlist_covers c WHERE c.playlist_id = p.id),
+                    p.cover_url, (SELECT t2.cover_url FROM playlist_tracks x JOIN tracks t2 ON t2.id = x.track_id
                                   WHERE x.playlist_id = p.id AND t2.cover_url IS NOT NULL
                                   ORDER BY x.position LIMIT 1)) AS cover_url,
+           EXISTS (SELECT 1 FROM playlist_covers c WHERE c.playlist_id = p.id) AS custom_cover,
            COUNT(pt.track_id)            AS track_count,
            COALESCE(SUM(t.duration_ms),0) AS duration_ms,
            p.maybe_truncated, p.updated_at
@@ -163,7 +167,7 @@ pub async fn save_track_list(
     one(pool, id).await
 }
 
-async fn one(pool: &SqlitePool, id: i64) -> AppResult<PlaylistSummary> {
+pub(super) async fn one(pool: &SqlitePool, id: i64) -> AppResult<PlaylistSummary> {
     // Seguro: solo se concatenan constantes; los valores van por bind.
     Ok(sqlx::query_as(AssertSqlSafe(format!("{SUMMARY_SELECT} WHERE p.id = ?1 GROUP BY p.id"))).bind(id).fetch_one(pool).await?)
 }

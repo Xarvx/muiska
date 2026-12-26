@@ -8,6 +8,8 @@ export interface PlaylistSummary {
   name: string;
   owner: string | null;
   coverUrl: string | null;
+  /** `coverUrl` es una imagen elegida por el usuario. */
+  customCover: boolean;
   trackCount: number;
   durationMs: number;
   maybeTruncated: boolean;
@@ -161,6 +163,8 @@ export interface Feed {
   shelves: Shelf[];
   generatedAt: number;
   coldStart: boolean;
+  /** Es el de la última vez: conviene pedir otro por detrás. */
+  stale: boolean;
 }
 export interface Genre {
   id: string;
@@ -233,6 +237,8 @@ export const api = {
   createPlaylist: (name: string) => invoke<PlaylistSummary>("create_playlist", { name }),
   renamePlaylist: (playlistId: number, name: string) =>
     invoke<PlaylistSummary>("rename_playlist", { playlistId, name }),
+  /** `image`: JPEG/PNG/WebP en base64; `null` vuelve a la portada de siempre. */
+  setPlaylistCover: (playlistId: number, image: string | null) => invoke<PlaylistSummary>("set_playlist_cover", { playlistId, image }),
   deletePlaylist: (playlistId: number) => invoke<void>("delete_playlist", { playlistId }),
   addYtTracks: (playlistId: number, tracks: NewTrack[]) =>
     invoke<PlaylistSummary>("add_yt_tracks", { playlistId, tracks }),

@@ -61,6 +61,9 @@ pub struct BackupPlaylist {
     /// Última sincronización/cambio (v2+). Restaurar no la pone a «ahora».
     #[serde(default)]
     pub updated_at: Option<i64>,
+    /// Portada elegida por el usuario, en base64 (desde la 0.6.0; las versiones anteriores la ignoran).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_cover: Option<String>,
     pub tracks: Vec<BackupTrack>,
 }
 
@@ -127,7 +130,7 @@ pub async fn export(pool: &SqlitePool, app: Option<BTreeMap<String, String>>) ->
         .bind(id)
         .fetch_all(pool)
         .await?;
-        playlists.push(BackupPlaylist { source, source_id, name, owner, cover_url, maybe_truncated, updated_at: Some(updated_at), tracks });
+        playlists.push(BackupPlaylist { source, source_id, name, owner, cover_url, maybe_truncated, updated_at: Some(updated_at), custom_cover: super::custom_cover::encoded(pool, id).await?, tracks });
     }
     let history: Vec<BackupPlay> = sqlx::query_as(
         "SELECT t.spotify_uri, h.video_id, h.title, h.artists, h.album, h.cover_url, h.duration_ms, h.played_at
@@ -181,6 +184,9 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
         .fetch_one(&mut *tx)
         .await?;
 
+        if let Some(c) = &p.custom_cover {
+            super::custom_cover::put(&mut tx, pid, c).await?;
+        }
         sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1").bind(pid).execute(&mut *tx).await?;
 
         let mut seen = std::collections::HashSet::new();

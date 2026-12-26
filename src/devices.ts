@@ -225,7 +225,7 @@ export function setupDevices(o: {
         { label: `Controlar ${d.name}`, run: () => void o.remote.control(d.id).catch(fail) },
       );
     }
-    items.push({ separator: true }, { label: "Modo simple (pantalla completa)", hint: "F", run: o.simpleMode });
+    items.push({ separator: true }, { label: "Modo simple (pantalla completa)", keys: "F", run: o.simpleMode });
     o.openMenu(items, at);
   }
   o.menuButton.addEventListener("click", () => void menu(o.menuButton));

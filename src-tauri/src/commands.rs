@@ -222,6 +222,12 @@ pub async fn rename_playlist(state: State<'_, AppState>, playlist_id: i64, name:
     db::rename_playlist(&state.db, playlist_id, &name).await
 }
 
+/// Portada propia: imagen en base64, o nada para volver a la de siempre.
+#[tauri::command]
+pub async fn set_playlist_cover(state: State<'_, AppState>, playlist_id: i64, image: Option<String>) -> AppResult<PlaylistSummary> {
+    db::set_playlist_cover(&state.db, playlist_id, image.as_deref()).await
+}
+
 #[tauri::command]
 pub async fn delete_playlist(state: State<'_, AppState>, playlist_id: i64) -> AppResult<()> {
     db::delete_playlist(&state.db, playlist_id).await

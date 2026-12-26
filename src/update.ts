@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, errMessage, type AppUpdate } from "./api";
 import { onSettings, settings } from "./settings";
 import { lang } from "./i18n";
+import changelog from "../CHANGELOG.md?raw";
 
 const FIRST_CHECK = 12_000;
 const EVERY = 6 * 3600_000;
@@ -67,6 +68,31 @@ export function renderNotes(md: string): DocumentFragment {
   return out;
 }
 
+/** Compara «0.10.1» con «0.9.0». */
+function newer(a: string, b: string): boolean {
+  const n = (v: string) => v.split(/[.-]/).slice(0, 3).map((x) => Number(x) || 0);
+  const [x, y] = [n(a), n(b)];
+  const i = x.findIndex((v, k) => v !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
+/**
+ * Lo que cambió hasta `to` (y desde `from`, si se sabe), del CHANGELOG que va dentro de la app:
+ * así se ve sin conexión y también si se instaló a mano.
+ */
+export function newsBetween(from: string | null, to: string): { version: string; date: string; notes: string }[] {
+  return changelog
+    .split(/^## /m)
+    .slice(1)
+    .map((s) => {
+      const [head, ...body] = s.split(/\r?\n/);
+      const [version, date = ""] = head.split(" — ");
+      return { version: version.trim(), date: date.trim(), notes: body.join("\n") };
+    })
+    .filter((s) => !newer(s.version, to) && (from ? newer(s.version, from) : s.version === to))
+    .slice(0, 4);
+}
+
 export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") => void }) {
   const status = document.getElementById("update-status")!;
   const btn = document.getElementById("update-check") as HTMLButtonElement;
@@ -104,6 +130,61 @@ export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") =
   actions.append(go, news, later, skip);
   box.append(title, meta, bar, notes, actions);
   document.body.append(box);
+
+  // ---------- Novedades tras actualizar ----------
+  let card: HTMLElement | null = null;
+  let cardFocus: HTMLElement | null = null;
+  function closeNews() {
+    card?.remove();
+    card = null;
+    if (cardFocus?.isConnected) cardFocus.focus({ preventScroll: true });
+  }
+  function showNews(version: string, from: string | null = null) {
+    const news = newsBetween(from, version);
+    if (!news.length) return false;
+    closeNews();
+    cardFocus = document.activeElement as HTMLElement | null;
+    card = node("div", "tdialog");
+    const dialog = node("section", "tdialog__box news");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "news-title");
+    const mark = node("img", "news__mark");
+    mark.src = "/icon.png";
+    mark.alt = "";
+    const heading = node("h2", "news__title", `Muiska ${version}`);
+    heading.id = "news-title";
+    const sub = node("p", "meta", from ? `ACTUALIZADA DESDE LA ${from}` : "QUÉ HAY DE NUEVO");
+    const names = node("div");
+    names.append(heading, sub);
+    const head = node("header", "news__head");
+    head.append(mark, names);
+    const body = node("div", "update__notes news__body");
+    body.setAttribute("translate", "no");
+    body.tabIndex = 0;
+    for (const n of news) {
+      if (news.length > 1) body.append(node("p", "meta news__ver", `${n.version} · ${n.date}`));
+      body.append(renderNotes(n.notes));
+    }
+    const ok = node("button", "btn-ghost btn-ghost--accent news__ok", "Entendido");
+    ok.type = "button";
+    ok.addEventListener("click", closeNews);
+    dialog.append(head, body, ok);
+    card.append(dialog);
+    card.addEventListener("click", (e) => e.target === card && closeNews());
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeNews();
+      if (e.key === "Tab") {
+        // El foco no sale de la tarjeta.
+        e.preventDefault();
+        (document.activeElement === ok ? body : ok).focus();
+      }
+      e.stopPropagation(); // los atajos del reproductor no actúan debajo
+    });
+    document.body.append(card);
+    ok.focus({ preventScroll: true });
+    return true;
+  }
 
   function dismiss(until: number) {
     if (found) localStorage.setItem(LATER_KEY, JSON.stringify({ version: found.version, until }));
@@ -216,13 +297,18 @@ export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") =
   });
 
   return {
-    /** Tras actualizarse, lo dice una vez. */
+    showNews,
+    /** Tras actualizarse, enseña una vez qué cambió. */
     announce(version: string) {
       const before = localStorage.getItem(RUNNING_KEY);
       localStorage.setItem(RUNNING_KEY, version);
-      if (before && before !== version) o.toast(`Muiska se actualizó a la ${version}`, "ok");
+      if (before && newer(version, before) && !showNews(version, before)) o.toast(`Muiska se actualizó a la ${version}`, "ok");
     },
     handleBack(): boolean {
+      if (card) {
+        closeNews();
+        return true;
+      }
       if (box.hidden || busy) return false;
       dismiss(Date.now() + LATER);
       return true;

@@ -1,6 +1,7 @@
 //! Capa de persistencia SQLite.
 
 mod backup;
+mod custom_cover;
 mod history;
 mod local;
 mod media;
@@ -17,6 +18,7 @@ pub use local::{
     NewTrack, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_track,
     rename_playlist, ensure_liked,
 };
+pub use custom_cover::{URL_PREFIX as CUSTOM_COVER_PREFIX, custom_cover, set_playlist_cover};
 pub use safety::{Opened, daily as daily_copy, open_safe};
 pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist, known_tracks, truncated_within, save_track_list};
 

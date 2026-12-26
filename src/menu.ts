@@ -5,7 +5,9 @@ export interface MenuItem {
   label?: string;
   run?: () => void;
   danger?: boolean;
-  /** Texto auxiliar a la derecha (atajo). */
+  /** Atajo de teclado: no se enseña en la hoja táctil. */
+  keys?: string;
+  /** Texto auxiliar a la derecha. */
   hint?: string;
   /** Encabezado no interactivo. */
   title?: boolean;
@@ -78,7 +80,8 @@ export function openMenu(items: MenuItem[], at: MenuAnchor) {
       b.type = "button";
       b.setAttribute("role", "menuitem");
       b.append(node("span", "menu__label", it.label));
-      if (it.hint) b.append(node("span", "menu__hint meta", it.hint));
+      const hint = it.hint ?? (sheet ? undefined : it.keys);
+      if (hint) b.append(node("span", "menu__hint meta", hint));
       b.addEventListener("click", () => {
         const run = it.run;
         closeMenu(!run);

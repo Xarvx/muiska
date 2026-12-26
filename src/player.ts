@@ -472,7 +472,7 @@ export class Player {
         if (p.coverUrl) t.coverUrl = p.coverUrl;
         const token = `${gen}:${i}:${t.id}`;
         this.nativeNext = { token, index: i, track: t, prepared: p };
-        const art = t.coverUrl ?? this.context?.coverUrl ?? null;
+        const art = this.artFor(t);
         void nat.setNext(
           { token, url: p.streamUrl, meta: { title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art } },
           false,
@@ -797,11 +797,17 @@ export class Player {
     ms.setActionHandler("seekto", (d) => d.seekTime != null && this.seek(d.seekTime));
   }
 
+  /** Carátula para el sistema (notificación, teclas multimedia): solo direcciones de Internet. */
+  private artFor(t: TrackRow): string | null {
+    const url = t.coverUrl ?? this.context?.coverUrl ?? null;
+    return url?.startsWith("https://muiska.invalid/") ? null : url;
+  }
+
   private updateMediaMetadata(t: TrackRow) {
-    const art = t.coverUrl ?? this.context?.coverUrl;
+    const art = this.artFor(t);
     const nat = this.nativeAudio;
     if (nat) {
-      nat.setMeta({ title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art ?? null });
+      nat.setMeta({ title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art });
       return;
     }
     if (!("mediaSession" in navigator)) return;
