@@ -27,6 +27,8 @@ Las descargas de cada versión están en [Releases](../../releases).
 - Al abrir la app, el Inicio salía en negro hasta tocar otra sección y volver (fallo de la 0.5.0).
 - A veces, al abrir la app, el Inicio se quedaba sin recomendaciones durante horas. Ahora salen
   las últimas al instante, se renuevan por detrás y, si no hay conexión, se reintenta solo.
+- En Windows, la actualización podía pararse con «Insufficient permissions to close Muiska». El
+  instalador espera ahora a que Muiska termine de cerrarse.
 - Al abrir un menú en el teléfono, la pantalla de detrás se corría hacia un lado.
 - Con la cola abierta sobre el reproductor, «Atrás» cerraba el reproductor en vez de la cola.
 
