@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use base64::Engine as _;
 use include_dir::{Dir, include_dir};
@@ -69,6 +69,12 @@ pub fn init(data_dir: &Path) {
             crate::applog!("[temas] no se pudo instalar {}: {e}", sub.path().display());
         }
     }
+}
+
+/// Los cambios van de uno en uno: dos «duplicar» seguidos no pueden elegir el mismo id.
+fn writing() -> MutexGuard<'static, ()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn root() -> AppResult<&'static PathBuf> {
@@ -235,7 +241,8 @@ pub fn valid_id(id: &str) -> bool {
 
 /// Ruta relativa segura dentro de un tema: sin `..`, sin raíz, sin archivos ocultos.
 fn safe_rel(rel: &str) -> Option<PathBuf> {
-    if rel.is_empty() || rel.len() > 200 || rel.contains('\\') || rel.contains('\0') {
+    // `:` es una unidad (`C:/x`) o un flujo oculto (`a.css:b`) en Windows: fuera en todos los sistemas.
+    if rel.is_empty() || rel.len() > 200 || rel.contains(['\\', ':', '\0']) {
         return None;
     }
     let p = Path::new(rel);
@@ -431,6 +438,7 @@ fn is_text(rel: &str) -> bool {
 /// Escribe archivos de texto en un tema propio (lo crea si no existe). `manifest.json` debe
 /// quedar válido; si no, no se escribe nada.
 pub fn save(id: &str, files: &BTreeMap<String, String>, create: bool) -> AppResult<ThemeInfo> {
+    let _one = writing();
     let dir = theme_dir(id)?;
     if dir.join(BUNDLED_MARK).is_file() {
         return Err(AppError::Other("Los temas incluidos no se editan: duplícalo primero".into()));
@@ -476,12 +484,24 @@ pub fn save(id: &str, files: &BTreeMap<String, String>, create: bool) -> AppResu
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(out, text)?;
+        write_file(&out, text.as_bytes())?;
     }
     Ok(info(&dir))
 }
 
+/// Escribe al lado y cambia el nombre: un corte no deja el archivo vacío o a medias.
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().unwrap_or_default().to_string_lossy()));
+    std::fs::write(&tmp, bytes)?;
+    let done = retry(|| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
+}
+
 pub fn delete(id: &str) -> AppResult<()> {
+    let _one = writing();
     let dir = theme_dir(id)?;
     if dir.join(BUNDLED_MARK).is_file() {
         return Err(AppError::Other("Los temas incluidos con Muiska no se pueden borrar".into()));
@@ -502,24 +522,26 @@ fn remove_tree(dir: &Path) -> std::io::Result<()> {
             if e.file_type()?.is_dir() {
                 go(&p)?;
             } else {
-                retry(|| std::fs::remove_file(&p))?;
+                gone(retry(|| std::fs::remove_file(&p)))?;
             }
         }
-        retry(|| std::fs::remove_dir(dir))
+        gone(retry(|| std::fs::remove_dir(dir)))
     }
-    fn retry(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
-        let mut last = None;
-        for i in 0..6 {
-            match f() {
-                Ok(()) => return Ok(()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                Err(e) => last = Some(e),
-            }
-            std::thread::sleep(std::time::Duration::from_millis(40 << i));
-        }
-        Err(last.unwrap_or_else(|| std::io::Error::other("no se pudo borrar")))
+    fn gone(r: std::io::Result<()>) -> std::io::Result<()> {
+        r.or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
     }
     go(dir)
+}
+
+/// Unos intentos breves: el WebView o un antivirus pueden tener el archivo abierto un momento.
+fn retry(mut f: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    for i in 0..5 {
+        match f() {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(40 << i)),
+            r => return r,
+        }
+    }
+    f()
 }
 
 /// Id libre a partir de `base` (`base`, `base-2`, `base-3`…).
@@ -540,18 +562,29 @@ fn free_id(base: &str) -> AppResult<String> {
 
 /// Copia un tema (p. ej. uno incluido) para poder editarlo.
 pub fn duplicate(id: &str, name: &str) -> AppResult<ThemeInfo> {
+    let _one = writing();
     let src = theme_dir(id)?;
     let new_id = free_id(&format!("{id}-copia"))?;
-    let dest = root()?.join(&new_id);
-    copy_dir(&src, &dest)?;
-    let _ = std::fs::remove_file(dest.join(BUNDLED_MARK));
-    let path = dest.join("manifest.json");
-    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?).map_err(|e| AppError::Other(e.to_string()))?;
-    v["id"] = new_id.clone().into();
-    let name = name.trim();
-    v["name"] = (if name.is_empty() { format!("{} (copia)", v["name"].as_str().unwrap_or(id)) } else { name.chars().take(60).collect() }).into();
-    std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default())?;
-    Ok(info(&dest))
+    // En una carpeta aparte: si algo falla no queda medio tema en la lista.
+    let tmp = root()?.join(format!(".import-{new_id}"));
+    let _ = remove_tree(&tmp);
+    let copied = (|| -> AppResult<()> {
+        copy_dir(&src, &tmp)?;
+        let _ = std::fs::remove_file(tmp.join(BUNDLED_MARK));
+        let path = tmp.join("manifest.json");
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?).map_err(|e| AppError::Other(e.to_string()))?;
+        v["id"] = new_id.clone().into();
+        let name = name.trim();
+        v["name"] = (if name.is_empty() { format!("{} (copia)", v["name"].as_str().unwrap_or(id)) } else { name.chars().take(60).collect() }).into();
+        std::fs::write(&path, serde_json::to_string_pretty(&v).unwrap_or_default())?;
+        let dest = root()?.join(&new_id);
+        Ok(retry(|| std::fs::rename(&tmp, &dest))?)
+    })();
+    if copied.is_err() {
+        let _ = remove_tree(&tmp);
+    }
+    copied?;
+    Ok(info(&root()?.join(new_id)))
 }
 
 fn copy_dir(src: &Path, dest: &Path) -> std::io::Result<()> {
@@ -641,6 +674,7 @@ pub fn import(text: &str) -> AppResult<ThemeInfo> {
         .find(|(rel, ..)| rel == "manifest.json")
         .ok_or_else(|| AppError::Other("Al tema le falta manifest.json".into()))?;
     let mut m: Manifest = serde_json::from_slice(&manifest.2).map_err(|e| AppError::Other(format!("manifest.json no es válido: {e}")))?;
+    let _one = writing();
     let id = free_id(if valid_id(&pkg.id) { &pkg.id } else { &m.id })?;
     m.id = id.clone();
     // Se escribe en una carpeta temporal y solo se mueve si el resultado es válido.
@@ -659,8 +693,8 @@ pub fn import(text: &str) -> AppResult<ThemeInfo> {
             }
         }
         validate(&m, Some(&tmp)).map_err(AppError::Other)?;
-        std::fs::rename(&tmp, root()?.join(&id))?;
-        Ok(())
+        let dest = root()?.join(&id);
+        Ok(retry(|| std::fs::rename(&tmp, &dest))?)
     })();
     if result.is_err() {
         let _ = remove_tree(&tmp);
@@ -764,7 +798,7 @@ mod tests {
 
     #[test]
     fn rejects_unsafe_paths() {
-        for bad in ["../x", "/etc/passwd", "a/../../b", "C:/x", ".hidden", "a\\b", ""] {
+        for bad in ["../x", "/etc/passwd", "a/../../b", "C:/x", "a.css:b", ".hidden", "a\\b", ""] {
             assert!(safe_rel(bad).is_none(), "{bad}");
         }
         assert_eq!(safe_rel("img/fondo.png").unwrap(), PathBuf::from("img").join("fondo.png"));

@@ -132,10 +132,12 @@ pub async fn save_stream(pool: &SqlitePool, s: &CachedStream) -> AppResult<()> {
     Ok(())
 }
 
-/// Marca una URL como inválida (p. ej. tras un 403) para forzar re-resolución.
-pub async fn invalidate_stream(pool: &SqlitePool, video_id: &str) -> AppResult<()> {
-    sqlx::query("UPDATE stream_cache SET expires_at = 0, failures = failures + 1 WHERE video_id = ?1")
+/// Olvida la URL de `video_id` porque falló (403, cortada…). Con `url`, solo si sigue siendo
+/// esa: otra petición pudo renovarla mientras tanto.
+pub async fn drop_stream(pool: &SqlitePool, video_id: &str, url: Option<&str>) -> AppResult<()> {
+    sqlx::query("DELETE FROM stream_cache WHERE video_id = ?1 AND (?2 IS NULL OR url = ?2)")
         .bind(video_id)
+        .bind(url)
         .execute(pool)
         .await?;
     Ok(())

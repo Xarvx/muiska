@@ -6,7 +6,7 @@ import { errMessage } from "../api";
 import { onLang, t } from "../i18n";
 import { openMenu, type MenuItem } from "../menu";
 import { IS_ANDROID } from "../native-audio";
-import { PREVIEW_ID, optionValue, themeText, themeUrl, themesApi, type Manifest, type SettingDef, type ThemeFiles, type ThemeInfo } from "./api";
+import { PREVIEW_ID, optionValue, themeName, themeText, themeUrl, themesApi, type Manifest, type SettingDef, type ThemeFiles, type ThemeInfo } from "./api";
 import { ThemeHost, type LogEntry } from "./host";
 import type { ThemeManager } from "./manager";
 import { TEMPLATES, slugify, type FieldDef, type Template } from "./templates";
@@ -34,6 +34,15 @@ function button(label: string, cls = "btn-ghost", run?: () => void) {
   return b;
 }
 
+/** Preguntas abiertas: cómo cancelar cada una. */
+const asking: (() => void)[] = [];
+/** «Atrás» con una pregunta abierta la cancela, y nada más. */
+export function closeAsk(): boolean {
+  const cancel = asking.at(-1);
+  cancel?.();
+  return !!cancel;
+}
+
 /** Diálogo propio (confirm/prompt del sistema no son fiables en el WebView de Android). */
 export function ask(o: { title: string; text?: string; ok: string; danger?: boolean; input?: string }): Promise<string | null> {
   return new Promise((resolve) => {
@@ -49,20 +58,26 @@ export function ask(o: { title: string; text?: string; ok: string; danger?: bool
       input.placeholder = o.input;
       box.append(input);
     }
+    const cancel = () => done(null);
     const done = (v: string | null) => {
+      asking.splice(asking.indexOf(cancel) >>> 0, 1);
       shade.remove();
       resolve(v);
     };
+    asking.push(cancel);
     const row = el("div", "tdialog__row");
     row.append(
-      button("Cancelar", "btn-ghost", () => done(null)),
+      button("Cancelar", "btn-ghost", cancel),
       button(o.ok, o.danger ? "btn-ghost btn-ghost--danger" : "btn-ghost btn-ghost--accent", () => done(input ? input.value.trim() : "ok")),
     );
     box.append(row);
     shade.append(box);
-    shade.addEventListener("click", (e) => e.target === shade && done(null));
+    shade.addEventListener("click", (e) => e.target === shade && cancel());
     shade.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") done(null);
+      if (e.key === "Escape") {
+        e.stopPropagation(); // lo de debajo también se cierra con Escape
+        cancel();
+      }
       if (e.key === "Enter" && input) done(input.value.trim());
     });
     document.body.append(shade);
@@ -91,11 +106,14 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
   sheet.append(sheetHead, sheetBody);
   document.body.append(sheet);
   let onClose: (() => void) | null = null;
+  /** `false`: hay algo sin guardar y se prefiere seguir. */
+  let mayClose: (() => Promise<boolean>) | null = null;
   back.addEventListener("click", () => closeSheet());
 
-  function openSheet(title: string, body: HTMLElement, actions: HTMLElement[] = [], cleanup?: () => void) {
+  function openSheet(title: string, body: HTMLElement, actions: HTMLElement[] = [], cleanup?: () => void, guard?: () => Promise<boolean>) {
     onClose?.();
     onClose = cleanup ?? null;
+    mayClose = guard ?? null;
     sheetTitle.textContent = title;
     sheetActions.replaceChildren(...actions);
     sheetBody.replaceChildren(body);
@@ -105,10 +123,14 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
 
   function closeSheet() {
     if (sheet.hidden) return false;
-    onClose?.();
-    onClose = null;
-    sheet.hidden = true;
-    sheetBody.replaceChildren();
+    const shut = () => {
+      onClose?.();
+      onClose = mayClose = null;
+      sheet.hidden = true;
+      sheetBody.replaceChildren();
+    };
+    if (mayClose) void mayClose().then((yes) => yes && shut());
+    else shut();
     return true;
   }
 
@@ -137,17 +159,18 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const activeId = manager.active()?.id ?? null;
     const id = info?.id ?? null;
     const m = info?.manifest;
+    const title = m ? themeName(m) : (info?.id ?? "Muiska");
     const c = el("article", "tcard");
     c.classList.toggle("is-active", activeId === id);
     c.classList.toggle("is-broken", !!info && !m);
     const pick = button("", "tcard__pick");
-    pick.setAttribute("aria-label", t("Usar {0}", { 0: themeText(m, m?.name ?? info?.id ?? "Muiska") }));
+    pick.setAttribute("aria-label", t("Usar {0}", { 0: title }));
     pick.addEventListener("click", () => {
       if (info && !m) return toast(info.error ?? "Tema dañado");
       if (activeId === id) return;
       void manager.activate(id).catch(fail);
     });
-    const name = el("h4", "tcard__name", themeText(m, m?.name ?? info?.id ?? "Muiska"));
+    const name = el("h4", "tcard__name", title);
     const meta = el(
       "p",
       "tcard__meta meta",
@@ -357,7 +380,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
       if (manager.active()?.id !== info.id) body.append(el("p", "setting__hint tsheet__note", "Este tema no está en uso: los cambios se verán cuando lo actives."));
     };
     paint();
-    openSheet(t("Opciones · {0}", { 0: themeText(m, m.name) }), body, [
+    openSheet(t("Opciones · {0}", { 0: themeName(m) }), body, [
       button("Restablecer", "btn-ghost", () => {
         manager.resetSettings(info.id);
         paint();
@@ -517,7 +540,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const nameText = el("div", "setting__text");
     nameText.append(el("div", "setting__label", "Nombre"), el("p", "setting__hint", "Así aparecerá en la lista de temas."));
     const nameInput = el("input", "tinput");
-    nameInput.placeholder = `Mi ${t.name.toLowerCase()}`;
+    nameInput.placeholder = t.newName;
     nameInput.maxLength = 60;
     nameInput.addEventListener("input", () => {
       values.name = nameInput.value;
@@ -585,7 +608,7 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
       return (ra < 0 ? 9 : ra) - (rb < 0 ? 9 : rb) || a.localeCompare(b);
     };
     let current = Object.keys(files).sort(order)[0] ?? "manifest.json";
-    let dirty = false;
+    let dirty = o.isNew;
 
     const body = el("div", "tsplit tsplit--code");
     const left = el("div", "tcode");
@@ -667,15 +690,16 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     const save = async () => {
       if (o.readOnly) return;
       files[current] = area.value;
+      dirty = false; // lo que se escriba mientras guarda vuelve a contar
       try {
         await themesApi.save(o.id, files, o.isNew);
         o.isNew = false;
-        dirty = false;
         status.textContent = `GUARDADO ${new Date().toLocaleTimeString()} · themes/${o.id}/`;
         await manager.refresh();
         if (manager.active()?.id === o.id) await manager.reloadActive();
         toast("Tema guardado", "ok");
       } catch (e) {
+        dirty = true;
         fail(e);
       }
     };
@@ -692,10 +716,13 @@ export function setupThemeUi(o: { manager: ThemeManager; mount: HTMLElement; toa
     } catch {
       /* se arreglará al guardar */
     }
-    openSheet(`Código · ${title}`, body, actions, () => {
-      prev.destroy();
-      if (dirty && !o.readOnly) toast("Cambios sin guardar descartados");
-    });
+    openSheet(
+      `Código · ${title}`,
+      body,
+      actions,
+      () => prev.destroy(),
+      async () => !dirty || (await ask({ title: "¿Descartar los cambios?", text: "Este tema tiene cambios sin guardar.", ok: "Descartar", danger: true })) !== null,
+    );
     void test();
   }
 

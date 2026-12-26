@@ -53,7 +53,7 @@ export const themesApi = {
   duplicate: (id: string, name?: string) => invoke<ThemeInfo>("theme_duplicate", { id, name }),
   exportTheme: (id: string) => invoke<string | null>("theme_export", { id }),
   importTheme: () => invoke<ThemeInfo | null>("theme_import"),
-  openFolder: () => invoke<string>("theme_open_folder"),
+  openFolder: () => invoke<void>("theme_open_folder"),
 };
 
 /** URL de un archivo de tema por el protocolo aislado `theme://`. */
@@ -110,3 +110,6 @@ export function themeText(m: Manifest | null | undefined, s: string): string {
   if (!s) return s;
   return m?.i18n?.[lang()]?.[s] ?? t(s);
 }
+
+/** Su nombre solo lo traduce el propio tema. */
+export const themeName = (m: Manifest) => m.i18n?.[lang()]?.[m.name] ?? m.name;

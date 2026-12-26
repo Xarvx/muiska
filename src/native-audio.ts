@@ -56,11 +56,14 @@ export class NativeAudio extends EventTarget implements AudioLike {
   onRemote: ((action: "next" | "prev") => void) | null = null;
   /** ExoPlayer pasó por su cuenta a la siguiente pista ya preparada (`token` de `setNext`). */
   onAdvance: ((token: string) => void) | null = null;
-  private nextUrl: string | null = null;
+  /** URL de cada siguiente ofrecida al reproductor nativo, por su `token`. */
+  private offered = new Map<string, string>();
 
   private url = "";
   private meta: TrackMeta = { title: "", artist: "", album: "", artwork: null };
+  /** Posición (s) que contó el reproductor nativo y cuándo lo hizo (ms). */
   private pos = 0;
+  private at = 0;
   private dur = NaN;
   private buf = 0;
   private playing = false;
@@ -72,6 +75,9 @@ export class NativeAudio extends EventTarget implements AudioLike {
   constructor() {
     super();
     (window as unknown as { __muiskaNative: (e: NativeEvent) => void }).__muiskaNative = (e) => this.onNative(e);
+    // Si la página se recargó con música puesta (p. ej. al restaurar un respaldo), seguiría sonando
+    // algo que esta interfaz ya no controla.
+    void native("stop").catch(() => {});
   }
 
   private fire(type: string) {
@@ -81,9 +87,9 @@ export class NativeAudio extends EventTarget implements AudioLike {
   private onNative(e: NativeEvent) {
     if (e.type === "remote") return this.onRemote?.(e.action);
     if (e.type === "advanced") {
-      if (this.nextUrl) this.url = this.nextUrl;
-      this.nextUrl = null;
-      this.pos = 0;
+      this.url = this.offered.get(e.token) ?? this.url;
+      this.offered.clear();
+      this.moveTo(0);
       this.dur = NaN;
       this.ended = false;
       this.error = null;
@@ -94,6 +100,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
       this.offline = Boolean(e.offline);
       // 2 = red (incluye 403 de googlevideo), 4 = formato/fuente.
       this.error = { code: e.http ? 2 : 4 };
+      this.moveTo(this.currentTime);
       this.playing = false;
       this.fire("pause");
       this.fire("error");
@@ -101,7 +108,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
     }
     const wasPlaying = this.playing;
     const wasWaiting = this.buffering;
-    this.pos = e.positionMs / 1000;
+    this.moveTo(e.positionMs / 1000);
     const dur = e.durationMs > 0 ? e.durationMs / 1000 : NaN;
     if (dur !== this.dur && !(Number.isNaN(dur) && Number.isNaN(this.dur))) {
       this.dur = dur;
@@ -111,8 +118,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
     this.playing = e.playing;
     this.wantPlay = e.playWhenReady;
     this.buffering = e.buffering && e.playWhenReady;
-    this.fire("timeupdate");
-    this.fire("progress");
+    this.fire("timeupdate"); // también cubre lo descargado
     if (this.playing !== wasPlaying) this.fire(this.playing ? "play" : "pause");
     if (this.buffering && !wasWaiting) this.fire("waiting");
     if (this.playing && (wasWaiting || !wasPlaying)) this.fire("playing");
@@ -120,6 +126,11 @@ export class NativeAudio extends EventTarget implements AudioLike {
       this.ended = true;
       this.fire("ended");
     } else if (!e.ended) this.ended = false;
+  }
+
+  private moveTo(s: number) {
+    this.pos = s;
+    this.at = performance.now();
   }
 
   get src() {
@@ -131,10 +142,11 @@ export class NativeAudio extends EventTarget implements AudioLike {
     this.error = null;
     this.lastHttp = 0;
     this.offline = false;
-    this.pos = 0;
+    this.moveTo(0);
     this.dur = NaN;
     this.ended = false;
     this.pendingLoad = true;
+    this.offered.clear();
   }
   private pendingLoad = false;
 
@@ -143,7 +155,7 @@ export class NativeAudio extends EventTarget implements AudioLike {
    * sola aunque Android congele el WebView en segundo plano.
    */
   setNext(next: { token: string; url: string; meta: TrackMeta } | null, repeatOne: boolean) {
-    this.nextUrl = next?.url ?? null;
+    if (next) this.offered.set(next.token, next.url);
     const args = next ? { token: next.token, url: next.url, ...next.meta, repeatOne } : { repeatOne };
     return native("next", args).catch(() => {});
   }
@@ -158,15 +170,21 @@ export class NativeAudio extends EventTarget implements AudioLike {
   reload(url: string, at: number) {
     this.url = url;
     this.error = null;
+    return this.load(at);
+  }
+  private load(at: number) {
     this.pendingLoad = false;
-    return native("load", { url, ...this.meta, startMs: Math.round(at * 1000), play: true });
+    return native("load", { url: this.url, ...this.meta, startMs: Math.round(at * 1000), play: true, volume: this.vol });
   }
 
+  /** Entre aviso y aviso (medio segundo; cinco con la app oculta) avanza con el reloj. */
   get currentTime() {
-    return this.pos;
+    if (!this.playing) return this.pos;
+    const now = this.pos + (performance.now() - this.at) / 1000;
+    return this.dur ? Math.min(now, this.dur) : now;
   }
   set currentTime(s: number) {
-    this.pos = s;
+    this.moveTo(s);
     if (!this.pendingLoad && this.url) void native("seek", { ms: Math.round(s * 1000) }).catch(() => {});
   }
   get duration() {
@@ -184,28 +202,21 @@ export class NativeAudio extends EventTarget implements AudioLike {
   }
   set volume(v: number) {
     this.vol = v;
-    void native("volume", { value: v }).catch(() => {});
+    if (this.url && !this.pendingLoad) void native("volume", { value: v }).catch(() => {});
   }
 
   async play() {
     if (!this.url) return;
     this.wantPlay = true;
     this.fire("play");
-    if (this.pendingLoad) {
-      this.pendingLoad = false;
-      await native("load", { url: this.url, ...this.meta, startMs: Math.round(this.pos * 1000), play: true });
-      void native("volume", { value: this.vol }).catch(() => {});
-    } else {
-      await native("play");
-    }
+    await (this.pendingLoad ? this.load(this.pos) : native("play"));
   }
 
   pause() {
     this.wantPlay = false;
     if (this.url && !this.pendingLoad) void native("pause").catch(() => {});
-    if (this.playing) {
-      this.playing = false;
-    }
+    this.moveTo(this.currentTime);
+    this.playing = false;
     this.fire("pause");
   }
 }

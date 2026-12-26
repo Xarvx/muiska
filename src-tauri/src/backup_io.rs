@@ -32,63 +32,80 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y, m, d)
 }
 
-/// Qué se guarda/abre: título del diálogo y filtro de extensiones (solo escritorio).
-pub struct Kind {
-    pub save_title: &'static str,
-    pub open_title: &'static str,
-    pub filter: &'static str,
-    pub exts: &'static [&'static str],
-}
-
-pub const BACKUP: Kind = Kind {
-    save_title: "Guardar respaldo de Muiska",
-    open_title: "Abrir respaldo de Muiska",
-    filter: "Respaldo de Muiska",
-    exts: &["json", "muiska"],
-};
-
-pub const THEME: Kind = Kind {
-    save_title: "Exportar tema de Muiska",
-    open_title: "Importar tema de Muiska",
-    filter: "Tema de Muiska",
-    exts: &["muiska-tema", "json"],
-};
+/// Extensiones que se guardan (la primera) y se abren (todas); solo escritorio. Los diálogos van sin
+/// título: el sistema pone el suyo, en su idioma.
+type Kind = [&'static str];
+pub const BACKUP: &Kind = &["json", "muiska"];
+pub const THEME: &Kind = &["muiska-tema", "json"];
 
 pub async fn save(window: &tauri::WebviewWindow, name: &str, content: String) -> AppResult<Option<String>> {
-    save_as(window, &BACKUP, name, content).await
+    save_as(window, BACKUP, name, content).await
 }
 
 pub async fn open(window: &tauri::WebviewWindow) -> AppResult<Option<String>> {
-    open_as(window, &BACKUP).await
+    open_as(window, BACKUP).await
+}
+
+/// En Linux el diálogo lo pone el escritorio (portal) o zenity. Sin ninguno de los dos, `rfd`
+/// responde como si el usuario hubiera cancelado: hay que decirlo.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn cancelled(opened: std::time::Instant) -> AppResult<Option<String>> {
+    let anywhere = |var: &str, usual: &str, file: &str| {
+        let dirs = std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| usual.into());
+        std::env::split_paths(&dirs).any(|d| d.join(file).is_file())
+    };
+    let has_dialogs = || {
+        anywhere("PATH", "/usr/bin:/bin", "zenity")
+            || anywhere("XDG_DATA_DIRS", "/usr/local/share:/usr/share", "dbus-1/services/org.freedesktop.portal.Desktop.service")
+    };
+    // Un portal sin selector de archivos (pasa en escritorios mínimos) falla al instante: nadie cancela tan rápido.
+    if cfg!(target_os = "linux") && (opened.elapsed() < std::time::Duration::from_millis(250) || !has_dialogs()) {
+        return Err(AppError::Other("No se pudo abrir el selector de archivos: instala xdg-desktop-portal o zenity".into()));
+    }
+    Ok(None)
+}
+
+/// Escribe al lado y cambia el nombre: si falla a medias, el archivo que había sigue entero.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn write_over(path: &std::path::Path, content: &str) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    if tokio::fs::write(&tmp, content).await.is_ok() && tokio::fs::rename(&tmp, path).await.is_ok() {
+        return Ok(());
+    }
+    let _ = tokio::fs::remove_file(&tmp).await;
+    // Carpeta en la que solo se deja escribir ese archivo (portal de Linux, permisos raros).
+    tokio::fs::write(path, content).await
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn save_as(window: &tauri::WebviewWindow, kind: &Kind, name: &str, content: String) -> AppResult<Option<String>> {
+    let opened = std::time::Instant::now();
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_parent(window)
-        .set_title(kind.save_title)
         .set_file_name(name)
-        .add_filter(kind.filter, &kind.exts[..1])
+        .add_filter("Muiska", &kind[..1])
         .save_file()
         .await
     else {
-        return Ok(None);
+        return cancelled(opened);
     };
     let path = file.path().to_path_buf();
-    tokio::fs::write(&path, content).await.map_err(|e| AppError::Other(format!("No se pudo guardar: {e}")))?;
+    write_over(&path, &content).await.map_err(|e| AppError::Other(format!("No se pudo guardar: {e}")))?;
     Ok(Some(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub async fn open_as(window: &tauri::WebviewWindow, kind: &Kind) -> AppResult<Option<String>> {
+    let opened = std::time::Instant::now();
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_parent(window)
-        .set_title(kind.open_title)
-        .add_filter(kind.filter, kind.exts)
+        .add_filter("Muiska", kind)
         .pick_file()
         .await
     else {
-        return Ok(None);
+        return cancelled(opened);
     };
     let path = file.path().to_path_buf();
     let len = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(0);
@@ -125,7 +142,20 @@ pub async fn open_as(_window: &tauri::WebviewWindow, _kind: &Kind) -> AppResult<
 
 #[cfg(test)]
 mod tests {
-    use super::civil_from_days;
+    use super::{civil_from_days, write_over};
+
+    #[tokio::test]
+    async fn overwrites_without_leaving_leftovers() {
+        let d = std::env::temp_dir().join(format!("muiska-backup-io-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("respaldo.json");
+        for text in ["uno", "dos"] {
+            write_over(&f, text).await.unwrap();
+            assert_eq!(std::fs::read_to_string(&f).unwrap(), text);
+        }
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn converts_days_to_dates() {

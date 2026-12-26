@@ -52,8 +52,9 @@ struct Entity {
     subtitle: Option<String>,
     #[serde(default)]
     cover_art: Option<CoverArt>,
+    /// Sin tipar: una canción con un dato raro no impide importar las demás.
     #[serde(default)]
-    track_list: Vec<EmbedTrack>,
+    track_list: Option<Vec<serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
@@ -64,7 +65,8 @@ struct CoverArt {
 
 #[derive(Deserialize)]
 struct ImageSource {
-    url: String,
+    #[serde(default)]
+    url: Option<String>,
     #[serde(default)]
     width: Option<u32>,
 }
@@ -79,7 +81,7 @@ struct EmbedTrack {
     #[serde(default)]
     subtitle: Option<String>,
     #[serde(default)]
-    duration: Option<u64>,
+    duration: Option<f64>,
     #[serde(default)]
     is_explicit: Option<bool>,
     #[serde(default)]
@@ -126,15 +128,17 @@ pub fn parse_embed_html(html: &str) -> AppResult<SpotifyPlaylist> {
     let cover_url = entity.cover_art.and_then(|c| {
         c.sources
             .into_iter()
+            .filter(|s| s.url.is_some())
             .max_by_key(|s| s.width.unwrap_or(0))
-            .map(|s| s.url)
+            .and_then(|s| s.url)
     });
 
-    let raw_count = entity.track_list.len();
-    let tracks: Vec<SpotifyTrack> = entity
-        .track_list
+    let list = entity.track_list.unwrap_or_default();
+    let raw_count = list.len();
+    let tracks: Vec<SpotifyTrack> = list
         .into_iter()
         .filter_map(|t| {
+            let t: EmbedTrack = serde_json::from_value(t).ok()?;
             // Ignora episodios de podcast u otros tipos.
             if t.entity_type.as_deref().is_some_and(|k| k != "track") {
                 return None;
@@ -145,7 +149,7 @@ pub fn parse_embed_html(html: &str) -> AppResult<SpotifyPlaylist> {
                 uri,
                 title: title.trim().to_owned(),
                 artists: normalize_artists(t.subtitle.as_deref().unwrap_or_default()),
-                duration_ms: t.duration.unwrap_or(0),
+                duration_ms: t.duration.unwrap_or(0.0).max(0.0) as u64,
                 explicit: t.is_explicit.unwrap_or(false),
                 cover_url: None,
             })
@@ -261,7 +265,8 @@ mod tests {
       { "uri": "spotify:track:7ouMYWpwJ422jRcDASZB7P", "title": "  Explícita  ",
         "subtitle": "Artista", "duration": 200500, "isExplicit": true, "entityType": "track" },
       { "uri": "spotify:local:Artista:Album:Demo:180", "title": "Demo local", "subtitle": "Yo", "duration": 180000 },
-      { "uri": "spotify:track:0000000000000000000000", "title": "", "subtitle": "Sin título" }
+      { "uri": "spotify:track:0000000000000000000000", "title": "", "subtitle": "Sin título" },
+      { "uri": 7, "title": ["dato", "raro"] }
     "#;
 
     #[test]

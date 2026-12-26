@@ -3,19 +3,25 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { api, type Download, type TrackRow } from "./api";
+import { tellAll } from "./store";
 
 interface Progress {
   key: string;
   videoId: string | null;
-  state: "queued" | "downloading" | "done" | "error" | "cancelled";
+  state: "downloading" | "done" | "error" | "cancelled";
   received: number;
   total: number | null;
   error: string | null;
 }
+interface Item {
+  key: string;
+  videoId: string | null;
+}
+type Live = { state: "queued" } | Progress;
 
 const done = new Map<string, Download>(); // videoId → descarga
 const doneTracks = new Set<number>(); // pistas de la biblioteca con descarga (por su emparejamiento actual)
-const live = new Map<string, Progress>(); // clave de fila → progreso
+const live = new Map<string, Live>(); // clave de fila → lo que está pasando con ella
 const keyVideo = new Map<string, string>(); // clave de fila → videoId (cuando se conoce)
 const subs = new Set<() => void>();
 
@@ -47,7 +53,6 @@ export async function cancelDownloads(tracks: readonly TrackRow[]) {
 export function onDownloads(fn: () => void) {
   subs.add(fn);
 }
-const notify = () => subs.forEach((f) => f());
 
 export async function refreshDownloads() {
   try {
@@ -59,10 +64,9 @@ export async function refreshDownloads() {
       if (d.trackId) doneTracks.add(d.trackId);
     }
   } catch {
-    /* sin descargas */
+    return; // se queda lo que ya se sabía
   }
-  paint();
-  notify();
+  repaint(null, true);
 }
 
 export function downloadList(): Download[] {
@@ -77,7 +81,7 @@ export function downloadsSize(): number {
 
 export async function download(tracks: readonly TrackRow[]) {
   const items = tracks
-    .filter((t) => !isDownloaded(t) && dlKey(t))
+    .filter((t) => !isDownloaded(t) && !isDownloading(t) && dlKey(t))
     .map((t) => ({ trackId: t.id > 0 ? t.id : null, videoId: t.id > 0 ? null : t.videoId, title: t.title, artists: t.artists }));
   if (items.length) await api.downloadTracks(items);
   return items.length;
@@ -112,7 +116,7 @@ function badge(key: string, videoId: string | null): { text: string; cls: string
   if (p?.state === "error") return { text: "!", cls: "is-error", title: `No se pudo descargar: ${p.error ?? ""}` };
   const v = videoId ?? keyVideo.get(key);
   const tid = key.startsWith("t:") ? Number(key.slice(2)) : 0;
-  if ((v && done.has(v)) || doneTracks.has(tid) || (keyVideo.has(key) && done.has(keyVideo.get(key)!))) return { text: "↓", cls: "is-done", title: "Descargada: suena sin conexión" };
+  if ((v && done.has(v)) || doneTracks.has(tid)) return { text: "↓", cls: "is-done", title: "Descargada: suena sin conexión" };
   return null;
 }
 
@@ -128,32 +132,80 @@ export function badgeSlot(t: TrackRow): HTMLElement {
 
 function fill(s: HTMLElement) {
   const b = badge(s.dataset.dlkey ?? "", s.dataset.video ?? null);
-  s.textContent = b?.text ?? "";
+  const text = b?.text ?? "";
+  if (s.textContent === text && s.hidden === !b) return;
+  s.textContent = text;
   s.className = "trk__dl" + (b ? " " + b.cls : "");
   s.title = b?.title ?? "";
   s.hidden = !b;
 }
 
-function paint() {
-  document.querySelectorAll<HTMLElement>(".trk__dl").forEach(fill);
+// Con cientos de canciones en cola llegan muchos avisos seguidos: se juntan los de cada instante y
+// solo se tocan las filas que cambian.
+const PAINT_EVERY = 120;
+const dirty = new Set<string>();
+let paintAll = false;
+let tell = false;
+let painting = 0;
+function repaint(key: string | null, changed: boolean) {
+  if (key === null) paintAll = true;
+  else dirty.add(key);
+  tell ||= changed;
+  painting ||= window.setTimeout(() => {
+    painting = 0;
+    const many = paintAll || dirty.size > 8;
+    const slots = many
+      ? document.querySelectorAll<HTMLElement>(".trk__dl")
+      : dirty.size
+        ? document.querySelectorAll<HTMLElement>([...dirty].map((k) => `.trk__dl[data-dlkey="${CSS.escape(k)}"]`).join())
+        : [];
+    slots.forEach(fill);
+    dirty.clear();
+    paintAll = false;
+    if (tell) {
+      tell = false;
+      tellAll(subs);
+    }
+  }, PAINT_EVERY);
 }
 
-void listen<Progress>("download-progress", (e) => {
-  const p = e.payload;
-  if (p.videoId) keyVideo.set(p.key, p.videoId);
-  if (p.state === "done") {
-    live.delete(p.key);
+/** Terminar cada canción obliga a releer la lista: una vez por tanda, no por canción. */
+let rereading = 0;
+const rereadSoon = () => {
+  rereading ||= window.setTimeout(() => {
+    rereading = 0;
     void refreshDownloads();
-    return;
+  }, 600);
+};
+
+function queued(items: readonly Item[]) {
+  for (const { key, videoId } of items) {
+    if (videoId) keyVideo.set(key, videoId);
+    if (live.get(key)?.state !== "downloading") live.set(key, { state: "queued" });
+    repaint(key, true);
   }
-  if (p.state === "cancelled") {
-    live.delete(p.key);
-    paint();
-    notify();
-    return;
-  }
+}
+
+void listen<Progress>("download-progress", ({ payload: p }) => {
+  if (p.videoId) keyVideo.set(p.key, p.videoId);
   const before = live.get(p.key)?.state;
-  live.set(p.key, p);
-  if (before !== p.state) notify(); // cola → bajando → error: el botón de la lista cambia
-  paint();
+  if (p.state === "done" || p.state === "cancelled") live.delete(p.key);
+  else live.set(p.key, p);
+  if (p.state === "done") {
+    // La marca de «descargada» no espera a la relectura.
+    if (p.key.startsWith("t:")) doneTracks.add(Number(p.key.slice(2)));
+    rereadSoon();
+  }
+  repaint(p.key, before !== p.state); // cola → bajando → hecha: el botón de la lista cambia
 });
+
+void listen<{ state: "queued" | "cancelled"; items: Item[] }>("download-queue", ({ payload: { state, items } }) => {
+  if (state === "queued") return queued(items);
+  for (const { key } of items) {
+    live.delete(key);
+    repaint(key, true);
+  }
+});
+
+// Lo que ya estaba en cola al abrir (o recargar) la interfaz.
+void api.pendingDownloads().then(queued, () => {});

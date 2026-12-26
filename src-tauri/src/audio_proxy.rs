@@ -1,8 +1,9 @@
 //! Protocolo `stream://localhost/<video_id>`: proxy de audio por rangos.
 //!
-//! El `<audio>` del WebView pide rangos de bytes a este protocolo; nosotros los
-//! pedimos a googlevideo con las cabeceras que indicó yt-dlp al generar la URL. Si googlevideo responde 403/410 (URL caducada o revocada), se re-resuelve
-//! la URL y se reintenta una vez, sin que la UI se entere.
+//! El `<audio>` del WebView pide rangos de bytes a este protocolo; nosotros los pedimos a
+//! googlevideo con las cabeceras que indicó yt-dlp al generar la URL. Si googlevideo responde
+//! 403/410 (URL caducada o revocada), se re-resuelve la URL y se reintenta, sin que la UI se
+//! entere.
 
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
@@ -23,6 +24,9 @@ const FIRST_CHUNK: u64 = 256 * 1024;
 
 /// Intentos por trozo ante errores transitorios (red, 5xx, URL caducada).
 const MAX_ATTEMPTS: u32 = 4;
+
+/// Rango pedido: `inicio-` o `inicio-fin`.
+pub(crate) type Range = (u64, Option<u64>);
 
 fn backoff(attempt: u32) -> std::time::Duration {
     std::time::Duration::from_millis(250 * 2u64.pow(attempt))
@@ -47,11 +51,17 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, r
 #[derive(Clone)]
 pub struct Chunk {
     pub(crate) body: Vec<u8>,
-    /// `Content-Range` de googlevideo, si lo envió.
-    content_range: Option<String>,
     pub(crate) mime: String,
     start: u64,
-    pub(crate) total: Option<i64>,
+    /// Tamaño del audio completo, si se sabe.
+    pub(crate) total: Option<u64>,
+}
+
+#[cfg(test)]
+impl Chunk {
+    pub(crate) fn new(body: Vec<u8>, mime: &str, start: u64, total: Option<u64>) -> Self {
+        Self { body, mime: mime.into(), start, total }
+    }
 }
 
 /// Primeros trozos de las pistas precargadas: el primer sonido no espera a googlevideo.
@@ -61,8 +71,17 @@ pub struct Warm(std::sync::Mutex<Vec<(String, Chunk)>>);
 impl Warm {
     const CAP: usize = 4;
 
+    fn has(&self, video_id: &str) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(v, _)| v == video_id)
+    }
+
     fn get(&self, video_id: &str) -> Option<Chunk> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(v, _)| v == video_id).map(|(_, c)| c.clone())
+    }
+
+    /// Con otra URL puede venir otro archivo: el comienzo guardado ya no valdría.
+    fn keep_if_same(&self, video_id: &str, total: Option<u64>) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|(v, c)| v != video_id || total.is_none() || c.total == total);
     }
 
     fn put(&self, video_id: &str, chunk: Chunk) {
@@ -75,14 +94,27 @@ impl Warm {
     }
 }
 
-/// Descarga el primer trozo de `video_id` para tenerlo listo (pista precargada).
+/// ¿Está ya aquí el comienzo de `video_id`?
+pub(crate) fn has_start(state: &AppState, video_id: &str) -> bool {
+    state.audio_warm.has(video_id)
+}
+
+/// Deja lista una pista precargada: una URL que sirva y su primer trozo. En Android basta la URL:
+/// el reproductor nativo descarga por su cuenta.
 pub async fn warm(state: &AppState, video_id: &str) -> AppResult<()> {
     check_id(video_id)?;
-    if state.audio_warm.get(video_id).is_some() || crate::downloads::local(&state.db, video_id).await?.is_some() {
+    if crate::downloads::local(&state.db, video_id).await?.is_some() {
+        return Ok(());
+    }
+    // Aunque el comienzo ya esté: pudo salir de una URL recortada (ver `media::ensure_stream`).
+    media::ensure_stream(state, video_id, false).await?;
+    if cfg!(target_os = "android") || has_start(state, video_id) {
         return Ok(());
     }
     let chunk = fetch_chunk(state, video_id, 0, FIRST_CHUNK - 1).await?;
-    state.audio_warm.put(video_id, chunk);
+    if !chunk.body.is_empty() {
+        state.audio_warm.put(video_id, chunk);
+    }
     Ok(())
 }
 
@@ -110,182 +142,219 @@ fn request(state: &AppState, stream: &db::CachedStream, start: u64, end: u64) ->
     r.header(header::RANGE, format!("bytes={start}-{end}"))
 }
 
-/// ¿YouTube dio una URL recortada? En algunos videos, una de cada cinco solo sirve los primeros
-/// 256 KB y responde 403 a todo lo demás durante toda su vida. Pedir el último KB lo delata
-/// antes de guardarla. Si no se puede saber (sin tamaño, sin red), se da por buena.
-pub(crate) async fn is_truncated(state: &AppState, stream: &db::CachedStream) -> bool {
+/// Tamaño del audio según yt-dlp o la propia URL (`clen=`).
+fn known_len(stream: &db::CachedStream) -> Option<u64> {
     let len = stream.content_length.filter(|n| *n > 0).or_else(|| {
         stream.url.split(['?', '&']).find_map(|kv| kv.strip_prefix("clen=")).and_then(|v| v.parse().ok())
     });
-    let Some(len) = len.filter(|n| *n > FIRST_CHUNK as i64) else { return false };
-    let len = len as u64;
-    match request(state, stream, len - 1024, len - 1).timeout(std::time::Duration::from_secs(8)).send().await {
-        Ok(r) => r.status() == StatusCode::FORBIDDEN,
-        Err(_) => false,
+    len.and_then(|n| u64::try_from(n).ok()).filter(|n| *n > 0)
+}
+
+/// ¿YouTube dio una URL recortada? En algunas sesiones todas lo están: solo sirven los primeros
+/// 256 KB y responden 403 a lo demás durante toda su vida. Pedir el último KB lo delata antes de
+/// guardarla. Si no se puede saber (sin tamaño, sin red), se da por buena.
+///
+/// Con `warm`, la pista va a sonar: mientras se comprueba se trae ya el primer trozo, que es
+/// bueno aunque la URL esté recortada.
+pub(crate) async fn is_truncated(state: &AppState, stream: &db::CachedStream, warm: bool) -> bool {
+    let len = known_len(stream);
+    state.audio_warm.keep_if_same(&stream.video_id, len);
+    let probe = async {
+        let Some(len) = len.filter(|n| *n > FIRST_CHUNK) else { return false };
+        match request(state, stream, len - 1024, len - 1).timeout(std::time::Duration::from_secs(6)).send().await {
+            Ok(r) => r.status() == StatusCode::FORBIDDEN,
+            Err(_) => false,
+        }
+    };
+    let first = async {
+        if !warm || has_start(state, &stream.video_id) {
+            return;
+        }
+        if let Ok(Got::Chunk(c)) = fetch_once(state, stream, 0, FIRST_CHUNK - 1).await {
+            if !c.body.is_empty() {
+                state.audio_warm.put(&stream.video_id, c);
+            }
+        }
+    };
+    tokio::join!(probe, first).0
+}
+
+/// Lo que contestó googlevideo a una petición.
+enum Got {
+    Chunk(Chunk),
+    /// 403, 404 o 410: URL caducada o revocada.
+    Refused(StatusCode),
+    /// 429 o 5xx: pasajero.
+    Busy(StatusCode),
+    /// Corte de red.
+    Cut(AppError),
+}
+
+/// Pide `start..=end` una sola vez.
+async fn fetch_once(state: &AppState, stream: &db::CachedStream, start: u64, end: u64) -> AppResult<Got> {
+    let known = known_len(stream);
+    let nothing = |total| Got::Chunk(Chunk { body: Vec::new(), mime: String::new(), start, total });
+    // Más allá del final no hay nada: un rango imposible se contestaría con el archivo entero.
+    if known.is_some_and(|len| start >= len) {
+        return Ok(nothing(known));
     }
+    let end = known.map_or(end, |len| end.min(len - 1));
+    // El tope por defecto (20 s) cortaba trozos enteros con conexiones lentas; una conexión
+    // muerta la detecta el tope de lectura del cliente.
+    let res = match request(state, stream, start, end).timeout(std::time::Duration::from_secs(90)).send().await {
+        Ok(r) => r,
+        Err(e) => return Ok(Got::Cut(e.into())),
+    };
+    let status = res.status();
+    match status {
+        StatusCode::FORBIDDEN | StatusCode::GONE | StatusCode::NOT_FOUND => return Ok(Got::Refused(status)),
+        StatusCode::RANGE_NOT_SATISFIABLE => return Ok(nothing(known)),
+        s if s == StatusCode::TOO_MANY_REQUESTS || s.is_server_error() => return Ok(Got::Busy(s)),
+        s if !s.is_success() => return Err(AppError::YouTube(format!("googlevideo respondió {s}"))),
+        _ => {}
+    }
+    let total = res
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|cr| cr.rsplit('/').next())
+        .and_then(|t| t.parse::<u64>().ok());
+    let whole = status != StatusCode::PARTIAL_CONTENT;
+    let mut body = match res.bytes().await {
+        Ok(b) => b.to_vec(),
+        Err(e) => return Ok(Got::Cut(e.into())), // se cortó a mitad del trozo
+    };
+    let total = if whole { Some(body.len() as u64) } else { total.or(known) };
+    if whole {
+        // No hizo caso del rango: de todo lo que mandó se sirve solo lo pedido.
+        let from = (start as usize).min(body.len());
+        let to = (end as usize).saturating_add(1).min(body.len());
+        body = body[from..to].to_vec();
+    }
+    Ok(Got::Chunk(Chunk { body, mime: plain_mime(stream.mime.as_deref()), start, total }))
+}
+
+/// Sin parámetros ("audio/webm; codecs=\"opus\""), que algunos WebViews rechazan.
+fn plain_mime(mime: Option<&str>) -> String {
+    let mime = mime.unwrap_or("audio/webm");
+    mime.split(';').next().unwrap_or(mime).trim().to_owned()
 }
 
 /// Pide `start..=end` a googlevideo con reintentos. Un 403 suelto se reintenta tal cual
 /// (a veces responde otro servidor de la CDN); solo el segundo 403 seguido re-resuelve la URL.
 pub(crate) async fn fetch_chunk(state: &AppState, video_id: &str, start: u64, end: u64) -> AppResult<Chunk> {
-    let (mut stream, _) = media::ensure_stream(state, video_id, false).await?;
-    let mut last_err = String::new();
-    let mut soft_retry_used = false;
-    let mut offline = false;
-    for attempt in 0..MAX_ATTEMPTS {
-        let end = match stream.content_length {
-            Some(len) if len > 0 => end.min(len as u64 - 1),
-            _ => end,
-        };
-
-        // El tope por defecto (20 s) cortaba trozos enteros con conexiones lentas; una conexión
-        // muerta la detecta el tope de lectura del cliente.
-        let upstream = request(state, &stream, start, end).timeout(std::time::Duration::from_secs(90));
-        let res = match upstream.send().await {
-            Ok(r) => r,
-            Err(e) => {
+    let mut stream = media::ensure_stream(state, video_id, false).await?.0;
+    let mut refused = 0;
+    let mut last = AppError::YouTube("googlevideo no respondió".into());
+    for attempt in 1..=MAX_ATTEMPTS {
+        let again = attempt < MAX_ATTEMPTS;
+        match fetch_once(state, &stream, start, end).await? {
+            Got::Chunk(c) => return Ok(c),
+            Got::Cut(e) => {
                 // Corte de red puntual: reintenta el mismo trozo con la misma URL.
-                offline = true;
-                let e = AppError::from(e);
-                last_err = e.to_string();
-                crate::applog!("[audio] {video_id}: {e}, reintento {}", attempt + 1);
-                tokio::time::sleep(backoff(attempt)).await;
-                continue;
+                crate::applog!("[audio] {video_id}: {e} (intento {attempt})");
+                last = AppError::Offline("se cortó la conexión con YouTube".into());
+                if again {
+                    tokio::time::sleep(backoff(attempt - 1)).await;
+                }
             }
-        };
-        offline = false;
-        let status = res.status();
-
-        if status == StatusCode::FORBIDDEN || status == StatusCode::GONE || status == StatusCode::NOT_FOUND {
-            last_err = format!("googlevideo respondió {status}");
-            if !soft_retry_used && status == StatusCode::FORBIDDEN {
-                soft_retry_used = true;
-                crate::applog!("[audio] {video_id}: 403 suelto, reintento inmediato");
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                continue;
+            Got::Busy(s) => {
+                last = AppError::YouTube(format!("googlevideo respondió {s}"));
+                if again {
+                    tokio::time::sleep(backoff(attempt - 1)).await;
+                }
             }
-            crate::applog!("[audio] {video_id}: googlevideo {status}, re-resolviendo");
-            db::invalidate_stream(&state.db, video_id).await?;
-            stream = media::ensure_stream(state, video_id, true).await?.0;
-            continue;
-        }
-        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
-            last_err = format!("googlevideo respondió {status}");
-            tokio::time::sleep(backoff(attempt)).await;
-            continue;
-        }
-        if status == StatusCode::RANGE_NOT_SATISFIABLE {
-            return Ok(Chunk { body: Vec::new(), content_range: None, mime: String::new(), start, total: stream.content_length });
-        }
-        if !status.is_success() {
-            return Err(AppError::YouTube(format!("googlevideo respondió {status}")));
-        }
-
-        let content_range = res.headers().get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok()).map(str::to_owned);
-        let body = match res.bytes().await {
-            Ok(b) => b.to_vec(),
-            Err(e) => {
-                // Se cortó a mitad del trozo: se vuelve a pedir completo.
-                offline = true;
-                let e = AppError::from(e);
-                last_err = e.to_string();
-                crate::applog!("[audio] {video_id}: trozo incompleto ({e}), reintento {}", attempt + 1);
-                tokio::time::sleep(backoff(attempt)).await;
-                continue;
+            Got::Refused(s) => {
+                last = AppError::YouTube(format!("googlevideo respondió {s}"));
+                refused += 1;
+                if refused == 1 && s == StatusCode::FORBIDDEN {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    continue;
+                }
+                // Solo si sigue siendo la misma: otra petición pudo renovarla ya.
+                db::drop_stream(&state.db, video_id, Some(&stream.url)).await?;
+                if again {
+                    crate::applog!("[audio] {video_id}: googlevideo {s}, pido otra URL");
+                    stream = media::ensure_stream(state, video_id, false).await?.0;
+                }
             }
-        };
-        let mime = stream.mime.as_deref().unwrap_or("audio/webm");
-        // Quita parámetros ("audio/webm; codecs=\"opus\"") que algunos WebViews rechazan.
-        let mime = mime.split(';').next().unwrap_or(mime).trim().to_owned();
-        let total = content_range
-            .as_deref()
-            .and_then(|cr| cr.rsplit('/').next())
-            .and_then(|t| t.parse::<i64>().ok())
-            .or(stream.content_length);
-        return Ok(Chunk { body, content_range, mime, start, total });
+        }
     }
-    if offline {
-        return Err(AppError::Offline("se cortó la conexión con YouTube".into()));
-    }
-    Err(AppError::YouTube(format!("googlevideo no respondió tras {MAX_ATTEMPTS} intentos ({last_err})")))
+    Err(last)
 }
 
-async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<Vec<u8>>> {
-    let video_id = req.uri().path().trim_matches('/');
+/// El audio de `video_id` desde el byte `start`, sin pasar de `end`: del disco si está descargado;
+/// si no, de googlevideo. Suele ser solo el comienzo de lo pedido; vacío si ahí ya no hay nada.
+pub(crate) async fn chunk_at(state: &AppState, video_id: &str, start: u64, end: Option<u64>) -> AppResult<Chunk> {
     check_id(video_id)?;
-
-    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_range);
-    let start = range.map_or(0, |(s, _)| s);
+    if let Some((d, path)) = crate::downloads::local(&state.db, video_id).await? {
+        return read_file(&path, d.mime.as_deref(), start, end).await;
+    }
     // El primer trozo es corto para empezar a sonar antes; el resto, de 1 MiB.
     let size = if start == 0 { FIRST_CHUNK } else { CHUNK };
-    let end = match range {
-        Some((s, e)) => e.unwrap_or(s + size - 1).min(s + size - 1),
-        None => size - 1,
-    };
-
-    // Descargada: se sirve del disco (sin red).
-    if let Some((d, path)) = crate::downloads::local(&state.db, video_id).await? {
-        return serve_file(&path, d.mime.as_deref(), range).await;
-    }
-
+    let last = start.saturating_add(size - 1);
+    let end = end.map_or(last, |e| e.min(last));
     let warm = if start == 0 { state.audio_warm.get(video_id) } else { None };
-    let chunk = match warm {
-        Some(c) if (c.body.len() as u64) <= end + 1 => c,
-        _ => fetch_chunk(state, video_id, start, end).await?,
-    };
-
-    if chunk.body.is_empty() {
-        return Ok(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).body(Vec::new()).unwrap());
+    match warm {
+        Some(c) if (c.body.len() as u64) <= end + 1 => Ok(c),
+        _ => fetch_chunk(state, video_id, start, end).await,
     }
-    let mut b = Response::builder()
-        .header(header::CONTENT_TYPE, chunk.mime.as_str())
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, chunk.body.len())
-        .header(header::CACHE_CONTROL, "no-store")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-
-    b = match (&chunk.content_range, range) {
-        (Some(cr), _) => b.status(StatusCode::PARTIAL_CONTENT).header(header::CONTENT_RANGE, cr.as_str()),
-        (None, Some(_)) => {
-            let total = chunk.total.map(|l| l.to_string()).unwrap_or_else(|| "*".into());
-            b.status(StatusCode::PARTIAL_CONTENT).header(
-                header::CONTENT_RANGE,
-                format!("bytes {}-{}/{total}", chunk.start, chunk.start + chunk.body.len() as u64 - 1),
-            )
-        }
-        (None, None) => b.status(StatusCode::OK),
-    };
-    Ok(b.body(chunk.body).unwrap())
 }
 
-async fn serve_file(path: &std::path::Path, mime: Option<&str>, range: Option<(u64, Option<u64>)>) -> AppResult<Response<Vec<u8>>> {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
-    let mut f = tokio::fs::File::open(path).await?;
-    let total = f.metadata().await?.len();
-    let start = range.map_or(0, |(s, _)| s);
-    if start >= total {
-        return Ok(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).body(Vec::new()).unwrap());
+/// Respuesta a lo que pide el `<audio>`.
+async fn serve(state: &AppState, req: &Request<Vec<u8>>) -> AppResult<Response<Vec<u8>>> {
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_range);
+    let (start, end) = range.unwrap_or((0, None));
+    let chunk = chunk_at(state, req.uri().path().trim_matches('/'), start, end).await?;
+    if chunk.body.is_empty() {
+        return Ok(no_such_range(chunk.total));
     }
-    // Trozos de 4 MiB: el WebView pide el resto según lo necesita.
-    let end = range.and_then(|(_, e)| e).unwrap_or(total - 1).min(total - 1).min(start + 4 * CHUNK - 1);
-    f.seek(std::io::SeekFrom::Start(start)).await?;
-    let mut body = vec![0u8; (end - start + 1) as usize];
-    f.read_exact(&mut body).await?;
-    let mime = mime.unwrap_or("audio/webm");
-    let mime = mime.split(';').next().unwrap_or(mime).trim();
-    Ok(Response::builder()
+    let total = chunk.total.map_or_else(|| "*".to_owned(), |t| t.to_string());
+    let last = chunk.start + chunk.body.len() as u64 - 1;
+    // Siempre parcial, también sin `Range`: así el WebView sabe que hay más y lo pide.
+    Ok(partial(&chunk.mime, format!("bytes {}-{last}/{total}", chunk.start), chunk.body))
+}
+
+fn partial(mime: &str, content_range: String, body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
         .status(StatusCode::PARTIAL_CONTENT)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, body.len())
-        .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+        .header(header::CONTENT_RANGE, content_range)
+        .header(header::CACHE_CONTROL, "no-store")
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(body)
-        .unwrap())
+        .unwrap()
 }
 
-/// `bytes=START-` o `bytes=START-END` (no admitimos multi-rango ni sufijos).
-fn parse_range(v: &str) -> Option<(u64, Option<u64>)> {
+/// 416: piden más allá del final.
+fn no_such_range(total: Option<u64>) -> Response<Vec<u8>> {
+    let mut b = Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    if let Some(t) = total {
+        b = b.header(header::CONTENT_RANGE, format!("bytes */{t}"));
+    }
+    b.body(Vec::new()).unwrap()
+}
+
+async fn read_file(path: &std::path::Path, mime: Option<&str>, start: u64, end: Option<u64>) -> AppResult<Chunk> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut f = tokio::fs::File::open(path).await?;
+    let total = f.metadata().await?.len();
+    let mut body = Vec::new();
+    if start < total {
+        // Trozos de 4 MiB: el WebView pide el resto según lo necesita.
+        let end = end.unwrap_or(total - 1).min(total - 1).min(start + 4 * CHUNK - 1);
+        f.seek(std::io::SeekFrom::Start(start)).await?;
+        body = vec![0u8; (end - start + 1) as usize];
+        f.read_exact(&mut body).await?;
+    }
+    Ok(Chunk { body, mime: plain_mime(mime), start, total: Some(total) })
+}
+
+/// `bytes=START-` o `bytes=START-END` (no admitimos multi-rango ni sufijos, ni rangos del revés:
+/// como si no hubiera).
+pub(crate) fn parse_range(v: &str) -> Option<Range> {
     let spec = v.trim().strip_prefix("bytes=")?;
     if spec.contains(',') {
         return None;
@@ -296,6 +365,9 @@ fn parse_range(v: &str) -> Option<(u64, Option<u64>)> {
         "" => None,
         e => Some(e.parse().ok()?),
     };
+    if end.is_some_and(|e| e < start) {
+        return None;
+    }
     Some((start, end))
 }
 
@@ -315,7 +387,20 @@ fn error_response(e: &AppError) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_range;
+    use super::*;
+
+    #[test]
+    fn forgets_the_start_of_another_file() {
+        let (a, b) = ("aaaaaaaaaaa", "bbbbbbbbbbb");
+        let warm = Warm::default();
+        warm.put(a, Chunk::new(vec![1], "audio/webm", 0, Some(10)));
+        warm.keep_if_same(a, Some(10));
+        warm.keep_if_same(a, None);
+        warm.keep_if_same(b, Some(5));
+        assert!(warm.has(a));
+        warm.keep_if_same(a, Some(11));
+        assert!(!warm.has(a));
+    }
 
     #[test]
     fn parses_ranges() {
@@ -324,5 +409,6 @@ mod tests {
         assert_eq!(parse_range("bytes=0-1,5-9"), None);
         assert_eq!(parse_range("items=0-1"), None);
         assert_eq!(parse_range("bytes=-500"), None);
+        assert_eq!(parse_range("bytes=500-100"), None);
     }
 }

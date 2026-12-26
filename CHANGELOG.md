@@ -2,6 +2,51 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## Sin publicar
+
+Un repaso a la app entera: casi todo lo de esta versión es que lo que ya había falle menos y gaste
+menos.
+
+### Nuevo
+
+- **Linux.** Muiska ya suena en Linux, con los controles multimedia del escritorio y su propio
+  yt-dlp. De momento se compila desde el código (`.deb` o AppImage).
+- **Las descargas pendientes siguen** al volver a abrir la app si la cerraste a la mitad.
+
+### Mejorado
+
+- Las playlists enormes se abren al momento, sin congelar la ventana, y al volver a ellas sigues
+  justo donde estabas.
+- Los títulos largos se deslizan todos a la vez y descansan entre pasadas: menos gráfica en el PC y
+  menos batería en el teléfono.
+- Saltar varias canciones seguidas llega antes a la que quieres: ya no se preparan las de en medio.
+- En el PC, una canción que nunca has oído empieza casi dos segundos antes. YouTube entregaba
+  incompleta una de cada tres y había que volver a pedirla; ahora casi nunca pasa. Tampoco espera ya
+  detrás de las descargas ni de las canciones que se van preparando.
+- Al abrir la app, la canción en la que te quedaste se prepara sola: al darle a seguir, suena.
+- Un grupo de dispositivos y el control a distancia aguantan un corte de Wi-Fi. Se reconectan solos
+  y, si no hay manera, avisan.
+- El inglés está completo, y los nombres de tus playlists, canciones y artistas ya no se traducen.
+- Los controles multimedia del sistema enseñan el álbum de la canción.
+- Más contraste en los textos pequeños y barras de desplazamiento más finas.
+- En Android, menos trabajo con la pantalla apagada y ningún dato gastado en preparar canciones que
+  ya tienes descargadas.
+
+### Arreglado
+
+- Nada más abrir la app, una búsqueda podía quedarse en «Buscando…» para siempre.
+- Si ibas a otra sección mientras Muiska cargaba, volvía sola a Inicio.
+- Cuando YouTube pedía esperar un rato, Muiska daba el video por borrado y cambiaba la canción por
+  otra versión.
+- Un corte de red al buscar la letra se recordaba como «sin letra» durante tres días.
+- Los avisos quedaban tapados por los temas y por la pantalla completa.
+- Al borrar una playlist, sus canciones descargadas perdían la portada y la duración.
+- Una sola canción con datos raros impedía importar una playlist de Spotify, y una portada dañada,
+  un respaldo.
+- El volumen que se ponía desde otro equipo no movía la barra.
+- El editor de temas perdía los cambios al volver atrás; ahora pregunta antes.
+- En Dispositivos, el código o la dirección que estabas escribiendo se borraba solo.
+
 ## 0.6.0 — 26 de diciembre de 2026
 
 ### Nuevo

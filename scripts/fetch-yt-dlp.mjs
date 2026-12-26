@@ -5,16 +5,19 @@
 //   node scripts/fetch-yt-dlp.mjs            → binario para el host actual
 //   node scripts/fetch-yt-dlp.mjs <triple>   → p. ej. x86_64-unknown-linux-gnu
 //
-// En Windows se usa la variante "onedir" (yt-dlp_win.zip): el .exe de un solo archivo
-// se descomprime en cada arranque y tarda ~25 s; la carpeta arranca en ~1 s.
-//   Windows → src-tauri/binaries/yt-dlp-dir/yt-dlp.exe (+ _internal/)  (recurso de Tauri, ver tauri.windows.conf.json)
-//   resto   → src-tauri/binaries/yt-dlp-<triple>
+// Se usa la variante "onedir" (yt-dlp_win.zip, yt-dlp_linux.zip): la de un solo archivo se
+// descomprime en cada arranque (~25 s en Windows, 1-2 s en Linux); la carpeta arranca en ~1 s.
+//   Windows → src-tauri/binaries/yt-dlp-dir/yt-dlp.exe + _internal/  (recurso, ver tauri.windows.conf.json)
+//   Linux   → src-tauri/binaries/yt-dlp-dir/yt-dlp + _internal/  (recurso: como sidecar acabaría en
+//             /usr/bin/yt-dlp, que es del paquete yt-dlp de la distribución, y chocarían)
+//   macOS   → src-tauri/binaries/yt-dlp-<triple>
 // Todo ignorado por git.
 import { createHash } from "node:crypto";
-import { execFileSync, execSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { execSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 
 const RELEASE = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 
@@ -23,8 +26,8 @@ const ASSETS = {
   "x86_64-pc-windows-msvc": "yt-dlp_win.zip",
   "x86_64-pc-windows-gnu": "yt-dlp_win.zip",
   "aarch64-pc-windows-msvc": "yt-dlp_win_arm64.zip",
-  "x86_64-unknown-linux-gnu": "yt-dlp_linux",
-  "aarch64-unknown-linux-gnu": "yt-dlp_linux_aarch64",
+  "x86_64-unknown-linux-gnu": "yt-dlp_linux.zip",
+  "aarch64-unknown-linux-gnu": "yt-dlp_linux_aarch64.zip",
   "x86_64-apple-darwin": "yt-dlp_macos",
   "aarch64-apple-darwin": "yt-dlp_macos",
 };
@@ -49,6 +52,28 @@ async function get(url) {
   return Buffer.from(await res.arrayBuffer());
 }
 
+/** Descomprime un zip normal (ni cifrado ni zip64) sin programas externos. */
+function unzip(buf, dir) {
+  const end = buf.lastIndexOf(Buffer.from("PK\x05\x06", "latin1"));
+  if (end < 0) throw new Error("El archivo descargado no es un zip");
+  let at = buf.readUInt32LE(end + 16);
+  for (let left = buf.readUInt16LE(end + 10); left > 0; left--) {
+    const [method, size] = [buf.readUInt16LE(at + 10), buf.readUInt32LE(at + 20)];
+    const [nameLen, extraLen, noteLen] = [28, 30, 32].map((o) => buf.readUInt16LE(at + o));
+    const mode = buf.readUInt16LE(at + 40) & 0o777;
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.toString("utf8", at + 46, at + 46 + nameLen);
+    at += 46 + nameLen + extraLen + noteLen;
+    if (name.endsWith("/")) continue;
+    const out = resolve(dir, name);
+    if (!out.startsWith(resolve(dir) + sep)) throw new Error(`Ruta no válida en el zip: ${name}`);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + size);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, method === 8 ? inflateRawSync(data) : data, { mode: mode || 0o644 });
+  }
+}
+
 const sums = (await get(`${RELEASE}/SHA2-256SUMS`)).toString("utf8");
 const expected = sums
   .split("\n")
@@ -69,15 +94,11 @@ mkdirSync(binDir, { recursive: true });
 
 if (asset.endsWith(".zip")) {
   const dir = join(binDir, "yt-dlp-dir");
-  const zip = join(binDir, `${asset}`);
-  writeFileSync(zip, bin);
   rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
-  // bsdtar de Windows 10+ sabe leer zip. Ruta explícita: el `tar` de Git Bash (GNU)
-  // interpreta "X:" como un host remoto.
-  const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
-  execFileSync(tar, ["-xf", zip, "-C", dir], { stdio: "inherit" });
-  rmSync(zip, { force: true });
+  unzip(bin, dir);
+  // Fuera de Windows el programa se llama como el paquete (`yt-dlp_linux`); la app busca `yt-dlp`.
+  const program = join(dir, asset.slice(0, -4));
+  if (existsSync(program)) renameSync(program, join(dir, "yt-dlp"));
   // Una instalación antigua de un solo archivo se elimina: es la lenta.
   rmSync(join(binDir, `yt-dlp-${triple}.exe`), { force: true });
   console.log(`OK ${(bin.length / 1048576).toFixed(1)} MiB · sha256 ${actual.slice(0, 16)}… → ${dir}`);

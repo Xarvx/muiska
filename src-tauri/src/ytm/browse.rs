@@ -4,7 +4,7 @@
 use rustypipe::model::{AlbumItem, ArtistItem, MusicPlaylistItem, Thumbnail, TrackItem};
 use serde::Serialize;
 
-use super::{YtMusic, upscale_thumbnail, yt_err};
+use super::{YtMusic, calm, upscale_thumbnail};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
@@ -112,17 +112,18 @@ pub(crate) fn playlist(p: MusicPlaylistItem) -> YtPlaylist {
 impl YtMusic {
     /// Cuatro búsquedas en paralelo. Si alguna falla pero otra no, se devuelve lo que haya.
     pub async fn search_all(&self, query: &str) -> AppResult<SearchResults> {
-        let q = self.rp.query();
+        let q = self.query().await?;
         let (tracks, albums, artists, playlists) = tokio::join!(
-            q.music_search_tracks(query),
-            q.music_search_albums(query),
-            q.music_search_artists(query),
-            q.music_search_playlists(query, false),
+            calm(q.music_search_tracks(query)),
+            calm(q.music_search_albums(query)),
+            calm(q.music_search_artists(query)),
+            calm(q.music_search_playlists(query, false)),
         );
 
-        if let (Err(e), Err(_), Err(_), Err(_)) = (&tracks, &albums, &artists, &playlists) {
-            return Err(AppError::YouTube(e.to_string()));
-        }
+        let tracks = match tracks {
+            Err(e) if albums.is_err() && artists.is_err() && playlists.is_err() => return Err(e),
+            r => r,
+        };
 
         Ok(SearchResults {
             tracks: tracks
@@ -143,34 +144,34 @@ impl YtMusic {
     /// Un solo tipo con más resultados (pestaña de la búsqueda → «Ver más»). Pide páginas
     /// hasta tener `limit` (como mucho 300); si una página falla, se queda con lo que haya.
     pub async fn search_kind(&self, kind: &str, query: &str, limit: usize) -> AppResult<SearchResults> {
-        let q = self.rp.query();
+        let q = self.query().await?;
         let limit = limit.clamp(1, 300);
         let mut out = SearchResults::default();
         match kind {
             "tracks" => {
-                let mut r = q.music_search_tracks(query).await.map_err(yt_err)?.items;
-                let _ = r.extend_limit(&q, limit).await;
+                let mut r = calm(q.music_search_tracks(query)).await?.items;
+                let _ = calm(r.extend_limit(&q, limit)).await;
                 out.tracks = r.items.into_iter().take(limit).map(|t| track(t, None)).collect();
             }
             "albums" => {
-                let mut r = q.music_search_albums(query).await.map_err(yt_err)?.items;
-                let _ = r.extend_limit(&q, limit).await;
+                let mut r = calm(q.music_search_albums(query)).await?.items;
+                let _ = calm(r.extend_limit(&q, limit)).await;
                 out.albums = r.items.into_iter().take(limit).map(album).collect();
             }
             "artists" => {
-                let mut r = q.music_search_artists(query).await.map_err(yt_err)?.items;
-                let _ = r.extend_limit(&q, limit).await;
+                let mut r = calm(q.music_search_artists(query)).await?.items;
+                let _ = calm(r.extend_limit(&q, limit)).await;
                 out.artists = r.items.into_iter().take(limit).map(artist).collect();
             }
             "playlists" => {
                 // Primero las de YouTube Music; si se quedan cortas, las de la comunidad.
-                let mut r = q.music_search_playlists(query, false).await.map_err(yt_err)?.items;
-                let _ = r.extend_limit(&q, limit).await;
+                let mut r = calm(q.music_search_playlists(query, false)).await?.items;
+                let _ = calm(r.extend_limit(&q, limit)).await;
                 out.playlists = r.items.into_iter().take(limit).map(playlist).collect();
                 if out.playlists.len() < limit {
-                    if let Ok(c) = q.music_search_playlists(query, true).await {
+                    if let Ok(c) = calm(q.music_search_playlists(query, true)).await {
                         let mut c = c.items;
-                        let _ = c.extend_limit(&q, limit - out.playlists.len()).await;
+                        let _ = calm(c.extend_limit(&q, limit - out.playlists.len())).await;
                         let seen: std::collections::HashSet<String> = out.playlists.iter().map(|p| p.id.clone()).collect();
                         let rest = limit - out.playlists.len();
                         out.playlists.extend(c.items.into_iter().map(playlist).filter(|p| !seen.contains(&p.id)).take(rest));
@@ -184,14 +185,14 @@ impl YtMusic {
 
     /// Artista cuyo nombre coincide (sin mayúsculas ni espacios de más) con `name`.
     pub async fn find_artist(&self, name: &str) -> AppResult<Option<YtArtist>> {
-        let r = self.rp.query().music_search_artists(name).await.map_err(yt_err)?;
+        let r = calm(self.query().await?.music_search_artists(name)).await?;
         let norm = |s: &str| s.trim().to_lowercase();
         let want = norm(name);
         Ok(r.items.items.into_iter().map(artist).find(|a| norm(&a.name) == want))
     }
 
     pub async fn open_album(&self, id: &str) -> AppResult<Collection> {
-        let a = self.rp.query().music_album(id).await.map_err(yt_err)?;
+        let a = calm(self.query().await?.music_album(id)).await?;
         let cover = best_cover(&a.cover);
         let subtitle = [Some(names(&a.artists)), a.year.map(|y| y.to_string())]
             .into_iter()
@@ -213,10 +214,10 @@ impl YtMusic {
     }
 
     pub async fn open_playlist(&self, id: &str) -> AppResult<Collection> {
-        let q = self.rp.query();
-        let mut p = q.music_playlist(id).await.map_err(yt_err)?;
+        let q = self.query().await?;
+        let mut p = calm(q.music_playlist(id)).await?;
         // La primera respuesta trae ~100 pistas: se piden las demás (tope 5000).
-        if let Err(e) = p.tracks.extend_limit(&q, 5000).await {
+        if let Err(e) = calm(p.tracks.extend_limit(&q, 5000)).await {
             crate::applog!("[ytm] playlist {id}: solo la primera página ({e})");
         }
         let cover = best_cover(&p.thumbnail);
@@ -232,7 +233,7 @@ impl YtMusic {
     }
 
     pub async fn open_artist(&self, id: &str) -> AppResult<Collection> {
-        let a = self.rp.query().music_artist(id, false).await.map_err(yt_err)?;
+        let a = calm(self.query().await?.music_artist(id, false)).await?;
         let cover = best_cover(&a.header_image);
         Ok(Collection {
             kind: "artist",

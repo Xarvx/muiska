@@ -57,6 +57,8 @@ interface Pattern {
   re: RegExp;
   out: string;
   slots: number[];
+  /** Huecos entre «»: ahí va un nombre, que se deja como está. */
+  names: Set<number>;
 }
 let exact: Dict = {};
 let byPrefix = new Map<string, Pattern[]>();
@@ -75,14 +77,16 @@ function compile(d: Dict) {
     }
     SLOT.lastIndex = 0;
     const slots: number[] = [];
-    const src = k.split(SLOT).map((part, i) => {
+    const names = new Set<number>();
+    const src = k.split(SLOT).map((part, i, all) => {
       if (i % 2) {
         slots.push(Number(part));
+        if (all[i - 1].endsWith("«")) names.add(Number(part));
         return "(.+?)";
       }
       return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     });
-    const p: Pattern = { re: new RegExp(`^${src.join("")}$`, "s"), out: v, slots };
+    const p: Pattern = { re: new RegExp(`^${src.join("")}$`, "s"), out: v, slots, names };
     const head = k.split(SLOT)[0];
     if (head.length >= PREFIX) {
       const key = head.slice(0, PREFIX);
@@ -111,7 +115,7 @@ function lookup(text: string, depth = 0): string | null {
       if (!m) continue;
       const out = p.out.replace(SLOT, (_, n) => {
         const got = m[p.slots.indexOf(Number(n)) + 1] ?? "";
-        return lookup(got, depth + 1) ?? got;
+        return p.names.has(Number(n)) ? got : (lookup(got, depth + 1) ?? got);
       });
       // Un patrón que no cambia nada (p. ej. «{0} · {1}» con partes desconocidas) cede al siguiente.
       if (out !== text) return out;
@@ -134,17 +138,23 @@ export function t(text: string, vars?: Record<string | number, string | number>)
 
 const ATTRS = ["aria-label", "title", "placeholder", "alt"];
 /** Contenido del usuario o del catálogo (títulos, artistas, nombres, letras): nunca se traduce.
- *  En el HTML estático se marca con translate="no"; aquí van las clases de lo que se pinta desde código. */
+ *  En el HTML estático se marca con translate="no"; aquí van las clases de lo que se pinta desde código.
+ *  (`data-name`: ese texto es a ratos un nombre y a ratos de la app.) */
 const CONTENT = [
   ".pl__name", ".quick__name", ".pick__title", ".pick__artist", ".prow__title", ".prow__artist",
-  ".card__title", ".trk__name", ".trk__artist", ".q__title", ".q__artist", ".dev__name-l",
-  ".lyrics__line", ".fs__line", ".theme-frame",
+  ".card__title", ".trk__name", ".trk__artist", ".q__title", ".q__artist", ".dev__name-l", ".tcard__name",
+  ".ly", ".fs__line", ".fs__plain", ".theme-frame", "[data-name]",
 ].join(", ");
+/** Su `title` es un nombre, pero lo de dentro sí se traduce. */
+const NAMED = ".pl";
 const SKIP = `script, style, textarea, code, pre, [translate="no"], [contenteditable="true"], ${CONTENT}`;
 const LETTER = /[A-Za-zÁÉÍÓÚÜÑáéíóúüñ¿¡]/;
 /** Lo que escribió la app (`src`) y lo que pusimos nosotros (`out`), para poder volver atrás. */
 const textMemo = new WeakMap<Text, { src: string; out: string }>();
 const attrMemo = new WeakMap<Element, Map<string, { src: string; out: string }>>();
+/** En español no hay nada que traducir… salvo que antes se usara otro idioma: hay que deshacerlo. */
+let used = false;
+const idle = () => current === "es" && !used;
 
 function render(src: string): string {
   if (current === "es" || !LETTER.test(src)) return src;
@@ -174,7 +184,7 @@ function doText(node: Text) {
 
 function doAttr(el: Element, name: string) {
   const raw = el.getAttribute(name);
-  if (raw === null || skipped(el)) return;
+  if (raw === null || el.matches(NAMED) || skipped(el)) return;
   let memo = attrMemo.get(el);
   const prev = memo?.get(name);
   const src = prev && raw === prev.out ? prev.src : raw;
@@ -207,6 +217,7 @@ let observer: MutationObserver | null = null;
 
 function startObserver() {
   observer = new MutationObserver((records) => {
+    if (idle()) return;
     for (const r of records) {
       if (r.type === "characterData") doText(r.target as Text);
       else if (r.type === "attributes") doAttr(r.target as Element, r.attributeName!);
@@ -227,6 +238,7 @@ function cssTexts() {
 
 function applyLang(next: Lang) {
   current = next;
+  used = true;
   compile(next === "es" ? {} : DICTS[next]);
   document.documentElement.lang = next;
   cssTexts();
@@ -239,7 +251,7 @@ export function setupI18n() {
   compile(current === "es" ? {} : DICTS[current]);
   document.documentElement.lang = current;
   cssTexts();
-  doTree(document.documentElement);
+  if (!idle()) doTree(document.documentElement);
   startObserver();
   onSettings((s, changed) => {
     if (changed !== "lang" && changed !== null) return;

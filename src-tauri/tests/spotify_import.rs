@@ -8,6 +8,7 @@ fn track(n: u32) -> SpotifyTrack {
         artists: "Artista".into(),
         duration_ms: 180_000 + n as u64,
         explicit: n % 2 == 0,
+        cover_url: None,
     }
 }
 

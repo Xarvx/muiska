@@ -12,7 +12,7 @@ html[data-scheme="dark"] {
   --line: #262a35;
   --text-primary: #ede7dc;
   --text-secondary: #9a9689;
-  --text-muted: #6b6a63;
+  --text-muted: #87857c;
   --accent: #8a7df2;
   --accent-ink: #0d0e12;
   --danger: #e5675a;
@@ -29,10 +29,10 @@ html[data-scheme="light"] {
   --line: #d0cabe;
   --text-primary: #17181d;
   --text-secondary: #55534c;
-  --text-muted: #77746b;
+  --text-muted: #64625a;
   --accent: #5a4bd1;
   --accent-ink: #f3f1ec;
-  --danger: #b8392d;
+  --danger: #ab3327;
   --overlay: rgb(23 24 29 / 0.32);
   --shadow: 0 6px 18px rgb(23 24 29 / 0.16);
   --liked-from: #7a6cf0;
@@ -455,11 +455,6 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
 .detail__head { padding-top: 20px; }
 #detail-albums-block { padding-top: 8px; }
 
-/* ---------- Perfil ---------- */
-.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1px; padding: 0 32px; max-width: 720px; }
-.stat { padding: 16px 0; border-top: 1px solid var(--line); }
-.stat__v { font: 700 36px/1 var(--font-display); letter-spacing: -0.04em; margin-top: 6px; }
-
 /* ---------- Barra de reproducción ---------- */
 .bar {
   display: grid;
@@ -575,7 +570,7 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
-  z-index: 60;
+  z-index: 2147483002; /* sobre la pantalla completa, los temas, el editor y los diálogos */
   left: 50%;
   bottom: calc(var(--bar-h) + 14px);
   transform: translateX(-50%);
@@ -609,6 +604,8 @@ html[data-motion="off"] .eq i { animation: none; transform: scaleY(0.6); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   letter-spacing: 0.08em;
 }
+/* Con un tema de app completa, la salida a la interfaz normal va centrada arriba: el título no pasa por debajo. */
+html[data-theme-kind="app"] .titlebar__title { max-width: calc(50vw - 100px); margin-right: auto; }
 .wc { display: flex; height: 100%; }
 .wc__btn {
   display: grid; place-items: center;
@@ -625,7 +622,7 @@ html.is-maximized .wc .i-max { display: none; }
 html.is-maximized .wc .i-restore { display: block; }
 
 /* ---------- Barras de desplazamiento ---------- */
-* { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+/* Sin `scrollbar-width` ni `scrollbar-color` en general: con ellas el WebView ignora todo esto. */
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
@@ -775,7 +772,6 @@ html.has-sheet :is(.stage, .queue__list, .lyrics__body, .cards--row, .picks) { o
 .bar[data-state="idle"] #ctl-queue { opacity: 1; pointer-events: auto; }
 
 /* ---------- Perfil: respaldo ---------- */
-.profile__note { max-width: 52ch; margin-bottom: 14px; color: var(--text-secondary); }
 .profile__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .spage .profile__actions { margin-top: 14px; }
 #backup-status { min-height: 14px; text-transform: none; }
@@ -831,9 +827,16 @@ html.has-titlebar .queue { top: var(--title-h); }
 .queue__big { font-size: 16px; font-weight: 600; color: var(--text-primary); }
 .q.is-past { opacity: 0.55; }
 
+/* ---------- Listas largas ---------- */
+/* Lo que no está a la vista no se maqueta ni se pinta. `--row`: alto medido de una fila, sin su padding. */
+@supports (contain-intrinsic-size: auto 1px) {
+  .trk, .q { content-visibility: auto; contain-intrinsic-size: auto var(--row, 40px); }
+}
+
 /* ---------- Deslizar una fila ---------- */
 .trk, .q { position: relative; }
-.is-swiping { z-index: 1; animation: none !important; will-change: transform; }
+/* La acción que asoma va fuera de la caja de la fila: no puede recortarla. */
+.is-swiping { content-visibility: visible; z-index: 1; animation: none !important; will-change: transform; }
 .swipe {
   position: absolute; top: 0; bottom: 0; width: var(--w, 0); overflow: hidden;
   display: flex; align-items: center; gap: 8px; padding: 0 16px;
@@ -1075,7 +1078,6 @@ html:has(.bar.is-expanded) .toast { bottom: auto; top: calc(env(safe-area-inset-
   .quick__tile { grid-template-columns: 48px minmax(0, 1fr); height: 48px; gap: 8px; }
   .quick__cover { width: 48px; height: 48px; }
   .quick__name { font-size: 12.5px; }
-  .stats { padding-inline: 16px; }
   .trk { padding-block: 11px; }
   .import input, .import textarea, .import button { height: 44px; }
   .import textarea { padding-block: 14px; }

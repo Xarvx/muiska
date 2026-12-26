@@ -1,6 +1,9 @@
 #[macro_use]
 pub mod applog;
 pub mod app_update;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod audio_http;
 pub mod audio_proxy;
 pub mod commands;
 pub mod covers;
@@ -10,6 +13,7 @@ pub mod db;
 pub mod error;
 pub mod media;
 pub mod native;
+mod outside;
 pub mod backup_io;
 pub mod lan;
 pub mod lyrics;
@@ -41,6 +45,8 @@ pub struct AppState {
     pub covers: covers::Jobs,
     /// Primeros trozos de audio de las pistas precargadas.
     pub audio_warm: audio_proxy::Warm,
+    /// Solo Linux: dirección del audio por HTTP, sin el `video_id` (ver `audio_http`).
+    pub audio_base: std::sync::OnceLock<String>,
     /// Descargas en marcha.
     pub downloads: downloads::Jobs,
     /// Vinculación con otros equipos de la red local.
@@ -53,7 +59,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp, lan: lan::Lan) -> Self {
-        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), downloads: Default::default(), lan, updates: Default::default(), notice: Default::default() }
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), audio_base: Default::default(), downloads: Default::default(), lan, updates: Default::default(), notice: Default::default() }
     }
 
     pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -84,20 +90,21 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(audio_proxy::SCHEME, audio_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(cover_proxy::SCHEME, cover_proxy::handle)
         .register_asynchronous_uri_scheme_protocol(themes::SCHEME, themes::handle)
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Resized(_) = event {
-                visibility::sync(window);
-            }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Resized(_) => visibility::sync(window),
+            tauri::WindowEvent::Focused(true) => visibility::focused(window),
+            _ => {}
         })
         .setup(|app| {
             let res = setup(app);
             if let Err(e) = &res {
                 applog!("[muiska] no se pudo iniciar: {e}");
-                #[cfg(windows)]
+                // Aún no hay interfaz (ni idioma elegido) con la que contarlo.
+                #[cfg(desktop)]
                 rfd::MessageDialog::new()
                     .set_level(rfd::MessageLevel::Error)
                     .set_title("Muiska")
-                    .set_description(format!("Muiska no se pudo iniciar.\n\n{e}"))
+                    .set_description(format!("Muiska no se pudo iniciar.\nMuiska couldn't start.\n\n{e}"))
                     .show();
             }
             res
@@ -114,6 +121,7 @@ pub fn run() {
             commands::list_downloads,
             commands::delete_downloads,
             commands::cancel_downloads,
+            commands::pending_downloads,
             commands::get_playlist_tracks,
             commands::prepare_track,
             commands::search_ytm,
@@ -127,7 +135,7 @@ pub fn run() {
             commands::delete_playlist,
             commands::add_yt_tracks,
             commands::add_library_tracks,
-            commands::remove_playlist_track,
+            commands::remove_playlist_tracks,
             commands::move_playlist_track,
             commands::ensure_liked_playlist,
             commands::start_cover_fill,
@@ -191,9 +199,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let (db, opened) = tauri::async_runtime::block_on(db::open_safe(&dir))?;
     let http = spotify::http_client()?;
     let ytm = ytm::YtMusic::new(Some(&dir.join("rustypipe")))?;
-    let managed = dir.join("yt-dlp");
-    ytdlp_update::cleanup(&managed);
-    let ytdlp = ytdlp::YtDlp::locate_with(Some(dir.join("yt-dlp-cache")), Some(managed));
+    let ytdlp = ytdlp::YtDlp::locate_with(Some(dir.join("yt-dlp-cache")), Some(dir.join("yt-dlp")));
     applog!("[muiska] yt-dlp: {}", ytdlp.binary().display());
     // Recién instalado no hay yt-dlp: se descarga ya, sin esperar a la comprobación diaria.
     #[cfg(desktop)]
@@ -207,6 +213,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+    if opened != db::Opened::Fine {
+        // La biblioteca es otra, pero lo descargado sigue en su carpeta.
+        if let Err(e) = tauri::async_runtime::block_on(downloads::adopt(&db)) {
+            applog!("[descargas] no se pudieron recuperar: {e}");
+        }
+    }
     let state = AppState::new(db, http, ytm, ytdlp, lan);
     *state.notice.lock().unwrap_or_else(|e| e.into_inner()) = match opened {
         db::Opened::Fine => None,
@@ -214,17 +226,32 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         db::Opened::Reset => Some("reset".into()),
     };
     app.manage(state);
+    #[cfg(target_os = "linux")]
+    match tauri::async_runtime::block_on(audio_http::start(app.handle().clone())) {
+        Ok(base) => app.state::<AppState>().audio_base.set(base).unwrap_or_default(),
+        Err(e) => applog!("[audio] sin servidor local, no sonará nada: {e}"),
+    }
 
-    // Copia diaria de la biblioteca y carátulas de las descargas, cuando ya no estorba.
+    // Descargas que quedaron pendientes y mantenimiento de la biblioteca, cuando ya no estorban.
     {
         let (handle, dir) = (app.handle().clone(), dir.clone());
         tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(45)).await;
             let state = handle.state::<AppState>();
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            if let Err(e) = downloads::resume(&handle).await {
+                applog!("[descargas] no se pudo seguir con las pendientes: {e}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(37)).await;
+            if let Err(e) = db::purge_caches(&state.db).await {
+                applog!("[base] cachés sin limpiar: {e}");
+            }
             if let Err(e) = db::daily_copy(&state.db, &dir).await {
                 applog!("[base] sin copia diaria: {e}");
             }
-            downloads::pin_covers(&handle, &state).await;
+            if let Err(e) = downloads::adopt(&state.db).await {
+                applog!("[descargas] sin revisar: {e}");
+            }
+            downloads::pin_covers(&handle).await;
         });
     }
     // Windows: deja de pintar si un juego o video a pantalla completa tapa a Muiska.
@@ -246,6 +273,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             }
             let state = handle.state::<AppState>();
+            ytdlp_update::tidy(&state.ytdlp).await;
             if let Err(e) = ytdlp_update::update(&state.http, &state.ytdlp, false).await {
                 applog!("[yt-dlp] no se pudo comprobar la actualización: {e}");
             }

@@ -154,11 +154,16 @@ where
     Fut: Future<Output = AppResult<(Feed, bool)>>,
 {
     let key = format!("home:{}", crate::ytm::content_lang());
-    let row: Option<(String, i64)> =
-        sqlx::query_as("SELECT json, fetched_at FROM feed_cache WHERE key = ?1").bind(&key).fetch_optional(pool).await?;
-    let old = row.and_then(|(j, at)| serde_json::from_str::<Feed>(&j).ok().map(|f| (f, at))).filter(|(f, _)| f.has_online());
-    if let (Some((f, at)), false) = (&old, force) {
-        return Ok(Feed { stale: now() - at >= HOME_TTL, ..f.clone() });
+    let asked = now();
+    if let (Some((f, at)), false) = (saved_home(pool, &key).await?, force) {
+        return Ok(Feed { stale: asked - at >= HOME_TTL, ..f });
+    }
+    // Se calcula una vez aunque lo pidan varios a la vez: el segundo se lleva el del primero.
+    static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = BUILDING.lock().await;
+    let old = saved_home(pool, &key).await?;
+    if let Some((f, _)) = old.as_ref().filter(|(_, at)| *at > asked) {
+        return Ok(f.clone());
     }
     let (feed, complete) = match (make().await, old) {
         (Ok((f, complete)), old) => match old {
@@ -181,6 +186,13 @@ where
         }
     }
     Ok(feed)
+}
+
+/// El último Inicio guardado que trae algo de YouTube Music, y cuándo se calculó.
+async fn saved_home(pool: &SqlitePool, key: &str) -> AppResult<Option<(Feed, i64)>> {
+    let row: Option<(String, i64)> =
+        sqlx::query_as("SELECT json, fetched_at FROM feed_cache WHERE key = ?1").bind(key).fetch_optional(pool).await?;
+    Ok(row.and_then(|(j, at)| Some((serde_json::from_str::<Feed>(&j).ok()?, at))).filter(|(f, _)| f.has_online()))
 }
 
 impl Feed {
@@ -211,18 +223,16 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<(Feed, bool)> 
     let skip = recently_played(pool).await;
     let mut shelves = Vec::new();
 
-    // Radios de las tres semillas más fuertes + lo relacionado con la primera.
-    let top: Vec<&Seed> = seeds.iter().take(3).collect();
-    let radios = {
-        let seed = |i: usize| top.get(i).map(|s| s.video_id.clone());
-        let one = |id: Option<String>| async move {
-            match id {
-                Some(id) => twice(|| yt.radio(&id)).await,
+    // Todo a la vez: radios de las tres semillas más fuertes, lo relacionado con la primera,
+    // novedades y éxitos.
+    let radio = |i: usize| {
+        let seed = seeds.get(i);
+        async move {
+            match seed {
+                Some(s) => twice(|| yt.radio(&s.video_id)).await,
                 None => Ok(Vec::new()),
             }
-        };
-        let (a, b, c) = tokio::join!(one(seed(0)), one(seed(1)), one(seed(2)));
-        [a, b, c]
+        }
     };
     let related = async {
         match seeds.first() {
@@ -230,10 +240,11 @@ async fn build_home(pool: &SqlitePool, yt: &YtMusic) -> AppResult<(Feed, bool)> 
             None => Ok(None),
         }
     };
-    let (related, new_albums, charts) = tokio::join!(related, twice(|| yt.new_albums()), twice(|| yt.charts()));
+    let (a, b, c, related, new_albums, charts) =
+        tokio::join!(radio(0), radio(1), radio(2), related, twice(|| yt.new_albums()), twice(|| yt.charts()));
 
     let mut errors: Vec<AppError> = Vec::new();
-    let radios: Vec<Vec<YtTrack>> = radios.into_iter().map(|r| r.unwrap_or_else(|e| (errors.push(e), vec![]).1)).collect();
+    let radios: Vec<Vec<YtTrack>> = [a, b, c].into_iter().map(|r| r.unwrap_or_else(|e| (errors.push(e), vec![]).1)).collect();
     let related = related.unwrap_or_else(|e| (errors.push(e), None).1);
     let new_albums = new_albums.unwrap_or_else(|e| (errors.push(e), vec![]).1);
     let charts = charts.unwrap_or_else(|e| (errors.push(e), Default::default()).1);
@@ -402,7 +413,7 @@ mod tests {
     async fn builds_home_online() {
         let pool = crate::db::open_in_memory().await.unwrap();
         let yt = YtMusic::new(None).unwrap();
-        let found = yt.rp.query().music_search_tracks("Freaks Surf Curse").await.unwrap();
+        let found = yt.query().await.unwrap().music_search_tracks("Freaks Surf Curse").await.unwrap();
         let vid = found.items.items[0].id.clone();
         crate::db::record_play(&pool, &crate::db::NewPlay {
             track_id: None, video_id: Some(vid.clone()), title: "Freaks".into(), artists: "Surf Curse".into(),

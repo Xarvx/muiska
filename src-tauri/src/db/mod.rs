@@ -9,16 +9,17 @@ mod playlists;
 mod safety;
 
 pub use media::{
-    CachedStream, TrackInfo, YtMatch, fresh_stream, get_match, invalidate_stream, save_match, save_stream,
+    CachedStream, TrackInfo, YtMatch, drop_stream, fresh_stream, get_match, save_match, save_stream,
     set_track_cover_if_missing, track_info, tracks_without_cover,
 };
 pub use history::{NewPlay, ProfileSummary, profile_summary, record_play};
 pub use backup::{Backup, ImportSummary, clean_app as clean_backup_app, export as export_backup, import as import_backup};
 pub use local::{
-    NewTrack, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_track,
+    NewTrack, Slot, add_existing_tracks, add_new_tracks, create_playlist, delete_playlist, move_track, remove_tracks,
     rename_playlist, ensure_liked,
 };
 pub use custom_cover::{URL_PREFIX as CUSTOM_COVER_PREFIX, custom_cover, set_playlist_cover};
+pub(crate) use safety::insist;
 pub use safety::{Opened, daily as daily_copy, open_safe};
 pub use playlists::{PlaylistSummary, TrackRow, get_playlist_tracks, list_playlists, playlist_source, playlist_uris, save_playlist, known_tracks, truncated_within, save_track_list};
 
@@ -81,6 +82,24 @@ async fn connect(opts: SqliteConnectOptions, max: u32) -> AppResult<SqlitePool> 
         .foreign_keys(true)
         .busy_timeout(Duration::from_secs(5));
     Ok(SqlitePoolOptions::new().max_connections(max).connect_with(opts).await?)
+}
+
+/// Una lista como parámetro de `json_each(?)`: una sola consulta en vez de una por elemento.
+pub(crate) fn json<T: serde::Serialize + ?Sized>(list: &T) -> String {
+    serde_json::to_string(list).unwrap_or_else(|_| "[]".into())
+}
+
+/// Borra lo caducado de las cachés: sin esto solo crecen.
+pub async fn purge_caches(pool: &SqlitePool) -> AppResult<()> {
+    let ts = now();
+    for (sql, before) in [
+        ("DELETE FROM stream_cache WHERE expires_at < ?1", ts),
+        ("DELETE FROM feed_cache WHERE fetched_at < ?1", ts - 30 * 86_400),
+        ("DELETE FROM lyrics_cache WHERE provider IS NULL AND fetched_at < ?1", ts - 7 * 86_400),
+    ] {
+        sqlx::query(sql).bind(before).execute(pool).await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn now() -> i64 {

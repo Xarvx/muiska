@@ -19,6 +19,21 @@
 Una release sin `.sig` no rompe nada: la app avisa y ofrece abrir la página, pero no la instala.
 Los borradores y las versiones previas (*prerelease*) no se ofrecen.
 
+## Paquetes de Linux
+
+Se hacen en Linux, con la distribución más antigua que se quiera admitir (Ubuntu 24.04 vale):
+
+```sh
+NO_STRIP=true npx tauri build   # .deb y AppImage
+```
+
+- `NO_STRIP` evita que `linuxdeploy` use su propio `strip`, que no entiende las bibliotecas recientes.
+- yt-dlp va como carpeta en `usr/libexec/Muiska`. En `usr/lib` no puede ir: `linuxdeploy` lo revisa
+  entero y falla con las bibliotecas que trae yt-dlp.
+- Si el AppImage falla a medias, borra `src-tauri/target/release/bundle/appimage_deb` antes de
+  repetir: Tauri reutiliza lo que quedó ahí.
+- No hace falta firmarlos: en Linux la app avisa de la versión nueva y abre la página de descargas.
+
 ## La clave de firma
 
 `src-tauri/update-key.pub` es la clave pública y va dentro de la app. La privada

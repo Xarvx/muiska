@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,6 +20,8 @@ use crate::media;
 
 /// Pistas procesadas a la vez (cada una hace una búsqueda a YouTube Music).
 const PARALLEL: usize = 3;
+/// Avisos a la interfaz como mucho cada tanto.
+const TELL_EVERY: Duration = Duration::from_millis(700);
 
 #[derive(Default)]
 pub struct Jobs {
@@ -30,11 +33,20 @@ pub struct Jobs {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Progress {
-    pub playlist_id: i64,
-    pub done: usize,
-    pub total: usize,
-    pub finished: bool,
+struct Found {
+    id: i64,
+    cover_url: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    playlist_id: i64,
+    done: usize,
+    total: usize,
+    finished: bool,
+    /// Carátulas encontradas desde el aviso anterior.
+    found: Vec<Found>,
 }
 
 /// Lanza el relleno de `playlist_id` si no hay otro en marcha para esa playlist.
@@ -45,7 +57,9 @@ pub fn start(app: &AppHandle, playlist_id: i64) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        run(&app, playlist_id).await;
+        // En su propia tarea: aunque falle, la playlist no se queda marcada «en marcha».
+        let job = app.clone();
+        let _ = tauri::async_runtime::spawn(async move { run(&job, playlist_id).await }).await;
         let state = app.state::<AppState>();
         state.covers.running.lock().unwrap_or_else(|e| e.into_inner()).remove(&playlist_id);
     });
@@ -60,40 +74,44 @@ async fn run(app: &AppHandle, playlist_id: i64) {
     if total == 0 {
         return;
     }
+    let tell = |done, finished, found| {
+        let _ = app.emit("covers-progress", Progress { playlist_id, done, total, finished, found });
+    };
 
-    let mut done = 0;
-    for chunk in todo.chunks(PARALLEL) {
-        let mut set = JoinSet::new();
-        for &id in chunk {
+    let mut left = todo.into_iter();
+    let mut set = JoinSet::new();
+    let mut spawn = |set: &mut JoinSet<_>| {
+        if let Some(id) = left.next() {
             let app = app.clone();
-            set.spawn(async move {
-                let state = app.state::<AppState>();
-                (id, fill_one(&state, id).await)
-            });
+            set.spawn(async move { (id, crate::ytdlp::later(fill_one(&app.state::<AppState>(), id)).await) });
         }
-        let mut offline = false;
-        while let Some(r) = set.join_next().await {
-            done += 1;
-            match r {
-                Ok((_, Err(AppError::Offline(_) | AppError::Http(_)))) => offline = true,
-                Ok((id, Err(_))) => {
-                    state.covers.failed.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
-                }
-                _ => {}
-            }
-        }
-        if offline {
+    };
+    (0..PARALLEL).for_each(|_| spawn(&mut set));
+    let (mut done, mut told, mut found) = (0, Instant::now(), Vec::new());
+    // Siempre hay `PARALLEL` en marcha: una búsqueda lenta no para a las demás.
+    while let Some(r) = set.join_next().await {
+        done += 1;
+        match r {
             // Sin conexión no tiene sentido seguir con el resto.
-            done = total;
-            let _ = app.emit("covers-progress", Progress { playlist_id, done, total, finished: true });
-            return;
+            Ok((_, Err(AppError::Offline(_) | AppError::Http(_)))) => break,
+            Ok((id, Err(_))) => {
+                state.covers.failed.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+            }
+            Ok((id, Ok(cover_url))) => found.push(Found { id, cover_url }),
+            Err(_) => {}
         }
-        let _ = app.emit("covers-progress", Progress { playlist_id, done, total, finished: done >= total });
+        spawn(&mut set);
+        if told.elapsed() > TELL_EVERY && !set.is_empty() {
+            told = Instant::now();
+            tell(done, false, std::mem::take(&mut found));
+        }
     }
+    tell(done, true, found);
 }
 
-async fn fill_one(state: &AppState, track_id: i64) -> AppResult<()> {
+async fn fill_one(state: &AppState, track_id: i64) -> AppResult<String> {
     let m = media::ensure_match(state, track_id).await?;
     let url = m.cover_url.unwrap_or_else(|| format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", m.video_id));
-    db::set_track_cover_if_missing(&state.db, track_id, &url).await
+    db::set_track_cover_if_missing(&state.db, track_id, &url).await?;
+    Ok(url)
 }

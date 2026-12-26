@@ -1,6 +1,7 @@
 // Seguir donde se dejó: guarda la cola y la posición, y las repone (en pausa) al abrir la app.
 import { adhocRow, type TrackRow } from "./api";
 import type { Player, Session } from "./player";
+import { put } from "./store";
 
 const QUEUE_KEY = "muiska.session";
 const POS_KEY = "muiska.session.pos";
@@ -14,11 +15,8 @@ function save(player: Player) {
   const from = Math.max(0, Math.min(s.index - 50, s.queue.length - MAX_TRACKS));
   const queue = s.queue.slice(from, from + MAX_TRACKS);
   const base = s.base.map((i) => i - from).filter((i) => i >= 0 && i < queue.length);
-  try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify({ queue, base, index: s.index - from, context: s.context, upNext: s.upNext, fromUpNext: s.fromUpNext }));
-  } catch {
-    localStorage.removeItem(QUEUE_KEY); // sin espacio: mejor nada que una sesión a medias
-  }
+  const text = JSON.stringify({ queue, base, index: s.index - from, context: s.context, upNext: s.upNext, fromUpNext: s.fromUpNext });
+  if (!put(QUEUE_KEY, text)) put(QUEUE_KEY, null); // sin espacio: mejor nada que una sesión a medias
 }
 
 function load(): Session | null {
@@ -56,7 +54,7 @@ export function setupSession(player: Player) {
   let savedAt = 0;
   const savePos = () => {
     savedAt = Date.now();
-    localStorage.setItem(POS_KEY, String(Math.floor(player.position)));
+    put(POS_KEY, String(Math.floor(player.position)));
   };
   player.on("queueChange", later);
   player.on("trackChange", () => {

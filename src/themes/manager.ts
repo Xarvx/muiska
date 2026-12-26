@@ -10,8 +10,9 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { IS_ANDROID, native } from "../native-audio";
-import { cleanSettings, themeText, themesApi, type Manifest, type ThemeInfo } from "./api";
+import { cleanSettings, themeName, themesApi, type Manifest, type ThemeInfo } from "./api";
 import { t } from "../i18n";
+import { put } from "../store";
 import { ThemeHost, type HostDeps, type KeyMsg } from "./host";
 import { applySkin, setLiveTokens, skinSettings, trackState } from "./skin";
 
@@ -125,7 +126,7 @@ export function setupThemes(deps: ManagerDeps) {
     const info = themes.find((t) => t.id === id);
     if (!info?.manifest) return;
     const next = cleanSettings(info.manifest.settings, { ...settingsOf(info.manifest), [key]: value });
-    localStorage.setItem(settingsKey(id), JSON.stringify(next));
+    put(settingsKey(id), JSON.stringify(next));
     if (active?.id === id) {
       host?.setSettings(next);
       skinSettings(info.manifest, next);
@@ -305,6 +306,13 @@ export function setupThemes(deps: ManagerDeps) {
   bar.hidden = true;
   document.documentElement.append(bar);
   let confirmTimer = 0;
+  const hideBar = () => {
+    window.clearInterval(confirmTimer);
+    // El estilo en línea lleva display:flex!important: hay que reemplazarlo, `hidden` no basta.
+    bar.setAttribute("style", "display:none!important");
+    bar.hidden = true;
+    bar.replaceChildren();
+  };
 
   function askToKeep(prevId: string | null, name: string) {
     window.clearInterval(confirmTimer);
@@ -348,23 +356,17 @@ export function setupThemes(deps: ManagerDeps) {
     const text = document.createElement("span");
     const paint = () => (text.textContent = t("¿Mantener «{0}»? Se revierte en {1} s", { 0: name, 1: left }));
     paint();
-    const done = () => {
-      window.clearInterval(confirmTimer);
-      // El estilo en línea lleva display:flex!important: hay que reemplazarlo, `hidden` no basta.
-      bar.setAttribute("style", "display:none!important");
-      bar.hidden = true;
-      bar.replaceChildren();
-    };
     const keep = () => {
-      done();
-      localStorage.setItem(ACTIVE_KEY, active?.id ?? "");
+      hideBar();
+      put(ACTIVE_KEY, active?.id ?? "");
       if (active) remember(active.id);
       syncPill();
       changed();
     };
     const revert = () => {
-      done();
-      void activate(prevId, false);
+      hideBar();
+      // Si el anterior ya no existe (se borró entre medias), el de Muiska.
+      void activate(prevId, false).catch(() => activate(null, false));
     };
     bar.replaceChildren(text, btn("Volver", false, revert), btn("Mantener", true, keep));
     bar.hidden = false;
@@ -383,9 +385,9 @@ export function setupThemes(deps: ManagerDeps) {
       return [];
     }
   };
-  const remember = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify([...new Set([...keptIds(), id])].slice(-100)));
+  const remember = (id: string) => put(KEPT_KEY, JSON.stringify([...new Set([...keptIds(), id])].slice(-100)));
   /** Al borrar o reimportar un tema se vuelve a preguntar. */
-  const forget = (id: string) => localStorage.setItem(KEPT_KEY, JSON.stringify(keptIds().filter((x) => x !== id)));
+  const forget = (id: string) => put(KEPT_KEY, JSON.stringify(keptIds().filter((x) => x !== id)));
 
   /** Activa un tema (`null` = el de Muiska). Con `confirm`, pregunta si se mantiene. */
   async function activate(id: string | null, confirm = true) {
@@ -393,11 +395,10 @@ export function setupThemes(deps: ManagerDeps) {
     const info = id ? (themes.find((t) => t.id === id) ?? null) : null;
     if (id && !info?.manifest) throw new Error(info?.error ?? "Ese tema no existe");
     await apply(info);
-    if (confirm && id && id !== prev && !info!.bundled && !keptIds().includes(id)) askToKeep(prev, themeText(info!.manifest, info!.manifest!.name));
+    if (confirm && id && id !== prev && !info!.bundled && !keptIds().includes(id)) askToKeep(prev, themeName(info!.manifest!));
     else {
-      window.clearInterval(confirmTimer);
-      bar.hidden = true;
-      localStorage.setItem(ACTIVE_KEY, id ?? "");
+      hideBar();
+      put(ACTIVE_KEY, id ?? "");
       syncPill();
     }
   }
@@ -420,7 +421,7 @@ export function setupThemes(deps: ManagerDeps) {
       const id = localStorage.getItem(ACTIVE_KEY);
       const info = id ? themes.find((t) => t.id === id) : null;
       if (info?.manifest) await apply(info);
-      else if (id) localStorage.setItem(ACTIVE_KEY, "");
+      else if (id) put(ACTIVE_KEY, "");
     } catch (e) {
       console.warn("[temas]", e);
     }
@@ -492,7 +493,6 @@ export function setupThemes(deps: ManagerDeps) {
     },
     likesChanged: () => host?.likesChanged(),
     playlistsChanged: () => host?.playlistsChanged(),
-    volumeChanged: () => host?.volumeChanged(),
     hostDeps,
     onChange(f: Listener) {
       listeners.add(f);

@@ -8,7 +8,7 @@
 //! $APPDATA/studio.kxtudios.muiska/yt-dlp/
 //!     current          ← versión activa ("2025.12.08")
 //!     last-check       ← marca de tiempo de la última comprobación
-//!     2025.12.08/      ← yt-dlp.exe + _internal/ (Windows) o el binario único
+//!     2025.12.08/      ← yt-dlp(.exe) + _internal/
 //! ```
 //!
 //! Cada versión va en su carpeta: en Windows no se puede sobrescribir un .exe en uso, así
@@ -47,18 +47,19 @@ pub struct Outcome {
     pub updated: bool,
 }
 
-/// Recurso de la release para esta plataforma y si es un zip (variante "onedir").
-fn asset() -> Option<(&'static str, bool)> {
+/// Paquete de la release para esta plataforma. Siempre la variante carpeta («onedir»): la de un
+/// solo archivo se descomprime entera (~100 MB) cada vez que arranca, o sea, con cada canción.
+fn asset() -> Option<&'static str> {
     if cfg!(all(windows, target_arch = "x86_64")) {
-        Some(("yt-dlp_win.zip", true))
+        Some("yt-dlp_win.zip")
     } else if cfg!(all(windows, target_arch = "aarch64")) {
-        Some(("yt-dlp_win_arm64.zip", true))
+        Some("yt-dlp_win_arm64.zip")
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Some(("yt-dlp_linux", false))
+        Some("yt-dlp_linux.zip")
     } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        Some(("yt-dlp_linux_aarch64", false))
+        Some("yt-dlp_linux_aarch64.zip")
     } else if cfg!(target_os = "macos") {
-        Some(("yt-dlp_macos", false))
+        Some("yt-dlp_macos.zip")
     } else {
         None
     }
@@ -79,9 +80,16 @@ pub fn managed_binary(root: &Path) -> Option<PathBuf> {
     bin.is_file().then_some(bin)
 }
 
+/// Limpieza al arrancar, en segundo plano: borrar una versión entera (cientos de archivos) puede
+/// tardar segundos en un disco lento.
+pub async fn tidy(ytdlp: &YtDlp) {
+    let Some(root) = ytdlp.managed_root.clone() else { return };
+    let _guard = ytdlp.updating.lock().await; // no a la vez que se instala otra
+    let _ = tokio::task::spawn_blocking(move || cleanup(&root)).await;
+}
+
 /// Borra versiones gestionadas que ya no son la activa (y descargas a medias).
-/// Llamar al arrancar, antes de que nada ejecute yt-dlp.
-pub fn cleanup(root: &Path) {
+fn cleanup(root: &Path) {
     let current = std::fs::read_to_string(root.join("current")).unwrap_or_default();
     let current = current.trim();
     let Ok(entries) = std::fs::read_dir(root) else { return };
@@ -112,7 +120,7 @@ pub async fn status(ytdlp: &YtDlp) -> Status {
 /// Comprueba la última versión publicada y, si es más nueva, la instala y la activa.
 /// Sin `force`, no hace nada si ya se comprobó en las últimas 24 h.
 pub async fn update(http: &reqwest::Client, ytdlp: &YtDlp, force: bool) -> AppResult<Option<Outcome>> {
-    let (Some((asset, is_zip)), Some(root)) = (asset(), ytdlp.managed_root.clone()) else {
+    let (Some(asset), Some(root)) = (asset(), ytdlp.managed_root.clone()) else {
         return Err(AppError::Unsupported("La actualización de yt-dlp no está disponible en esta plataforma.".into()));
     };
     let _guard = ytdlp.updating.lock().await;
@@ -151,20 +159,10 @@ pub async fn update(http: &reqwest::Client, ytdlp: &YtDlp, force: bool) -> AppRe
     let dest = root.join(&latest);
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
-    if is_zip {
-        let zip = tmp.join(asset);
-        std::fs::write(&zip, &bytes)?;
-        extract_zip(&zip, &tmp).await?;
-        std::fs::remove_file(&zip)?;
-    } else {
-        let bin = tmp.join(EXE);
-        std::fs::write(&bin, &bytes)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))?;
-        }
-    }
+    let into = tmp.clone();
+    tokio::task::spawn_blocking(move || unpack(&bytes, &into))
+        .await
+        .map_err(|e| AppError::Other(format!("error interno: {e}")))??;
     // Que arranque y diga la versión esperada antes de activarla.
     let got = version_of(&tmp.join(EXE)).await?;
     if got != latest {
@@ -172,10 +170,11 @@ pub async fn update(http: &reqwest::Client, ytdlp: &YtDlp, force: bool) -> AppRe
         return Err(AppError::YouTube(format!("yt-dlp descargado dice ser {got}, se esperaba {latest}")));
     }
     let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&tmp, &dest)?;
+    // Un antivirus puede tener abierto lo recién descomprimido.
+    crate::db::insist(|| std::fs::rename(&tmp, &dest)).await?;
     let pointer = root.join("current.tmp");
     std::fs::write(&pointer, &latest)?;
-    std::fs::rename(&pointer, root.join("current"))?;
+    crate::db::insist(|| std::fs::rename(&pointer, root.join("current"))).await?;
     ytdlp.set_binary(dest.join(EXE));
     mark()?;
     crate::applog!("[yt-dlp] actualizado {} → {latest}", previous.as_deref().unwrap_or("?"));
@@ -216,29 +215,63 @@ async fn get(http: &reqwest::Client, url: &str) -> AppResult<Vec<u8>> {
         .to_vec())
 }
 
-/// bsdtar (incluido en Windows 10+) sabe leer zip.
-async fn extract_zip(zip: &Path, into: &Path) -> AppResult<()> {
-    let tar = if cfg!(windows) {
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join("tar.exe")
-    } else {
-        PathBuf::from("tar")
-    };
-    let mut cmd = tokio::process::Command::new(tar);
-    cmd.arg("-xf").arg(zip).arg("-C").arg(into).stdin(std::process::Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    {
-        cmd.creation_flags(0x0800_0000);
+/// Descomprime el paquete en `into` y deja el programa con el nombre que busca la app.
+#[cfg(desktop)]
+fn unpack(package: &[u8], into: &Path) -> AppResult<()> {
+    let bad = |e: zip::result::ZipError| AppError::Other(format!("no se pudo descomprimir yt-dlp: {e}"));
+    zip::ZipArchive::new(std::io::Cursor::new(package)).map_err(bad)?.extract(into).map_err(bad)?;
+    let exe = into.join(EXE);
+    if !exe.exists() {
+        // Fuera de Windows se llama como el paquete: `yt-dlp_linux`, `yt-dlp_macos`…
+        let program = |p: &PathBuf| p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("yt-dlp"));
+        if let Some(p) = std::fs::read_dir(into)?.flatten().map(|e| e.path()).find(program) {
+            std::fs::rename(p, &exe)?;
+        }
     }
-    let out = cmd.output().await?;
-    if !out.status.success() {
-        return Err(AppError::Other(format!("no se pudo descomprimir yt-dlp: {}", String::from_utf8_lossy(&out.stderr).trim())));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))?;
     }
     Ok(())
+}
+
+/// En móvil no hay yt-dlp ([`asset`] no devuelve nada).
+#[cfg(mobile)]
+fn unpack(_: &[u8], _: &Path) -> AppResult<()> {
+    Err(AppError::Unsupported("yt-dlp no está disponible en móvil.".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpacks_the_folder_variant() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("muiska-ytdlp-zip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Como el de Linux: el programa no se llama igual que el que busca la app.
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("_internal/lib/base.txt", opts).unwrap();
+        z.write_all(&b"biblioteca ".repeat(500)).unwrap();
+        z.start_file("yt-dlp_linux", opts).unwrap();
+        z.write_all(b"programa").unwrap();
+        let package = z.finish().unwrap().into_inner();
+
+        unpack(&package, &dir).unwrap();
+        assert_eq!(std::fs::read(dir.join(EXE)).unwrap(), b"programa");
+        assert_eq!(std::fs::read(dir.join("_internal").join("lib").join("base.txt")).unwrap().len(), 5500);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join(EXE)).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        assert!(unpack(b"esto no es un zip", &dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn managed_pointer_and_cleanup() {

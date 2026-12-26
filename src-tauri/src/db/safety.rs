@@ -16,6 +16,8 @@ use crate::error::{AppError, AppResult};
 
 const KEEP: usize = 3;
 const PRE_MIGRATION: &str = "antes-de-migrar.db";
+/// Hasta este tamaño se comprueba en cada arranque (~50 ms); una mayor, una vez al día.
+const CHECK_ALWAYS: u64 = 8 * 1024 * 1024;
 
 /// Qué pasó al abrir la biblioteca (para avisar en la interfaz).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +65,7 @@ pub async fn open_safe(dir: &Path) -> AppResult<(SqlitePool, Opened)> {
 
 /// Repite la operación hasta ~2 s: Windows puede tardar en soltar un archivo recién cerrado
 /// (o tenerlo un antivirus) y mientras tanto responde «en uso por otro proceso».
-async fn insist<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+pub(crate) async fn insist<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut left = 20;
     loop {
         match f() {
@@ -81,7 +83,10 @@ async fn try_open(path: &Path, backups: &Path) -> AppResult<SqlitePool> {
     let pool = super::connect_file(path).await?;
     let ready = async {
         if existed {
-            check(&pool).await?;
+            let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= CHECK_ALWAYS);
+            if small || !todays(backups).exists() {
+                check(&pool).await?;
+            }
             if super::pending_migrations(&pool).await? {
                 // Una actualización va a cambiar el esquema: copia por si algo sale mal.
                 if let Err(e) = copy_to(&pool, &backups.join(PRE_MIGRATION)).await {
@@ -141,10 +146,14 @@ async fn copy_to(pool: &SqlitePool, dest: &Path) -> AppResult<()> {
     Ok(())
 }
 
+fn todays(backups: &Path) -> PathBuf {
+    backups.join(format!("muiska-{}.db", crate::backup_io::today()))
+}
+
 /// Copia diaria. No hace nada si ya existe la de hoy; una base dañada no pisa copias buenas.
 pub async fn daily(pool: &SqlitePool, dir: &Path) -> AppResult<()> {
     let backups = dir.join("backups");
-    let today = backups.join(format!("muiska-{}.db", crate::backup_io::today()));
+    let today = todays(&backups);
     if today.exists() {
         return Ok(());
     }

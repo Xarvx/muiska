@@ -8,9 +8,10 @@ edition = "2024"
 rust-version = "1.92"
 
 [lib]
-# `muiska_lib` evita colisión con el binario en Windows; staticlib/cdylib son necesarios para Android/iOS.
+# `muiska_lib` evita colisión con el binario en Windows. `cdylib` es la biblioteca que carga Android.
+# Sin `staticlib` (solo la usaría iOS): más de 1 GB de disco y minutos en cada compilación.
 name = "muiska_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -55,6 +56,8 @@ rquickjs-sys = { version = "0.9", features = ["bindgen"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 tauri-plugin-single-instance = "2.5.5"
+# yt-dlp se publica en .zip (la variante carpeta, que arranca antes que la de un solo archivo).
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 # Ocultar el WebView2 al minimizar (deja de pintar y de animar; el audio sigue).
 [target.'cfg(windows)'.dependencies]

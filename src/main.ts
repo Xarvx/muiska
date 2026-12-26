@@ -18,12 +18,14 @@ import {
   type Play,
   type PlaylistSummary,
   type SearchResults,
+  type Slot,
   type TrackRow,
   type YtAlbum,
   type YtArtist,
   type YtPlaylist,
 } from "./api";
 import { onTheme, previewAccent, setCover, themeState } from "./theme";
+import { put } from "./store";
 import { IS_ANDROID, native } from "./native-audio";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -32,7 +34,8 @@ import { setupFullscreen } from "./fullscreen";
 import { setupRemote } from "./remote";
 import { setupDevices } from "./devices";
 import { setupThemes, type ThemeManager } from "./themes/manager";
-import { ask, setupThemeUi } from "./themes/ui";
+import { ask, closeAsk, setupThemeUi } from "./themes/ui";
+import { fillRows, rowsTo, sizeRows } from "./rows";
 import { clearDrop, markDrop, setupSelection, setupTouchReorder, useHandle } from "./selection";
 import { setupSession } from "./session";
 import { ICONS, setupPullDown, setupSwipe, swallowClick, type SwipeAction } from "./gestures";
@@ -155,11 +158,14 @@ let detailPlaylist: PlaylistSummary | null = null;
 let statsBase = "";
 const isLocal = (p: PlaylistSummary | null) => p?.source === "local";
 const isLikedPl = (p: PlaylistSummary | null) => p?.sourceId === "liked";
+/** Los mixes los nombra Muiska: «Mix de» se traduce y lo que sigue, que es contenido, no. */
+const mixName = (name: string) => (name.startsWith("Mix de ") ? t("Mix de {0}", { 0: name.slice(7) }) : name);
 /** Nombre mostrado: «Me gusta» lleva un corazón. */
 const plName = (p: PlaylistSummary) => (isLikedPl(p) ? "♥ " + t("Me gusta") : p.name);
 const failedTracks = new Set<number>();
 /** «1 PISTA» / «12 PISTAS» (el diccionario traduce ambas formas). */
 const nTracks = (n: number) => `${n} ${n === 1 ? "PISTA" : "PISTAS"}`;
+const imported = (n: number) => (n === 1 ? "1 pista importada" : `${n} pistas importadas`);
 
 // ---------- Utilidades ----------
 const mmss = (sec: number) => {
@@ -201,6 +207,20 @@ function toast(text: string, tone: "ok" | "error" = "error", action?: { label: s
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (els.toast.hidden = true), action ? 6500 : 4200);
 }
+const fail = (err: unknown) => toast(errMessage(err));
+
+/** Dice `text` solo si la espera se nota; lo que devuelve lo quita al terminar. */
+function waiting(text: string): () => void {
+  let shownAs = 0;
+  const timer = window.setTimeout(() => {
+    toast(text, "ok");
+    shownAs = toastTimer;
+  }, 400);
+  return () => {
+    clearTimeout(timer);
+    if (shownAs && shownAs === toastTimer) els.toast.hidden = true;
+  };
+}
 
 // ---------- Navegación ----------
 type ViewName = "home" | "search" | "library" | "profile" | "settings" | "detail";
@@ -231,6 +251,7 @@ function showView(next: ViewName, back = false) {
   }
   rememberScroll();
   if (next === "detail" && view !== "detail") backTo = view;
+  if (next !== "detail") openSeq++; // irse a otra sección cancela lo que se estaba abriendo
   view = next;
   document.documentElement.dataset.section = next;
   document.querySelectorAll<HTMLElement>(".view").forEach((v) => (v.hidden = v.dataset.view !== next));
@@ -296,8 +317,8 @@ function renderPlaylists() {
   els.list.replaceChildren(
     ...playlists.map((p) => {
       const li = el("li", "pl");
+      li.dataset.key = `pl:${p.id}`;
       li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", String(detailKey === `pl:${p.id}`));
       li.title = plName(p);
       li.tabIndex = 0;
 
@@ -324,6 +345,7 @@ function renderPlaylists() {
       return li;
     }),
   );
+  markOpenPlaylist();
 
   const mk = (p: PlaylistSummary) =>
     card({
@@ -341,6 +363,10 @@ function renderPlaylists() {
   els.homeRecent.hidden = playlists.length === 0;
   renderQuick();
   renderHistory();
+}
+/** En el panel izquierdo, la playlist que se está viendo. */
+function markOpenPlaylist() {
+  els.list.querySelectorAll<HTMLElement>(".pl").forEach((li) => li.setAttribute("aria-selected", String(li.dataset.key === detailKey)));
 }
 
 // ---------- Inicio: accesos rápidos e historial ----------
@@ -390,7 +416,7 @@ function rememberContext(ctx: { key: string; name: string; coverUrl: string | nu
   if (!ctx || !reopenable(ctx.key)) return;
   const list = loadRecent().filter((r) => r.key !== ctx.key);
   list.unshift({ key: ctx.key, name: ctx.name, coverUrl: ctx.coverUrl });
-  localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+  put(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   renderHistory();
 }
 
@@ -562,7 +588,9 @@ function markPicks() {
 // Al llegar a la última pista de la cola se añade una radio de esa canción, a tiempo para
 // que la precarga (y el reproductor nativo de Android) ya tenga la siguiente.
 let radioSeed = "";
+let radioTimer = 0;
 async function extendWithRadio() {
+  clearTimeout(radioTimer);
   if (!settings.autoplay || player.repeat !== "off") return;
   const q = player.queueList;
   const cur = player.current;
@@ -574,9 +602,12 @@ async function extendWithRadio() {
     if (player.current?.videoId !== cur.videoId) return;
     player.appendTracks(more.map((t, i) => toTrackRow(t, q.length + i)));
   } catch {
-    radioSeed = ""; // sin red: se reintenta con la próxima pista
+    radioSeed = "";
+    // Es la última de la cola: no habrá otra ocasión, así que se insiste mientras suena.
+    if (player.isPlaying) radioTimer = window.setTimeout(() => void extendWithRadio(), 15_000);
   }
 }
+player.on("playStateChange", ({ isPlaying }) => isPlaying && void extendWithRadio());
 
 // ---------- Perfil ----------
 const PROFILE_NAME = "muiska.profile.name";
@@ -584,7 +615,7 @@ const PROFILE_AVATAR = "muiska.profile.avatar";
 const MONTH = 30 * 86400;
 
 function profileName() {
-  return (localStorage.getItem(PROFILE_NAME) ?? "").trim() || "Tú";
+  return (localStorage.getItem(PROFILE_NAME) ?? "").trim() || t("Tú");
 }
 
 function renderIdentity() {
@@ -669,8 +700,11 @@ function timeAgo(sec: number) {
 let profileGen = 0;
 /** Página del artista en YouTube Music si hay uno con ese nombre exacto; si no, se busca. */
 async function openArtistByName(name: string) {
-  if (!artistInfo[name]) toast(`Buscando a ${name}…`, "ok");
+  const my = ++openSeq;
+  const found = waiting(`Buscando a ${name}…`);
   const id = (await lookupArtist(name).catch(() => null))?.id;
+  found();
+  if (my !== openSeq) return;
   if (id) await openCollection("artist", id);
   else searchFor(name);
 }
@@ -716,7 +750,7 @@ async function lookupArtist(name: string): Promise<ArtistInfo> {
   const info = { id: a?.id ?? null, img: a?.avatarUrl ?? null, at: Date.now() };
   artistInfo[name] = info;
   const keep = Object.entries(artistInfo).sort((x, y) => y[1].at - x[1].at).slice(0, 200);
-  localStorage.setItem(ARTISTS_KEY, JSON.stringify(Object.fromEntries(keep)));
+  put(ARTISTS_KEY, JSON.stringify(Object.fromEntries(keep)));
   return info;
 }
 async function fillArtistPhotos(names: string[], gen: number) {
@@ -737,7 +771,7 @@ async function renderProfile() {
   renderIdentity();
   const gen = ++profileGen;
   const tracks = playlists.reduce((n, p) => n + p.trackCount, 0);
-  const base = `${playlists.length} PLAYLISTS · ${nTracks(tracks)}`;
+  const base = `${playlists.length} ${playlists.length === 1 ? "PLAYLIST" : "PLAYLISTS"} · ${nTracks(tracks)}`;
   $("profile-line").textContent = base;
 
   const pls = $("profile-playlists");
@@ -806,7 +840,7 @@ function rememberSearch(q = els.searchInput.value) {
   q = q.trim();
   if (q.length < 2) return;
   const list = [q, ...loadSearches().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 12);
-  localStorage.setItem(SEARCHES_KEY, JSON.stringify(list));
+  put(SEARCHES_KEY, JSON.stringify(list));
   renderRecentSearches();
 }
 function chip(label: string, onClick: () => void, cls = "chip"): HTMLButtonElement {
@@ -835,6 +869,7 @@ onLang((l) => {
   // Los nombres que se pintan desde código («♥ Me gusta») no los traduce el DOM: se repintan.
   renderPlaylists();
   renderQuick();
+  renderIdentity();
 });
 async function renderGenres() {
   if (genresLoaded) return;
@@ -868,7 +903,9 @@ async function renderGenres() {
   }
 }
 
+let genreSeq = 0;
 async function openGenre(g: Genre) {
+  const my = ++genreSeq;
   const box = $("explore-genre");
   rememberScroll();
   $("explore-genres").hidden = true;
@@ -886,7 +923,7 @@ async function openGenre(g: Genre) {
   document.getElementById("stage")?.scrollTo({ top: 0 });
   try {
     const page = await api.genre(g.id);
-    if (box.hidden) return;
+    if (my !== genreSeq) return;
     box.replaceChildren(
       head,
       ...page.sections.map((sec) => {
@@ -898,10 +935,11 @@ async function openGenre(g: Genre) {
       }),
     );
   } catch (err) {
-    box.replaceChildren(head, el("p", "meta search__status", errMessage(err)));
+    if (my === genreSeq) box.replaceChildren(head, el("p", "meta search__status", errMessage(err)));
   }
 }
 function closeGenre() {
+  genreSeq++;
   $("explore-genre").hidden = true;
   $("explore-genres").hidden = false;
   renderRecentSearches();
@@ -950,7 +988,7 @@ function searchFor(q: string, remember = false) {
 $("profile-name").addEventListener("click", () => {
   const btn = $("profile-name");
   const input = el("input", "profile__name-input");
-  input.value = profileName() === "Tú" && !localStorage.getItem(PROFILE_NAME) ? "" : profileName();
+  input.value = (localStorage.getItem(PROFILE_NAME) ?? "").trim();
   input.placeholder = "Tu nombre";
   input.maxLength = 40;
   btn.hidden = true;
@@ -961,9 +999,7 @@ $("profile-name").addEventListener("click", () => {
     if (done) return;
     done = true;
     if (save) {
-      const v = input.value.trim();
-      if (v) localStorage.setItem(PROFILE_NAME, v);
-      else localStorage.removeItem(PROFILE_NAME);
+      put(PROFILE_NAME, input.value.trim() || null);
     }
     input.remove();
     btn.hidden = false;
@@ -1068,7 +1104,7 @@ void import("@tauri-apps/api/app")
 const HINT_KEY = "muiska.hint.import";
 $("library-hint").hidden = localStorage.getItem(HINT_KEY) === "1";
 $("library-hint-close").addEventListener("click", () => {
-  localStorage.setItem(HINT_KEY, "1");
+  put(HINT_KEY, "1");
   $("library-hint").hidden = true;
 });
 $("library-hint-go").addEventListener("click", () => {
@@ -1168,8 +1204,7 @@ function card(o: CardOpts): HTMLElement {
   img.decoding = "async";
   if (o.cover) img.src = coverSrc(o.cover);
   else if (o.liked) img.classList.add("cover--liked");
-  // Los mixes los nombra Muiska («Mix de …»): ese nombre sí se traduce; el resto es contenido.
-  open.append(img, el("div", "card__title", o.title.startsWith("Mix de ") ? t(o.title) : o.title));
+  open.append(img, el("div", "card__title", mixName(o.title)));
   if (o.sub) open.append(el("div", "card__sub meta", o.sub));
   open.addEventListener("click", o.onOpen);
   wrap.append(open);
@@ -1182,10 +1217,15 @@ function card(o: CardOpts): HTMLElement {
   return wrap;
 }
 
+/** Lo último que se pidió abrir: una respuesta que llega tarde no tapa lo que se eligió después. */
+let openSeq = 0;
+
 async function selectPlaylist(id: number, top?: number) {
   const p = playlists.find((x) => x.id === id);
   if (!p) return;
-  const rows = await api.playlistTracks(id);
+  const my = ++openSeq;
+  const rows = await api.playlistTracks(id).catch(fail);
+  if (!rows || my !== openSeq) return;
   openDetail({
     key: `pl:${p.id}`,
     kicker: p.owner ? `PLAYLIST · ${p.owner}` : "PLAYLIST",
@@ -1269,9 +1309,10 @@ function openDetail(d: DetailData, top?: number) {
   els.albumsBlock.hidden = d.albums.length === 0;
   els.albums.replaceChildren(...d.albums.map(albumCard));
   els.dComplete.hidden = !detailPlaylist?.maybeTruncated;
-  renderTracks();
-  renderPlaylists();
+  renderTracks(top ?? 0);
+  markOpenPlaylist();
   showView("detail");
+  sizeRows(els.tracks);
   if (top) stage.scrollTo({ top });
 }
 
@@ -1279,16 +1320,17 @@ const KIND_LABEL: Record<CollectionKind, string> = { album: "ÁLBUM", playlist: 
 
 async function openCollection(kind: CollectionKind, id: string) {
   if (view === "search" && els.searchInput.value.trim()) rememberSearch();
-  els.searchStatus.textContent = "Abriendo…";
+  const my = ++openSeq;
+  const opened = waiting("Abriendo…");
   try {
     const c: Collection = await api.openCollection(kind, id);
-    els.searchStatus.textContent = "";
+    if (my !== openSeq) return;
     const rows = c.tracks.map(toTrackRow);
     rows.forEach((r, i) => (r.position = i));
     openDetail({
       key: `${kind}:${c.id}`,
       kicker: [KIND_LABEL[kind], c.subtitle?.toUpperCase()].filter(Boolean).join(" · "),
-      title: c.name,
+      title: mixName(c.name),
       cover: c.coverUrl,
       stats: `${nTracks(c.tracks.length)}`,
       tracks: rows,
@@ -1297,8 +1339,9 @@ async function openCollection(kind: CollectionKind, id: string) {
       artists: kind === "album" ? c.subtitle?.split(" · ").filter((s) => !/^\d{4}$/.test(s))[0] : undefined,
     });
   } catch (err) {
-    els.searchStatus.textContent = "";
-    toast(errMessage(err));
+    if (my === openSeq) fail(err);
+  } finally {
+    opened();
   }
 }
 
@@ -1331,14 +1374,22 @@ const compact = (n: number) =>
 // ---------- Me gusta ----------
 let liked: PlaylistSummary | null = null;
 let likedRows: TrackRow[] = [];
+/** Se pregunta por cada canción de la cola y de los menús: por id o por vídeo, sin recorrer la lista. */
+const likedIds = new Set<number>();
+const likedVideos = new Set<string>();
+const slotOf = (t: TrackRow): Slot => ({ position: t.position, trackId: t.id });
 
-const likedIndex = (t: TrackRow) =>
-  likedRows.findIndex((r) => r.id === t.id || (!!t.videoId && r.videoId === t.videoId));
-const isLiked = (t: TrackRow | null) => !!t && likedIndex(t) >= 0;
+const isLiked = (t: TrackRow | null) => !!t && (likedIds.has(t.id) || (!!t.videoId && likedVideos.has(t.videoId)));
 
 async function loadLiked() {
   liked = await api.ensureLiked();
   likedRows = await api.playlistTracks(liked.id);
+  likedIds.clear();
+  likedVideos.clear();
+  for (const r of likedRows) {
+    likedIds.add(r.id);
+    if (r.videoId) likedVideos.add(r.videoId);
+  }
   syncHeart();
   themeMgr?.likesChanged();
 }
@@ -1353,14 +1404,22 @@ function syncHeart() {
   np.setAttribute("aria-label", on ? "Quitar de «Me gusta»" : "Me gusta");
 }
 
-async function toggleLike(t: TrackRow | null) {
-  if (!t) return;
+/** Uno detrás de otro: dos toques seguidos la ponen y la quitan, no la añaden dos veces. */
+let liking: Promise<void> = Promise.resolve();
+const toggleLike = (t: TrackRow | null) => (liking = liking.then(() => (t ? switchLike(t) : undefined)));
+
+async function switchLike(t: TrackRow) {
   try {
     if (!liked) await loadLiked();
-    const i = likedIndex(t);
-    if (i >= 0) {
-      await api.removePlaylistTrack(liked!.id, i);
-    } else {
+    const row = likedRows.find((r) => r.id === t.id || (!!t.videoId && r.videoId === t.videoId));
+    // El corazón responde al momento; al releer la lista queda lo que diga la biblioteca.
+    if (row) {
+      likedIds.delete(row.id);
+      if (row.videoId) likedVideos.delete(row.videoId);
+    } else likedIds.add(t.id);
+    syncHeart();
+    if (row) await api.removePlaylistTracks(liked!.id, [slotOf(row)]);
+    else {
       const { yt, lib } = rowsToNew([t]);
       if (yt.length) await api.addYtTracks(liked!.id, yt);
       if (lib.length) await api.addLibraryTracks(liked!.id, lib);
@@ -1368,9 +1427,10 @@ async function toggleLike(t: TrackRow | null) {
     await loadLiked();
     await refresh();
     if (detailPlaylist?.id === liked!.id) await reloadDetail();
-    toast(i >= 0 ? "Quitada de «Me gusta»" : "Añadida a «Me gusta»", "ok");
+    toast(row ? "Quitada de «Me gusta»" : "Añadida a «Me gusta»", "ok");
   } catch (err) {
-    toast(errMessage(err));
+    fail(err);
+    await loadLiked().catch(() => {});
   }
 }
 els.like.addEventListener("click", () => {
@@ -1407,8 +1467,8 @@ async function addRowsTo(playlistId: number, rows: TrackRow[]) {
   if (yt.length) await api.addYtTracks(playlistId, yt);
   if (lib.length) await api.addLibraryTracks(playlistId, lib);
   await refresh();
-  const name = playlists.find((p) => p.id === playlistId)?.name ?? "la playlist";
-  toast(`${rows.length === 1 ? "Añadida" : `${rows.length} añadidas`} a ${name}`, "ok");
+  const name = playlists.find((p) => p.id === playlistId)?.name ?? "";
+  toast(`${rows.length === 1 ? "Añadida" : `${rows.length} añadidas`} a «${name}»`, "ok");
   if (detailPlaylist?.id === playlistId) await reloadDetail();
 }
 
@@ -1422,7 +1482,6 @@ const showMenuOf = (n: HTMLElement, at: MenuAnchor) => {
 
 /** Submenú «Añadir a…» con las playlists propias y un campo para crear una nueva. */
 function addItems(rows: TrackRow[], saveAs?: string): MenuItem[] {
-  const fail = (err: unknown) => toast(errMessage(err));
   const items: MenuItem[] = [{ title: true, label: rows.length === 1 ? "Añadir a" : `Añadir ${rows.length} pistas a` }];
   // Álbum, playlist de YouTube o mix abiertos: un clic para tenerlos en la biblioteca.
   const name = saveAs?.trim();
@@ -1475,9 +1534,9 @@ function trackMenu(t: TrackRow, at: MenuAnchor, o: { play: () => void; removeInd
   if (t.id > 0 || t.videoId) {
     items.push(
       isDownloading(t)
-        ? { label: "Cancelar descarga", run: () => void cancelDownloads([t]).then(() => toast("Descarga cancelada")) }
+        ? { label: "Cancelar descarga", run: () => void cancelDownloads([t]).then(() => toast("Descarga cancelada", "ok"), fail) }
         : isDownloaded(t)
-          ? { label: "Borrar descarga", run: () => void removeDownloads([t]).then(() => toast("Descarga borrada")) }
+          ? { label: "Borrar descarga", run: () => void removeDownloads([t]).then(() => toast("Descarga borrada", "ok"), fail) }
           : { label: "Descargar", run: () => void startDownload([t]) },
     );
   }
@@ -1511,6 +1570,7 @@ async function pickVersion(t: TrackRow, at: MenuAnchor) {
   openMenu([{ title: true, label: "Buscando versiones…" }], at);
   try {
     const alts = await api.matchAlternatives(t.id);
+    if (!menuIsOpen()) return; // se cerró mientras se buscaba
     if (!alts.length) return openMenu([{ title: true, label: "Sin resultados" }], at);
     const items: MenuItem[] = [{ title: true, label: `Versión de «${t.title}»` }];
     for (const a of alts.slice(0, 10)) {
@@ -1526,7 +1586,7 @@ async function pickVersion(t: TrackRow, at: MenuAnchor) {
               if (a.coverUrl && !t.coverUrl) t.coverUrl = a.coverUrl;
               toast("Versión elegida; suena la próxima vez que la reproduzcas", "ok");
             })
-            .catch((err) => toast(errMessage(err))),
+            .catch(fail),
       });
     }
     openMenu(items, at);
@@ -1561,12 +1621,13 @@ async function deletePlaylistNow(pl: PlaylistSummary) {
   try {
     await api.deletePlaylist(pl.id);
     if (player.queueContext?.key === `pl:${pl.id}`) player.replaceQueue([]);
-    if (detailPlaylist?.id === pl.id) {
+    const wasOpen = detailPlaylist?.id === pl.id;
+    if (wasOpen) {
       detailKey = null;
       detailPlaylist = null;
     }
     await refresh();
-    if (view === "detail") showView("library");
+    if (wasOpen && view === "detail") showView("library");
     toast(`«${pl.name}» eliminada`, "ok");
   } catch (err) {
     toast(errMessage(err));
@@ -1583,7 +1644,7 @@ function playlistMenu(p: PlaylistSummary, at: MenuAnchor): MenuItem[] {
   if (isLocal(p) && !isLikedPl(p)) {
     items.push({
       label: "Renombrar",
-      run: () => void selectPlaylist(p.id).then(() => els.dRename.click()),
+      run: () => void selectPlaylist(p.id).then(() => detailPlaylist?.id === p.id && els.dRename.click()),
     });
   }
   items.push(...coverItems(p));
@@ -1682,7 +1743,7 @@ const DOWNLOADS_KEY = "downloads";
 async function startDownload(tracks: readonly TrackRow[]) {
   try {
     const n = await download(tracks);
-    toast(n ? (n === 1 ? "Descargando 1 canción…" : `Descargando ${n} canciones…`) : "Ya está descargado");
+    toast(n ? (n === 1 ? "Descargando 1 canción…" : `Descargando ${n} canciones…`) : "Ya está descargado", "ok");
   } catch (err) {
     toast(errMessage(err));
   }
@@ -1701,7 +1762,7 @@ els.dDownload.addEventListener("click", () => {
   if (detailTracks.some(isDownloading)) {
     const at = els.dDownload.getBoundingClientRect();
     openMenu(
-      [{ label: "Cancelar las descargas en curso", danger: true, run: () => void cancelDownloads(detailTracks).then((n) => toast(n === 1 ? "1 descarga cancelada" : `${n} descargas canceladas`)) }],
+      [{ label: "Cancelar las descargas en curso", danger: true, run: () => void cancelDownloads(detailTracks).then((n) => toast(n === 1 ? "1 descarga cancelada" : `${n} descargas canceladas`, "ok"), fail) }],
       { x: at.left, y: at.bottom + 4 },
     );
     return;
@@ -1709,7 +1770,7 @@ els.dDownload.addEventListener("click", () => {
   if (detailTracks.every(isDownloaded)) {
     const at = els.dDownload.getBoundingClientRect();
     openMenu(
-      [{ label: "Borrar descargas de esta lista", danger: true, run: () => void removeDownloads(detailTracks).then((n) => toast(`${n} descargas borradas`)) }],
+      [{ label: "Borrar descargas de esta lista", danger: true, run: () => void removeDownloads(detailTracks).then(tellRemoved, fail) }],
       { x: at.left, y: at.bottom + 4 },
     );
     return;
@@ -1717,16 +1778,26 @@ els.dDownload.addEventListener("click", () => {
   void startDownload(detailTracks);
 });
 
+const tellRemoved = (n: number) => toast(n === 1 ? "1 descarga borrada" : `${n} descargas borradas`, "ok");
+
 function fmtBytes(n: number) {
   if (n < 1024 * 1024) return `${Math.max(0, Math.round(n / 1024))} KB`;
   if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
+/** Id fijo de cada vídeo suelto: la lista cambia con cada descarga y la que suena sigue marcada. */
+const looseIds = new Map<string, number>();
+function looseId(videoId: string): number {
+  let id = looseIds.get(videoId);
+  if (!id) looseIds.set(videoId, (id = -(looseIds.size + 1) * 1_000_003));
+  return id;
+}
+
 function openDownloads(refresh = false, top?: number) {
   // Con pista de la biblioteca: se reproduce como esa pista; si no, como video suelto (id < 0).
   const rows: TrackRow[] = downloadList().map((d, i) => ({
-    id: d.trackId ?? -(i + 1) * 1_000_003,
+    id: d.trackId ?? looseId(d.videoId),
     position: i,
     spotifyUri: "",
     title: d.title ?? d.videoId,
@@ -1740,17 +1811,21 @@ function openDownloads(refresh = false, top?: number) {
   }));
   const stats = `${nTracks(rows.length)} · ${fmtBytes(downloadsSize())}`;
   if (refresh) {
-    // Ya abierta: se actualiza en su sitio, sin saltar arriba.
-    detailTracks = rows;
+    // Ya abierta: se actualiza en su sitio, sin saltar arriba ni perder lo seleccionado.
+    if (selection.active) return;
     statsBase = stats;
     els.stats.textContent = stats;
+    const same = rows.length === detailTracks.length && rows.every((r, i) => r.videoId === detailTracks[i].videoId && r.id === detailTracks[i].id);
+    if (same) return;
+    detailTracks = rows;
     renderTracks();
+    markCurrent();
     return;
   }
   openDetail({
     key: DOWNLOADS_KEY,
     kicker: "SIN CONEXIÓN",
-    title: "Descargas",
+    title: t("Descargas"),
     cover: rows[0]?.coverUrl ?? null,
     stats,
     tracks: rows,
@@ -1765,10 +1840,11 @@ function renderDownloadSettings() {
   $<HTMLButtonElement>("dl-open").disabled = n === 0;
 }
 
+const syncDownloads = () => void (detailKey === DOWNLOADS_KEY && view === "detail" && openDownloads(true));
 onDownloads(() => {
   renderDownloadSettings();
   syncDownloadButton();
-  if (detailKey === DOWNLOADS_KEY && view === "detail") openDownloads(true);
+  syncDownloads();
 });
 $("dl-open").addEventListener("click", () => openDownloads());
 {
@@ -1785,8 +1861,7 @@ $("dl-open").addEventListener("click", () => openDownloads());
     }
     clear.dataset.armed = "";
     clear.textContent = "Borrar todas";
-    const n = await removeAllDownloads();
-    toast(`${n} descargas borradas`);
+    await removeAllDownloads().then(tellRemoved, fail);
   });
 }
 void refreshDownloads();
@@ -1799,8 +1874,9 @@ els.dSync.addEventListener("click", async () => {
   try {
     const r = await api.resyncPlaylist(p.id);
     await refresh();
-    if (detailPlaylist?.id === p.id) await selectPlaylist(p.id);
-    const parts = [r.added && `${r.added} nuevas`, r.removed && `${r.removed} quitadas`].filter(Boolean);
+    if (view === "detail" && detailPlaylist?.id === p.id) await selectPlaylist(p.id);
+    const count = (n: number, one: string, many: string) => n && `${n} ${n === 1 ? one : many}`;
+    const parts = [count(r.added, "nueva", "nuevas"), count(r.removed, "quitada", "quitadas")].filter(Boolean);
     toast(parts.length ? `«${r.playlist.name}»: ${parts.join(", ")}` : `«${r.playlist.name}» ya estaba al día`, "ok");
   } catch (err) {
     toast(errMessage(err));
@@ -1815,7 +1891,9 @@ async function reloadDetail(focusIndex?: number) {
   if (!detailPlaylist) return;
   const id = detailPlaylist.id;
   const rows = await api.playlistTracks(id);
-  if (detailPlaylist?.id !== id) return; // el usuario cambió de vista mientras tanto
+  if (player.queueContext?.key === `pl:${id}`) player.replaceQueue(rows);
+  // Con otra cosa en pantalla no hay nada que pintar: el detalle se rehace al abrirlo.
+  if (detailPlaylist?.id !== id || view !== "detail") return;
   detailTracks = rows;
   const p = playlists.find((x) => x.id === id);
   if (p) {
@@ -1825,31 +1903,36 @@ async function reloadDetail(focusIndex?: number) {
   }
   renderTracks();
   markCurrent();
-  if (player.queueContext?.key === detailKey) player.replaceQueue(rows);
   if (focusIndex != null) els.tracks.querySelector<HTMLElement>(`.trk[data-index="${focusIndex}"]`)?.focus();
 }
 
 async function moveTrack(from: number, to: number, keepFocus: boolean) {
   if (!detailPlaylist || to < 0 || to >= detailTracks.length || from === to) return;
   try {
-    await api.movePlaylistTrack(detailPlaylist.id, from, to);
+    await api.movePlaylistTrack(detailPlaylist.id, slotOf(detailTracks[from]), to);
     await reloadDetail(keepFocus ? to : undefined);
   } catch (err) {
-    toast(errMessage(err));
+    editFailed(err);
   }
+}
+/** La lista no era la que se veía (se editó desde otro sitio): se dice y se enseña la de verdad. */
+function editFailed(err: unknown) {
+  fail(err);
+  void reloadDetail().catch(() => {});
 }
 
 async function removeFromPlaylist(index: number, focus = true) {
   if (!detailPlaylist) return;
   const { id, name } = detailPlaylist;
   const gone = detailTracks[index];
+  if (!gone) return;
   const isLikes = isLikedPl(detailPlaylist);
   const after = async () => {
     if (isLikes) await loadLiked();
     await refresh();
   };
   try {
-    await api.removePlaylistTrack(id, index);
+    await api.removePlaylistTracks(id, [slotOf(gone)]);
     await after();
     await reloadDetail(focus ? Math.min(index, detailTracks.length - 2) : undefined);
     toast(isLikes ? "Quitada de «Me gusta»" : `Quitada de «${name}»`, "ok", {
@@ -1857,13 +1940,13 @@ async function removeFromPlaylist(index: number, focus = true) {
       run: () =>
         void (async () => {
           const s = await api.addLibraryTracks(id, [gone.id]);
-          if (index < s.trackCount - 1) await api.movePlaylistTrack(id, s.trackCount - 1, index);
+          if (index < s.trackCount - 1) await api.movePlaylistTrack(id, { position: s.trackCount - 1, trackId: gone.id }, index);
           await after();
           if (detailPlaylist?.id === id) await reloadDetail();
-        })().catch((err) => toast(errMessage(err))),
+        })().catch(fail),
     });
   } catch (err) {
-    toast(errMessage(err));
+    editFailed(err);
   }
 }
 
@@ -2123,13 +2206,18 @@ function moreButton(kind: Exclude<SearchTab, "all">): HTMLElement {
   return b;
 }
 
-function renderTracks() {
+function renderTracks(top = stage.scrollTop) {
   selection.clear();
   const editable = isLocal(detailPlaylist);
+  const rows = detailTracks;
   els.tracks.classList.toggle("is-editable", editable);
-  els.tracks.replaceChildren(...detailTracks.map((t, i) => trackRow(t, i, editable)));
+  fillRows(els.tracks, rows.length, (i) => trackRow(rows[i], i, editable), rowsTo(top), () => {
+    markCurrent();
+    selection.repaint();
+  });
 }
 
+const MOUSE = matchMedia("(hover: hover) and (pointer: fine)");
 /** Fila de pista, compartida por el detalle y los resultados de búsqueda. */
 function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "search" = "detail"): HTMLElement {
   const li = el("li", "trk");
@@ -2163,7 +2251,7 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
   }
   const artist = el("div", "trk__artist", t.artists);
   // Con el dedo, la fila entera reproduce: ahí el artista está en el menú «⋯».
-  if (matchMedia("(hover: hover) and (pointer: fine)").matches) paintArtists(artist, t.artists, false);
+  if (MOUSE.matches) paintArtists(artist, t.artists, false);
   main.append(title, artist);
 
   const acts = el("span", "trk__acts");
@@ -2205,25 +2293,33 @@ function trackRow(t: TrackRow, i: number, editable = false, from: "detail" | "se
   return li;
 }
 
-/** Aplica "sonando" a la fila actual (sin reconstruir la lista). */
+/** Filas en pantalla de las pistas que cumplen `is`. */
+function rowsOf(root: HTMLElement, rows: readonly TrackRow[], is: (t: TrackRow) => boolean): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  rows.forEach((t, i) => {
+    const li = is(t) ? root.querySelector<HTMLElement>(`.trk[data-index="${i}"]`) : null;
+    if (li) out.push(li);
+  });
+  return out;
+}
+
+/** Aplica "sonando" a la fila actual (solo toca las que cambian). */
 function markCurrent() {
   const cur = player.current;
   const ctx = player.queueContext;
   const apply = (root: HTMLElement, rows: readonly TrackRow[], match: boolean) => {
-    root.querySelectorAll<HTMLElement>(".trk").forEach((li) => {
-      const i = Number(li.dataset.index);
-      const on = match && !!cur && rows[i]?.id === cur.id;
-      li.classList.toggle("is-current", on);
-      const n = li.querySelector<HTMLElement>(".trk__n");
-      if (!n) return;
-      if (on) {
-        const eq = el("span", "eq" + (player.isPlaying ? "" : " is-paused"));
-        eq.append(el("i"), el("i"), el("i"));
-        n.replaceChildren(eq);
-      } else if (n.firstElementChild) {
-        n.textContent = String(i + 1);
-      }
+    const now = cur && match ? rowsOf(root, rows, (t) => t.id === cur.id) : [];
+    root.querySelectorAll<HTMLElement>(".trk.is-current").forEach((li) => {
+      if (now.includes(li)) return;
+      li.classList.remove("is-current");
+      li.querySelector(".trk__n")!.textContent = String(Number(li.dataset.index) + 1);
     });
+    for (const li of now) {
+      li.classList.add("is-current");
+      const eq = el("span", "eq" + (player.isPlaying ? "" : " is-paused"));
+      eq.append(el("i"), el("i"), el("i"));
+      li.querySelector(".trk__n")!.replaceChildren(eq);
+    }
   };
   apply(els.tracks, detailTracks, !!ctx && ctx.key === detailKey);
   apply(els.searchResults, searchRows, ctx?.key === "search");
@@ -2245,19 +2341,20 @@ const selection = setupSelection({
   queue: (rows) => addToList(rows),
   download: (rows) => void startDownload(rows),
   remove: (indexes) => void removeManyFromPlaylist(indexes),
+  ended: () => syncDownloads(),
 });
 async function removeManyFromPlaylist(indexes: number[]) {
   const pl = detailPlaylist;
   if (!pl) return;
   try {
-    // De la última a la primera: las posiciones que faltan no se mueven.
-    for (const i of [...indexes].sort((a, b) => b - a)) await api.removePlaylistTrack(pl.id, i);
+    await api.removePlaylistTracks(pl.id, indexes.map((i) => slotOf(detailTracks[i])));
+    if (isLikedPl(pl)) await loadLiked();
+    await refresh();
+    await reloadDetail();
     toast(indexes.length === 1 ? "1 canción quitada" : `${indexes.length} canciones quitadas`, "ok");
   } catch (err) {
-    toast(errMessage(err));
+    editFailed(err);
   }
-  await refresh();
-  if (detailPlaylist?.id === pl.id) await reloadDetail();
 }
 
 // Un clic reproduce; los botones de la fila tienen su propia acción.
@@ -2346,10 +2443,10 @@ async function refresh() {
 async function importText(text: string): Promise<PlaylistSummary> {
   const songs = [...text.matchAll(/(?:\/track\/|spotify:track:)([A-Za-z0-9]{22})/g)].map((m) => m[1]);
   if (songs.length) {
-    const r = await api.importSpotifyTracks(songs, "");
-    const n = nTracks(r.playlist.trackCount).toLowerCase();
-    const lost = r.failed ? ` · ${r.failed} no disponibles` : "";
-    setStatus((r.completed ? `«${r.playlist.name}» completa: ${n}` : `${n} importadas`) + lost, "ok");
+    const r = await api.importSpotifyTracks(songs, t("Canciones de Spotify"));
+    const n = r.playlist.trackCount;
+    const lost = r.failed ? ` · ${r.failed} ${r.failed === 1 ? "no disponible" : "no disponibles"}` : "";
+    setStatus((r.completed ? `«${r.playlist.name}» completa: ${nTracks(n).toLowerCase()}` : imported(n)) + lost, "ok");
     return r.playlist;
   }
   const yt = /(?:youtube\.com|youtu\.be)\/\S*[?&]list=([\w-]+)/.exec(text)?.[1];
@@ -2357,12 +2454,17 @@ async function importText(text: string): Promise<PlaylistSummary> {
     const c = await api.openCollection("playlist", yt);
     if (!c.tracks.length) throw new Error("La playlist está vacía");
     const p = await api.createPlaylist(c.name);
-    const done = await api.addYtTracks(p.id, rowsToNew(c.tracks.map(toTrackRow)).yt);
-    setStatus(`${done.trackCount} pistas importadas`, "ok");
-    return done;
+    try {
+      const done = await api.addYtTracks(p.id, rowsToNew(c.tracks.map(toTrackRow)).yt);
+      setStatus(imported(done.trackCount), "ok");
+      return done;
+    } catch (err) {
+      await api.deletePlaylist(p.id).catch(() => {}); // que no quede una lista vacía
+      throw err;
+    }
   }
   const p = await api.importPlaylist(text);
-  setStatus(`${p.trackCount} pistas importadas`, "ok");
+  setStatus(imported(p.trackCount), "ok");
   return p;
 }
 void listen<{ done: number; total: number }>("import-progress", ({ payload: { done, total } }) => {
@@ -2415,7 +2517,7 @@ els.form.addEventListener("submit", async (e) => {
       setStatus("Spotify solo enseña las 100 primeras.", "ok");
       const total = await api.spotifyTotal(p.sourceId).catch(() => null);
       if (total && total > p.trackCount) return askForRest(p, total);
-      if (total) setStatus(`${p.trackCount} pistas importadas`, "ok");
+      if (total) setStatus(imported(p.trackCount), "ok");
     }
     await selectPlaylist(p.id);
   } catch (err) {
@@ -2539,11 +2641,9 @@ document.addEventListener("visibilitychange", () => {
 
 player.on("trackFailed", ({ track, message }) => {
   failedTracks.add(track.id);
-  document
-    .querySelectorAll<HTMLElement>(`.trk[data-video="${track.videoId}"]`)
-    .forEach((li) => li.classList.add("is-failed"));
-  if (!track.videoId) renderTracks();
-  toast(`${track.title}: ${message}`);
+  const same = (t: TrackRow) => t.id === track.id || (!!track.videoId && t.videoId === track.videoId);
+  for (const li of [...rowsOf(els.tracks, detailTracks, same), ...rowsOf(els.searchResults, searchRows, same)]) li.classList.add("is-failed");
+  toast(`${track.title}: ${t(message)}`);
 });
 player.on("error", ({ message }) => toast(message));
 
@@ -2572,11 +2672,6 @@ const lyricsPanel = setupLyrics({
 const fullscreen = setupFullscreen({
   player,
   button: $<HTMLButtonElement>("ctl-fullscreen"),
-  onVolume: () => {
-    els.vol.value = String(player.volume);
-    syncVol();
-    themeMgr?.volumeChanged();
-  },
   intercept: () => themeMgr?.openPlayer() ?? false,
 });
 
@@ -2640,6 +2735,7 @@ function renderQueue() {
   // En «A continuación» la que suena encabeza la lista; en la otra solo sale si es suya.
   const shown = queueTab === "next" ? rows : rows.filter(({ i }) => i !== cur || !player.isUpNext(i));
   if (queueTab === "next" ? !mine : !shown.length) {
+    fillRows(els.queueList, 0, () => els.queueList);
     const p = el("li", "queue__empty");
     p.append(
       el("p", "queue__big", queueTab === "next" ? "Nada añadido todavía" : "Nada en la lista"),
@@ -2648,8 +2744,11 @@ function renderQueue() {
     els.queueList.replaceChildren(p);
     return;
   }
-  els.queueList.replaceChildren(
-    ...shown.map(({ t, i }) => {
+  fillRows(
+    els.queueList,
+    shown.length,
+    (k) => {
+      const { t, i } = shown[k];
       const li = el("li", "q" + (i === cur ? " is-current" : i < cur ? " is-past" : ""));
       li.tabIndex = 0;
       li.dataset.index = String(i);
@@ -2678,7 +2777,8 @@ function renderQueue() {
       });
       attachMenu(li, (at) => queueMenu(t, i, at));
       return li;
-    }),
+    },
+    Math.max(rowsTo(top), rowsTo(0) + shown.findIndex(({ i }) => i === cur)),
   );
   els.queueList.scrollTop = top;
 }
@@ -2754,9 +2854,13 @@ const seekRatio = (clientX: number) => {
 };
 const durationSec = () => Number(els.seek.getAttribute("aria-valuemax")) || 0;
 els.seek.addEventListener("pointerdown", (e) => {
-  if (!player.current) return;
+  if (!player.current || seeking || e.button !== 0) return;
+  try {
+    els.seek.setPointerCapture(e.pointerId);
+  } catch {
+    return; // el dedo ya no estaba
+  }
   seeking = true;
-  els.seek.setPointerCapture(e.pointerId);
   const move = (ev: PointerEvent) => {
     const r = seekRatio(ev.clientX);
     els.seekFill.style.width = `${r * 100}%`;
@@ -2764,11 +2868,13 @@ els.seek.addEventListener("pointerdown", (e) => {
   };
   move(e);
   els.seek.onpointermove = move;
-  els.seek.onpointerup = (ev) => {
+  els.seek.onpointerup = (ev) => durationSec() && player.seek(seekRatio(ev.clientX) * durationSec());
+  // Llega siempre al final, también si el sistema se queda con el gesto: la barra no se atasca.
+  els.seek.onlostpointercapture = () => {
     seeking = false;
     shown.fill = shown.cur = ""; // el arrastre pintó por su cuenta
-    els.seek.onpointermove = els.seek.onpointerup = null;
-    player.seek(seekRatio(ev.clientX) * durationSec());
+    els.seek.onpointermove = els.seek.onpointerup = els.seek.onlostpointercapture = null;
+    paintBarTime(lastTime.currentTime, lastTime.duration, lastTime.buffered);
   };
 });
 els.seek.addEventListener("keydown", (e) => {
@@ -2777,15 +2883,14 @@ els.seek.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") player.seek(cur - 5);
 });
 
-const syncVol = () => els.vol.style.setProperty("--v", `${Number(els.vol.value) * 100}%`);
-els.vol.value = String(player.volume);
+// El volumen también cambia con el teclado, desde un tema o desde otro equipo.
+const syncVol = () => {
+  els.vol.value = String(player.volume);
+  els.vol.style.setProperty("--v", `${player.volume * 100}%`);
+};
+player.on("volumeChange", syncVol);
 syncVol();
-els.vol.addEventListener("input", () => {
-  player.setVolume(Number(els.vol.value));
-  syncVol();
-  fullscreen.syncVolume();
-  themeMgr?.volumeChanged();
-});
+els.vol.addEventListener("input", () => player.setVolume(Number(els.vol.value)));
 
 // ---------- Atajos de escritorio ----------
 document.addEventListener("keydown", (e) => {
@@ -2815,21 +2920,16 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && e.key === "ArrowUp") {
     e.preventDefault();
     player.setVolume(player.volume + 0.05);
-    els.vol.value = String(player.volume);
-    syncVol();
-    themeMgr?.volumeChanged();
   } else if (e.ctrlKey && e.key === "ArrowDown") {
     e.preventDefault();
     player.setVolume(player.volume - 0.05);
-    els.vol.value = String(player.volume);
-    syncVol();
-    themeMgr?.volumeChanged();
   }
 });
 
-refresh()
-  .then(() => loadLiked())
-  .then(() => refresh())
+void renderFeed(); // no depende de la biblioteca: las dos cosas a la vez
+loadLiked() // antes que la lista: la primera vez crea «Me gusta»
+  .catch(fail)
+  .then(refresh)
   .then(() => {
     // Tras importar un respaldo con ajustes la UI se recarga: vuelve a Ajustes con el resultado.
     const msg = sessionStorage.getItem("muiska.backupMsg");
@@ -2837,15 +2937,14 @@ refresh()
     if (msg) {
       showView("settings");
       backupStatus(msg, "ok");
-    } else showView("home");
-    void renderFeed();
+    }
   })
   .catch((err) => {
     setStatus(errMessage(err), "error");
-    toast(errMessage(err));
-    showView("home");
-    void renderFeed();
-  });
+    fail(err);
+  })
+  // Si mientras cargaba ya se fue a otra sección, ahí se queda.
+  .finally(() => document.documentElement.dataset.section ?? showView("home"));
 
 // ---------- Barra de título propia (solo escritorio) ----------
 if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) {
@@ -2862,7 +2961,11 @@ if (!/Android|iPhone|iPad/i.test(navigator.userAgent)) {
       .then((m) => document.documentElement.classList.toggle("is-maximized", m))
       .catch(() => {});
   void syncMax();
-  window.addEventListener("resize", () => void syncMax());
+  let resized = 0;
+  window.addEventListener("resize", () => {
+    clearTimeout(resized);
+    resized = window.setTimeout(syncMax, 100);
+  });
 }
 
 // Menú contextual de la barra de reproducción.
@@ -2963,7 +3066,7 @@ $("backup-import").addEventListener("click", async () => {
     if (r.app && Object.keys(r.app).length) {
       // Los ajustes se aplican al arrancar: se escriben y se recarga la interfaz.
       for (const k of BACKUP_KEYS) {
-        if (k in r.app) localStorage.setItem(k, r.app[k]);
+        if (k in r.app) put(k, r.app[k]);
       }
       sessionStorage.setItem("muiska.backupMsg", msg);
       location.reload();
@@ -2979,29 +3082,19 @@ $("backup-import").addEventListener("click", async () => {
 });
 
 // ---------- Carátulas en segundo plano ----------
-let coverRefreshTimer = 0;
-async function patchCovers() {
-  const pl = detailPlaylist;
-  if (!pl) return;
-  const rows = await api.playlistTracks(pl.id);
-  if (detailPlaylist?.id !== pl.id) return;
-  rows.forEach((r, i) => {
-    const cur = detailTracks[i];
-    if (!cur || cur.id !== r.id || !r.coverUrl || cur.coverUrl) return;
-    cur.coverUrl = r.coverUrl;
-    const img = els.tracks.querySelector<HTMLImageElement>(`.trk[data-index="${i}"] .trk__cover`);
-    if (img) img.src = coverSrc(r.coverUrl);
-  });
-}
-void listen<{ playlistId: number; done: number; total: number; finished: boolean }>("covers-progress", (e) => {
-  const { playlistId, done, total, finished } = e.payload;
-  if (detailPlaylist?.id !== playlistId) {
-    if (finished) void refresh();
-    return;
+void listen<{ playlistId: number; done: number; total: number; finished: boolean; found: { id: number; coverUrl: string }[] }>("covers-progress", (e) => {
+  const { playlistId, done, total, finished, found } = e.payload;
+  if (detailPlaylist?.id === playlistId) {
+    const urls = new Map(found.map((f) => [f.id, f.coverUrl]));
+    detailTracks.forEach((t, i) => {
+      const url = urls.get(t.id);
+      if (!url || t.coverUrl) return;
+      t.coverUrl = url;
+      const img = els.tracks.querySelector<HTMLImageElement>(`.trk[data-index="${i}"] .trk__cover`);
+      if (img) img.src = coverSrc(url);
+    });
+    els.stats.textContent = finished ? statsBase : `${statsBase} · CARÁTULAS ${done}/${total}`;
   }
-  els.stats.textContent = finished ? statsBase : `${statsBase} · CARÁTULAS ${done}/${total}`;
-  clearTimeout(coverRefreshTimer);
-  coverRefreshTimer = window.setTimeout(() => void patchCovers(), finished ? 0 : 400);
   if (finished) void refresh(); // la portada de la playlist puede haber cambiado
 });
 
@@ -3019,14 +3112,15 @@ function slideBar(y: number, done?: () => void) {
   els.bar.style.transition = ms ? `transform ${ms}ms var(--ease)` : "none";
   els.bar.style.transform = `translateY(${y}px)`;
   let finished = false;
-  const fin = () => {
-    if (finished) return;
+  const fin = (e?: Event) => {
+    // También llegan los de sus botones y su portada.
+    if (finished || (e && e.target !== els.bar)) return;
     finished = true;
     els.bar.removeEventListener("transitionend", fin);
     done?.();
   };
   els.bar.addEventListener("transitionend", fin);
-  window.setTimeout(fin, ms + 60);
+  window.setTimeout(() => fin(), ms + 60);
 }
 
 function expandFrom(top: number) {
@@ -3072,6 +3166,7 @@ function handleBack(): boolean {
     closeMenu();
     return true;
   }
+  if (closeAsk()) return true;
   if (themeUi?.handleBack()) return true;
   if (themeMgr?.handleBack()) return true;
   if (fullscreen.isOpen()) {
@@ -3309,7 +3404,7 @@ function syncNowPanel() {
   const panel = $("nowpanel");
   $("ctl-nowpanel").setAttribute("aria-pressed", String(settings.nowPanel));
   panel.hidden = !settings.nowPanel || !t;
-  if (!t) return;
+  if (panel.hidden || !t) return;
   $("nowpanel-ctx").textContent = player.queueContext?.name ?? "Lista de reproducción";
   const cover = coverSrc(t.coverUrl ?? player.queueContext?.coverUrl ?? null);
   const img = $<HTMLImageElement>("nowpanel-cover");
@@ -3361,12 +3456,6 @@ themeMgr = setupThemes({
   playlists: () => playlists,
   isLiked: (t) => isLiked(t),
   toggleLike: (t) => toggleLike(t),
-  setVolume: (v) => {
-    player.setVolume(v);
-    els.vol.value = String(player.volume);
-    syncVol();
-    fullscreen.syncVolume();
-  },
   toast: (text) => toast(text, "ok"),
   ask,
   profileName,
@@ -3387,11 +3476,15 @@ themeMgr = setupThemes({
     },
     add: addRowsTo,
     removeAt: async (id, index) => {
-      await api.removePlaylistTrack(id, index);
+      const t = (await api.playlistTracks(id))[index];
+      if (!t) throw new Error("Índice no válido");
+      await api.removePlaylistTracks(id, [slotOf(t)]);
       await afterEdit(id);
     },
     move: async (id, from, to) => {
-      await api.movePlaylistTrack(id, from, to);
+      const t = (await api.playlistTracks(id))[from];
+      if (!t) throw new Error("Índice no válido");
+      await api.movePlaylistTrack(id, slotOf(t), to);
       await afterEdit(id);
     },
     importSpotify: async (url) => {

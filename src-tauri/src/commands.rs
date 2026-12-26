@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::AppState;
 use crate::db::{self, PlaylistSummary, TrackRow};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::ytm::browse::{Collection, SearchResults};
 use crate::{media, spotify};
 
@@ -33,6 +33,8 @@ pub struct TrackListResult {
 
 /// Tope de enlaces por importación.
 const MAX_LINKS: usize = 10_000;
+/// Fallos de red seguidos con los que se da por perdida la conexión.
+const MAX_OFFLINE: usize = 12;
 
 /// Importa canciones sueltas de Spotify por su id, sin límite de 100. Si son las de una playlist
 /// importada a medias, la completa. Progreso: evento `import-progress` `{ done, total }`.
@@ -48,7 +50,7 @@ pub async fn import_spotify_tracks(app: tauri::AppHandle, state: State<'_, AppSt
         .take(MAX_LINKS)
         .collect();
     if uris.is_empty() {
-        return Err(crate::error::AppError::Other("No hay enlaces de canciones en ese texto".into()));
+        return Err(AppError::Other("No hay enlaces de canciones en ese texto".into()));
     }
     let target = db::truncated_within(&state.db, &seen).await?;
     let known = db::known_tracks(&state.db, &uris).await?;
@@ -56,6 +58,7 @@ pub async fn import_spotify_tracks(app: tauri::AppHandle, state: State<'_, AppSt
     let total = missing.len();
     let mut fetched = Vec::with_capacity(total);
     let (mut done, mut failed, mut last) = (0usize, 0usize, None);
+    let mut offline = 0;
     // De seis en seis: rápido sin agobiar a Spotify.
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
     let mut set = tokio::task::JoinSet::new();
@@ -73,21 +76,30 @@ pub async fn import_spotify_tracks(app: tauri::AppHandle, state: State<'_, AppSt
     while let Some(r) = set.join_next().await {
         done += 1;
         match r {
-            Ok(Ok(t)) => fetched.push(t),
+            Ok(Ok(t)) => {
+                offline = 0;
+                fetched.push(t);
+            }
             Ok(Err(e)) => {
                 failed += 1;
+                offline = if matches!(e, AppError::Offline(_) | AppError::Http(_)) { offline + 1 } else { 0 };
                 last = Some(e);
             }
             Err(_) => failed += 1,
         }
+        // Se fue la conexión: no se hace esperar por las que quedan; al pegarlas otra vez siguen.
+        if offline >= MAX_OFFLINE {
+            failed += total - done;
+            set.shutdown().await;
+        }
         let _ = app.emit("import-progress", serde_json::json!({ "done": done, "total": total }));
     }
     if fetched.is_empty() && known.is_empty() {
-        return Err(last.unwrap_or_else(|| crate::error::AppError::Other("Spotify no dio ninguna de esas canciones".into())));
+        return Err(last.unwrap_or_else(|| AppError::Other("Spotify no dio ninguna de esas canciones".into())));
     }
     let name = name.trim();
     let name = if name.is_empty() { "Canciones de Spotify" } else { name };
-    let playlist = db::save_track_list(&state.db, target, name, &uris, &fetched).await?;
+    let playlist = db::save_track_list(&state.db, target, name, &uris, &fetched, offline >= MAX_OFFLINE).await?;
     Ok(TrackListResult { playlist, completed: target.is_some(), failed })
 }
 
@@ -105,7 +117,7 @@ pub struct ResyncResult {
 pub async fn resync_playlist(state: State<'_, AppState>, playlist_id: i64) -> AppResult<ResyncResult> {
     let (source, source_id) = db::playlist_source(&state.db, playlist_id).await?;
     if source != "spotify" {
-        return Err(crate::error::AppError::Other("Solo se pueden sincronizar las playlists importadas de Spotify".into()));
+        return Err(AppError::Other("Solo se pueden sincronizar las playlists importadas de Spotify".into()));
     }
     let before: std::collections::HashSet<String> = db::playlist_uris(&state.db, playlist_id).await?.into_iter().collect();
     let fetched = spotify::fetch_playlist(&state.http, &format!("spotify:playlist:{source_id}")).await?;
@@ -118,10 +130,16 @@ pub async fn resync_playlist(state: State<'_, AppState>, playlist_id: i64) -> Ap
     })
 }
 
-/// Encola descargas para escuchar sin conexión (progreso: evento `download-progress`).
+/// Encola descargas para escuchar sin conexión (eventos `download-queue` y `download-progress`).
 #[tauri::command]
-pub fn download_tracks(app: tauri::AppHandle, items: Vec<crate::downloads::Item>) {
-    crate::downloads::enqueue(&app, items);
+pub async fn download_tracks(app: tauri::AppHandle, items: Vec<crate::downloads::Item>) {
+    crate::downloads::enqueue(&app, items).await;
+}
+
+/// Descargas en cola o en marcha, para pintarlas al cargar la interfaz.
+#[tauri::command]
+pub fn pending_downloads(state: State<'_, AppState>) -> Vec<crate::downloads::Entry> {
+    state.downloads.pending()
 }
 
 #[tauri::command]
@@ -131,8 +149,8 @@ pub async fn list_downloads(state: State<'_, AppState>) -> AppResult<Vec<crate::
 
 /// Cancela descargas en cola o en marcha (claves `t:<id>` / `v:<videoId>`); sin claves, todas.
 #[tauri::command]
-pub fn cancel_downloads(state: State<'_, AppState>, keys: Vec<String>) -> usize {
-    state.downloads.cancel(&keys)
+pub async fn cancel_downloads(app: tauri::AppHandle, keys: Vec<String>) -> AppResult<usize> {
+    crate::downloads::cancel(&app, &keys).await
 }
 
 /// Borra descargas; sin ids, todas. Devuelve cuántas.
@@ -152,11 +170,16 @@ pub async fn list_playlists(state: State<'_, AppState>) -> AppResult<Vec<Playlis
     db::list_playlists(&state.db).await
 }
 
+/// Una precarga (`ahead`) no le quita el turno a la canción que se acaba de pulsar.
+async fn in_turn<F: Future>(ahead: Option<bool>, work: F) -> F::Output {
+    if ahead.unwrap_or(false) { crate::ytdlp::later(work).await } else { work.await }
+}
+
 /// Busca la pista en YouTube Music (si hace falta) y cachea su URL de audio.
 /// La UI reproduce después `stream://localhost/<videoId>`.
 #[tauri::command]
-pub async fn prepare_track(state: State<'_, AppState>, track_id: i64) -> AppResult<media::PreparedTrack> {
-    media::prepare_track(&state, track_id).await
+pub async fn prepare_track(state: State<'_, AppState>, track_id: i64, ahead: Option<bool>) -> AppResult<media::PreparedTrack> {
+    in_turn(ahead, media::prepare_track(&state, track_id)).await
 }
 
 #[tauri::command]
@@ -197,7 +220,7 @@ pub async fn open_collection(state: State<'_, AppState>, kind: String, id: Strin
         "playlist" => state.ytm.open_playlist(&id).await,
         "artist" => state.ytm.open_artist(&id).await,
         "radio" => state.ytm.open_radio(&id, None).await,
-        other => Err(crate::error::AppError::Other(format!("Tipo desconocido: {other}"))),
+        other => Err(AppError::Other(format!("Tipo desconocido: {other}"))),
     }
 }
 
@@ -206,8 +229,9 @@ pub async fn prepare_video(
     state: State<'_, AppState>,
     video_id: String,
     cover_url: Option<String>,
+    ahead: Option<bool>,
 ) -> AppResult<media::PreparedTrack> {
-    media::prepare_video(&state, &video_id, cover_url).await
+    in_turn(ahead, media::prepare_video(&state, &video_id, cover_url)).await
 }
 
 // ---------- Playlists propias ----------
@@ -253,18 +277,15 @@ pub async fn add_library_tracks(
     db::add_existing_tracks(&state.db, playlist_id, &track_ids).await
 }
 
+/// Quita pistas de una playlist propia, todas a la vez.
 #[tauri::command]
-pub async fn remove_playlist_track(
-    state: State<'_, AppState>,
-    playlist_id: i64,
-    position: i64,
-) -> AppResult<PlaylistSummary> {
-    db::remove_track(&state.db, playlist_id, position).await
+pub async fn remove_playlist_tracks(state: State<'_, AppState>, playlist_id: i64, slots: Vec<db::Slot>) -> AppResult<PlaylistSummary> {
+    db::remove_tracks(&state.db, playlist_id, &slots).await
 }
 
 #[tauri::command]
-pub async fn move_playlist_track(state: State<'_, AppState>, playlist_id: i64, from: i64, to: i64) -> AppResult<()> {
-    db::move_track(&state.db, playlist_id, from, to).await
+pub async fn move_playlist_track(state: State<'_, AppState>, playlist_id: i64, slot: db::Slot, to: i64) -> AppResult<()> {
+    db::move_track(&state.db, playlist_id, slot, to).await
 }
 
 /// Playlist especial «Me gusta» (se crea la primera vez).
@@ -285,7 +306,7 @@ pub async fn save_backup(
     date: Option<String>,
 ) -> AppResult<Option<String>> {
     let b = db::export_backup(&state.db, app).await?;
-    let json = serde_json::to_string_pretty(&b).map_err(|e| crate::error::AppError::Other(e.to_string()))?;
+    let json = serde_json::to_string_pretty(&b).map_err(|e| AppError::Other(e.to_string()))?;
     // La fecha local la pone la UI (Rust solo sabe UTC sin más dependencias).
     let date = date
         .filter(|d| d.len() == 10 && d.chars().all(|c| c.is_ascii_digit() || c == '-'))
@@ -300,10 +321,12 @@ pub async fn save_backup(
 pub async fn open_backup(window: tauri::WebviewWindow, state: State<'_, AppState>) -> AppResult<Option<db::ImportSummary>> {
     let Some(json) = crate::backup_io::open(&window).await? else { return Ok(None) };
     let b: db::Backup = serde_json::from_str(&json)
-        .map_err(|_| crate::error::AppError::Other("El archivo no es un respaldo válido de Muiska".into()))?;
+        .map_err(|_| AppError::Other("El archivo no es un respaldo válido de Muiska".into()))?;
     let app = db::clean_backup_app(b.app.clone())?;
     let mut sum = db::import_backup(&state.db, &b).await?;
     sum.app = app;
+    // Las recomendaciones salen del historial, que acaba de cambiar.
+    crate::recs::invalidate_home(&state.db).await;
     Ok(Some(sum))
 }
 
@@ -313,15 +336,10 @@ pub fn start_cover_fill(app: tauri::AppHandle, playlist_id: i64) {
     crate::covers::start(&app, playlist_id);
 }
 
-/// Descarga de antemano el primer trozo de audio (pista precargada). Los fallos se ignoran.
+/// Deja lista de antemano una pista precargada. Los fallos se ignoran.
 #[tauri::command]
 pub async fn warm_audio(state: State<'_, AppState>, video_id: String) -> AppResult<()> {
-    if cfg!(target_os = "android") {
-        // El reproductor nativo descarga por su cuenta: basta con tener la URL resuelta.
-        media::ensure_stream(&state, &video_id, false).await?;
-        return Ok(());
-    }
-    crate::audio_proxy::warm(&state, &video_id).await
+    in_turn(Some(true), crate::audio_proxy::warm(&state, &video_id)).await
 }
 
 /// Android: orden al reproductor nativo (cargar, pausar, buscar, volumen…).
@@ -333,18 +351,7 @@ pub async fn native_call(cmd: String, args: Option<serde_json::Value>) -> AppRes
 /// URL de audio nueva (ignora la caché): la anterior dio 403 o caducó a mitad de pista.
 #[tauri::command]
 pub async fn refresh_stream(state: State<'_, AppState>, video_id: String) -> AppResult<media::PreparedTrack> {
-    let (s, _) = media::ensure_stream(&state, &video_id, true).await?;
-    Ok(media::PreparedTrack {
-        track_id: 0,
-        video_id: video_id.clone(),
-        score: None,
-        codec: s.codec.clone(),
-        bitrate: s.bitrate,
-        mime: s.mime.clone(),
-        cover_url: None,
-        stream_url: Some(s.url.clone()),
-        stream_ua: s.user_agent.clone(),
-    })
+    media::renew(&state, &video_id).await
 }
 
 /// Versiones de YouTube Music que podrían ser la pista `track_id` (para elegir a mano).
@@ -353,7 +360,7 @@ pub async fn match_alternatives(state: State<'_, AppState>, track_id: i64) -> Ap
     let info = db::track_info(&state.db, track_id).await?;
     let wanted = crate::ytm::matching::Wanted { title: &info.title, artists: &info.artists, duration_ms: info.duration_ms.max(0) as u64 };
     let q = crate::ytm::matching::search_query(&wanted);
-    Ok(state.ytm.search_all(&q).await?.tracks)
+    Ok(state.ytm.search_kind("tracks", &q, 20).await?.tracks)
 }
 
 /// Fija a mano la versión de YouTube Music de una pista (no se vuelve a re-emparejar sola).
@@ -436,9 +443,10 @@ pub async fn search_suggest(state: State<'_, AppState>, query: String) -> AppRes
     }
     state.ytm.suggest(query.trim()).await
 }
+
 // ---------- Red local ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lan_status(state: State<'_, AppState>) -> crate::lan::Status {
     state.lan.status()
 }
@@ -449,7 +457,7 @@ pub async fn lan_enable(app: tauri::AppHandle, state: State<'_, AppState>, on: b
     Ok(state.lan.status())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lan_set_name(state: State<'_, AppState>, name: String) -> crate::lan::Status {
     state.lan.set_name(&name);
     state.lan.status()
@@ -480,47 +488,48 @@ pub fn lan_send(state: State<'_, AppState>, id: String, msg: serde_json::Value) 
     state.lan.send(&id, &msg)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lan_forget(state: State<'_, AppState>, id: String) {
     state.lan.forget(&id);
 }
 
 // ---------- Temas (solo la interfaz del núcleo; los temas no ven estos comandos) ----------
+// `(async)`: leen y escriben en disco, y sin eso correrían en el hilo de la ventana.
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_list() -> AppResult<Vec<crate::themes::ThemeInfo>> {
     crate::themes::list()
 }
 
 /// Archivos de texto de un tema (editor y CSS de los temas que retocan la interfaz).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_files(id: String) -> AppResult<std::collections::BTreeMap<String, String>> {
     crate::themes::files(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_read(id: String, path: String) -> AppResult<String> {
     crate::themes::read_text(&id, &path)
 }
 
 /// Guarda archivos de texto en un tema propio; `create` falla si el id ya existe.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_save(id: String, files: std::collections::BTreeMap<String, String>, create: Option<bool>) -> AppResult<crate::themes::ThemeInfo> {
     crate::themes::save(&id, &files, create.unwrap_or(false))
 }
 
 /// Vista previa del editor de plantillas: siempre en la misma carpeta oculta.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_preview(files: std::collections::BTreeMap<String, String>) -> AppResult<()> {
     crate::themes::save(crate::themes::PREVIEW_ID, &files, false).map(|_| ())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_delete(id: String) -> AppResult<()> {
     crate::themes::delete(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn theme_duplicate(id: String, name: Option<String>) -> AppResult<crate::themes::ThemeInfo> {
     crate::themes::duplicate(&id, name.as_deref().unwrap_or(""))
 }
@@ -528,27 +537,21 @@ pub fn theme_duplicate(id: String, name: Option<String>) -> AppResult<crate::the
 #[tauri::command]
 pub async fn theme_export(window: tauri::WebviewWindow, id: String) -> AppResult<Option<String>> {
     let (name, text) = crate::themes::export(&id)?;
-    crate::backup_io::save_as(&window, &crate::backup_io::THEME, &name, text).await
+    crate::backup_io::save_as(&window, crate::backup_io::THEME, &name, text).await
 }
 
 #[tauri::command]
 pub async fn theme_import(window: tauri::WebviewWindow) -> AppResult<Option<crate::themes::ThemeInfo>> {
-    let Some(text) = crate::backup_io::open_as(&window, &crate::backup_io::THEME).await? else { return Ok(None) };
+    let Some(text) = crate::backup_io::open_as(&window, crate::backup_io::THEME).await? else { return Ok(None) };
     crate::themes::import(&text).map(Some)
 }
 
 /// Escritorio: abre la carpeta de temas en el explorador de archivos.
-#[tauri::command]
-pub fn theme_open_folder(app: tauri::AppHandle) -> AppResult<String> {
+#[tauri::command(async)]
+pub fn theme_open_folder(app: tauri::AppHandle) -> AppResult<()> {
     use tauri::Manager;
-    let dir = app.path().app_data_dir().map_err(|e| crate::error::AppError::Other(e.to_string()))?.join("themes");
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
-    #[cfg(all(unix, not(target_os = "android"), not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(&dir).spawn();
-    Ok(dir.to_string_lossy().into_owned())
+    let dir = app.path().app_data_dir().map_err(|e| AppError::Other(e.to_string()))?.join("themes");
+    crate::outside::open(&dir).map_err(|_| AppError::Other(format!("No se pudo abrir la carpeta. Está en {}", dir.display())))
 }
 
 // ---------- Actualizaciones y diagnóstico ----------
@@ -590,7 +593,7 @@ pub async fn diagnostics(app: tauri::AppHandle, state: State<'_, AppState>) -> A
 }
 
 /// Error inesperado de la interfaz: al registro.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn log_error(message: String) {
     let m: String = message.chars().take(1000).collect();
     crate::applog!("[ui] {m}");

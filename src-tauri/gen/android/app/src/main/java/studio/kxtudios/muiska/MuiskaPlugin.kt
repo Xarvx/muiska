@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -22,7 +23,9 @@ import java.util.concurrent.Executors
  */
 @TauriPlugin
 class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
-  private val io = Executors.newFixedThreadPool(2)
+  /** Aparte: buscar varios audios con mala red no deja esperando a un respaldo, ni al revés. */
+  private val resolver = Executors.newFixedThreadPool(4)
+  private val docs = Executors.newSingleThreadExecutor()
   private var webView: WebView? = null
 
   override fun load(webView: WebView) {
@@ -31,6 +34,15 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
       val js = "window.__muiskaNative && window.__muiskaNative($event)"
       NativePlayer.runOnMain { this.webView?.evaluateJavascript(js, null) }
     }
+  }
+
+  override fun onStop(activity: AppCompatActivity) {
+    NativePlayer.visible = false
+  }
+
+  // No `onRestart`: si el sistema recrea la pantalla con la música puesta, ese no llega.
+  override fun onResume(activity: AppCompatActivity) {
+    NativePlayer.visible = true
   }
 
   private fun Invoke.str(key: String): String? = getArgs().optString(key).takeIf { getArgs().has(key) && it.isNotEmpty() }
@@ -57,7 +69,7 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     pendingSave = null
     val uri = result.data?.data
     if (result.resultCode != Activity.RESULT_OK || uri == null || content == null) return invoke.resolve(cancelled())
-    io.execute {
+    docs.execute {
       try {
         activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(content.toByteArray(Charsets.UTF_8)) }
         invoke.resolve(JSObject().put("name", displayName(uri)))
@@ -82,7 +94,7 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
   fun onOpenDocument(invoke: Invoke, result: ActivityResult) {
     val uri = result.data?.data
     if (result.resultCode != Activity.RESULT_OK || uri == null) return invoke.resolve(cancelled())
-    io.execute {
+    docs.execute {
       try {
         val text = activity.contentResolver.openInputStream(uri)!!.use { input ->
           val bytes = input.readNBytesCompat(maxOpenBytes + 1)
@@ -119,20 +131,20 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun resolve(invoke: Invoke) {
     val id = invoke.str("videoId") ?: return invoke.reject("falta videoId")
-    io.execute {
+    resolver.execute {
       try {
         invoke.resolve(JSObject(YtResolver.resolve(id).toString()))
       } catch (e: org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) {
         // Borrado, privado, bloqueado por país o edad: Rust busca otra versión (`VideoGone`).
         invoke.reject("GONE: ${e.message ?: e.javaClass.simpleName}", e)
-      } catch (e: Exception) {
+      } catch (e: Throwable) { // también StackOverflowError y compañía: hay que contestar siempre
         val why = e.message ?: e.javaClass.simpleName
         // Sin internet (o cortado): la UI espera a que vuelva en vez de saltar la pista.
-        val offline = generateSequence<Throwable>(e) { it.cause }.take(8).any {
+        val offline = generateSequence(e) { it.cause }.take(8).any {
           it is java.net.UnknownHostException || it is java.net.ConnectException ||
             it is java.net.SocketException || it is java.net.SocketTimeoutException
         }
-        invoke.reject(if (offline) "NET: $why" else why, e)
+        invoke.reject(if (offline) "NET: $why" else why, e as? Exception)
       }
     }
   }
@@ -207,10 +219,8 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     val meta = NativePlayer.metadata(invoke.str("title"), invoke.str("artist"), invoke.str("album"), invoke.str("artwork"))
     val start = a.optLong("startMs", 0L)
     val play = a.optBoolean("play", true)
-    NativePlayer.runOnMain {
-      NativePlayer.load(activity, url, meta, start, play)
-      invoke.resolve()
-    }
+    val volume = a.volume("volume")
+    onMain(invoke) { NativePlayer.load(activity, url, meta, start, play, volume) }
   }
 
   /** Siguiente pista ya resuelta (o ninguna) para que ExoPlayer avance solo. */
@@ -220,46 +230,43 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
     val url = invoke.str("url")
     val meta = if (url != null) NativePlayer.metadata(invoke.str("title"), invoke.str("artist"), invoke.str("album"), invoke.str("artwork")) else null
     val repeatOne = invoke.getArgs().optBoolean("repeatOne", false)
-    NativePlayer.runOnMain {
-      NativePlayer.setNext(token, url, meta, repeatOne)
-      invoke.resolve()
-    }
+    onMain(invoke) { NativePlayer.setNext(token, url, meta, repeatOne) }
   }
 
   @Command
   fun metadata(invoke: Invoke) {
     val meta = NativePlayer.metadata(invoke.str("title"), invoke.str("artist"), invoke.str("album"), invoke.str("artwork"))
-    NativePlayer.runOnMain {
-      NativePlayer.updateMetadata(meta)
-      invoke.resolve()
-    }
+    onMain(invoke) { NativePlayer.updateMetadata(meta) }
   }
 
+  // Sin nada cargado no hay reproductor: estas órdenes no lo crean (retrasaría el arranque).
   @Command
-  fun play(invoke: Invoke) = onPlayer(invoke) { it.play() }
+  fun play(invoke: Invoke) = onMain(invoke) { NativePlayer.play() }
 
   @Command
-  fun pause(invoke: Invoke) = onPlayer(invoke) { it.pause() }
+  fun pause(invoke: Invoke) = onMain(invoke) { NativePlayer.player()?.pause() }
 
   @Command
-  fun stop(invoke: Invoke) = onPlayer(invoke) {
-    it.stop()
-    it.clearMediaItems()
+  fun stop(invoke: Invoke) = onMain(invoke) {
+    NativePlayer.player()?.run {
+      stop()
+      clearMediaItems()
+    }
   }
 
   @Command
   fun seek(invoke: Invoke) {
     val ms = invoke.getArgs().optLong("ms", 0L)
-    onPlayer(invoke) {
-      it.seekTo(ms.coerceAtLeast(0L))
+    onMain(invoke) {
+      NativePlayer.player()?.seekTo(ms.coerceAtLeast(0L))
       NativePlayer.emitState()
     }
   }
 
   @Command
   fun volume(invoke: Invoke) {
-    val v = invoke.getArgs().optDouble("value", 1.0).toFloat().coerceIn(0f, 1f)
-    onPlayer(invoke) { it.volume = v }
+    val v = invoke.getArgs().volume("value")
+    onMain(invoke) { NativePlayer.player()?.volume = v }
   }
 
   // ---------- Red local ----------
@@ -302,20 +309,24 @@ class MuiskaPlugin(private val activity: Activity) : Plugin(activity) {
   fun bars(invoke: Invoke) {
     val light = invoke.getArgs().optBoolean("light", false)
     val bg = invoke.str("bg")?.let { runCatching { android.graphics.Color.parseColor(it) }.getOrNull() }
-    activity.runOnUiThread {
+    onMain(invoke) {
       // La franja tras las barras del sistema es el fondo de la ventana: que siga al tema.
       bg?.let { activity.window.decorView.setBackgroundColor(it) }
       val c = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
       c.isAppearanceLightStatusBars = light
       c.isAppearanceLightNavigationBars = light
-      invoke.resolve()
     }
   }
 
-  private fun onPlayer(invoke: Invoke, f: (androidx.media3.exoplayer.ExoPlayer) -> Unit) {
-    NativePlayer.runOnMain {
-      f(NativePlayer.get(activity))
+  private fun JSObject.volume(key: String) = optDouble(key, 1.0).toFloat().coerceIn(0f, 1f)
+
+  /** En el hilo principal y contestando siempre: un fallo vuelve a la UI en vez de cerrar la app. */
+  private fun onMain(invoke: Invoke, f: () -> Unit) = NativePlayer.runOnMain {
+    try {
+      f()
       invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject(e.message ?: e.javaClass.simpleName, e)
     }
   }
 }

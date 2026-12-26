@@ -35,6 +35,7 @@
   .vol { margin-left: 6px; } .vol input { width: 80px; }
 
   .nowpanel { margin: 10px 10px 100px 0; border-radius: 26px; }
+  .nowpanel::-webkit-scrollbar-track { margin-block: 24px; } /* sin salirse de las esquinas */
   .queue, .lyrics, html.has-titlebar .queue, html.has-titlebar .lyrics { top: 44px; right: 10px; bottom: 98px; border-radius: 28px; overflow: hidden; }
   .queue__head { border: 0; }
   .toast { bottom: 100px; } .update { bottom: 104px; }

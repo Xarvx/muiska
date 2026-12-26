@@ -3,6 +3,8 @@
 //!
 //! En escritorio no existe: todo lo que expone devuelve `Unsupported`.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,11 +38,25 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
-/// Llama a un comando del plugin (bloquea un hilo de tokio el tiempo que tarde).
+/// Cuánto se espera a la parte nativa. Lo que depende del usuario (elegir un archivo, dar un
+/// permiso) no tiene tope.
+fn timeout_of(cmd: &str) -> Option<Duration> {
+    match cmd {
+        "resolve" => Some(Duration::from_secs(60)), // NewPipe hace varias peticiones
+        c if ALLOWED.contains(&c) => Some(Duration::from_secs(20)),
+        _ => None,
+    }
+}
+
+/// Llama a un comando del plugin (ocupa un hilo aparte el tiempo que tarde).
 pub async fn call<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, args: Value) -> AppResult<T> {
     call_raw(cmd, args).await.map_err(|e| match e {
         // `YtResolver.kt` marca con «GONE:» los videos que NewPipe da por no disponibles.
-        AppError::Other(m) if m.contains("GONE:") => AppError::VideoGone(m.replace("nativo: ", "").replace("GONE:", "").trim().to_owned()),
+        AppError::Other(m) if m.contains("GONE:") => {
+            let why = m.replace("nativo: ", "").replace("GONE:", "").trim().to_owned();
+            // NewPipe mete en el mismo saco avisos pasajeros («prueba más tarde»).
+            if crate::ytdlp::is_temporary(&why) { AppError::YouTube(why) } else { AppError::VideoGone(why) }
+        }
         // Y con «NET:» los fallos de conexión, que no son culpa de la pista.
         AppError::Other(m) if m.contains("NET:") => AppError::Offline("no hay conexión con YouTube".into()),
         e => e,
@@ -48,18 +64,29 @@ pub async fn call<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, ar
 }
 
 async fn call_raw<T: serde::de::DeserializeOwned + Send + 'static>(cmd: &str, args: Value) -> AppResult<T> {
+    let max = timeout_of(cmd);
     #[cfg(target_os = "android")]
     {
         let handle = imp::HANDLE.get().ok_or_else(|| AppError::Other("plugin nativo no iniciado".into()))?.clone();
+        let resolving = cmd == "resolve";
         let cmd = cmd.to_owned();
-        return tokio::task::spawn_blocking(move || handle.run_mobile_plugin::<T>(&cmd, args))
-            .await
-            .map_err(|e| AppError::Other(e.to_string()))?
-            .map_err(|e| AppError::Other(format!("nativo: {e}")));
+        let job = tokio::task::spawn_blocking(move || handle.run_mobile_plugin::<T>(&cmd, args));
+        let done = match max {
+            // Si no contesta nunca, quien llama no se queda esperando para siempre.
+            Some(max) => tokio::time::timeout(max, job).await.map_err(|_| {
+                if resolving {
+                    AppError::Offline("YouTube tardó demasiado en responder".into())
+                } else {
+                    AppError::Other("el reproductor del sistema no respondió".into())
+                }
+            })?,
+            None => job.await,
+        };
+        return done.map_err(|e| AppError::Other(e.to_string()))?.map_err(|e| AppError::Other(format!("nativo: {e}")));
     }
     #[cfg(not(target_os = "android"))]
     {
-        let _ = (cmd, args);
+        let _ = (args, max);
         Err(AppError::Unsupported("Solo disponible en Android.".into()))
     }
 }
@@ -120,6 +147,7 @@ pub async fn resolve(video_id: &str) -> AppResult<Resolved> {
             headers: None,
         },
         thumbnail: s.thumbnail,
+        session: None,
     })
 }
 
@@ -131,6 +159,14 @@ mod tests {
     fn reads_expiry_from_googlevideo_url() {
         assert_eq!(expiry_of("https://rr1.googlevideo.com/videoplayback?expire=1765000000&ei=x"), 1765000000);
         assert!(expiry_of("https://example.com/a") > 0);
+    }
+
+    #[test]
+    fn waits_for_the_user_without_limit() {
+        assert!(timeout_of("resolve").is_some() && timeout_of("load").is_some());
+        for cmd in ["installApk", "saveDocument", "openDocument"] {
+            assert!(timeout_of(cmd).is_none(), "{cmd}");
+        }
     }
 
     #[tokio::test]

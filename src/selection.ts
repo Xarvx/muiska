@@ -13,6 +13,8 @@ export function setupSelection(o: {
   queue: (rows: TrackRow[]) => void;
   download: (rows: TrackRow[]) => void;
   remove: (indexes: number[]) => void;
+  /** Se acabó de seleccionar (o se canceló). */
+  ended?: () => void;
 }) {
   const picked = new Set<number>();
   let on = false;
@@ -26,8 +28,8 @@ export function setupSelection(o: {
     o.list.querySelectorAll<HTMLElement>(".trk").forEach((li) => {
       const yes = on && picked.has(Number(li.dataset.index));
       li.classList.toggle("is-picked", yes);
-      if (on) li.setAttribute("aria-selected", String(yes));
-      else li.removeAttribute("aria-selected");
+      if (!on) li.removeAttribute("aria-selected");
+      else if (li.ariaSelected !== String(yes)) li.ariaSelected = String(yes);
     });
     const n = picked.size;
     q("count").textContent = n === 1 ? "1 SELECCIONADA" : `${n} SELECCIONADAS`;
@@ -42,6 +44,7 @@ export function setupSelection(o: {
     picked.clear();
     anchor = -1;
     paint();
+    if (o.ended) queueMicrotask(o.ended);
   }
   function toggle(i: number) {
     on = true;
@@ -85,6 +88,8 @@ export function setupSelection(o: {
     },
     clear,
     toggle,
+    /** Han llegado filas nuevas a la lista. */
+    repaint: () => on && paint(),
     /** Clic en una fila. `true` si fue para seleccionar (y no para reproducir). */
     click(i: number, e: MouseEvent): boolean {
       if (e.shiftKey && (on || anchor >= 0)) range(i);

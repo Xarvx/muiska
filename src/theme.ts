@@ -12,6 +12,7 @@
 
 import { coverColor, legibleOn, parseHex, toHex, type RGB } from "./accent";
 import { BASE_ACCENT, onSettings, settings, type Scheme } from "./settings";
+import { tellAll } from "./store";
 
 /** Tokens de color públicos; los demás (tipografía, tiempos, medidas) viven en styles.css. */
 export const THEME_TOKENS = [
@@ -96,7 +97,7 @@ function apply() {
   };
   const changed = !state || (Object.keys(next) as (keyof ThemeState)[]).some((k) => next[k] !== state![k]);
   state = next;
-  if (changed) listeners.forEach((f) => f(next));
+  if (changed) tellAll(listeners, next);
 }
 
 /** La carátula que suena ahora (null = nada sonando). Solo influye en modo «cover». */
@@ -115,8 +116,9 @@ export function setCover(url: string | null) {
 
 export const themeState = (): ThemeState => state!;
 
-export function onTheme(f: (s: ThemeState) => void) {
+export function onTheme(f: (s: ThemeState) => void): () => void {
   listeners.add(f);
+  return () => void listeners.delete(f);
 }
 
 /** Acento que tendría `hex` en el esquema activo (para mostrar la muestra ya ajustada). */

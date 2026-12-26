@@ -22,6 +22,26 @@ function button(label: string, cls: string, run: () => void) {
   b.addEventListener("click", run);
   return b;
 }
+function codeInput(label: string) {
+  const c = el("input");
+  c.placeholder = "Código";
+  c.inputMode = "numeric";
+  c.maxLength = 4;
+  c.setAttribute("aria-label", label);
+  return c;
+}
+/** Formulario que se envía con Enter o con su botón. */
+function pairForm(cls: string, inputs: HTMLInputElement[], btn: string, run: () => void) {
+  const f = el("form", cls);
+  const go = el("button", btn, "Vincular");
+  go.type = "submit";
+  f.append(...inputs, go);
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    run();
+  });
+  return f;
+}
 
 export function setupDevices(o: {
   remote: Remote;
@@ -35,107 +55,98 @@ export function setupDevices(o: {
   let status: LanStatus | null = null;
   let devices: LanDevice[] = [];
   let codeTimer = 0;
-  /** Equipo al que se está vinculando (muestra el campo del código). */
-  let pairingWith: string | null = null;
+  /** Equipo al que se está vinculando y el campo donde se escribe su código. */
+  let pairing: { id: string; form: HTMLElement } | null = null;
 
   const fail = (err: unknown) => o.toast(errMessage(err));
+
+  // Los avisos de la red llegan mientras se escribe: lo fijo se crea una sola vez y solo se rehace
+  // la lista de equipos.
+  const vis = el("div", "setting");
+  const visText = el("div", "setting__text");
+  visText.append(
+    el("div", "setting__label", "Visible en la red local"),
+    el("p", "setting__hint", "Otros dispositivos con Muiska en tu Wi-Fi pueden encontrar este, vincularse y controlarlo."),
+  );
+  const sw = button("", "switch", () => void lan.enable(!status?.enabled).then(load).catch(fail));
+  sw.setAttribute("role", "switch");
+  sw.setAttribute("aria-label", "Visible en la red local");
+  vis.append(visText, sw);
+
+  const nameRow = el("div", "setting");
+  const nameText = el("div", "setting__text");
+  const where = el("p", "meta");
+  nameText.append(el("div", "setting__label", "Nombre de este dispositivo"), where);
+  const name = el("input", "dev__name");
+  name.maxLength = 40;
+  name.setAttribute("aria-label", "Nombre de este dispositivo");
+  name.addEventListener("change", () => void lan.setName(name.value).then((st) => (status = st)).catch(fail));
+  nameRow.append(nameText, name);
+
+  // Código para que otro se vincule con este.
+  const codeBox = el("div", "dev__code");
+  const showCode = button("Mostrar código", "btn-ghost btn-ghost--accent", () =>
+    void lan
+      .startPairing()
+      .then(() => {
+        clearTimeout(codeTimer);
+        codeTimer = window.setTimeout(() => void load(), 121_000);
+        return load();
+      })
+      .catch(fail),
+  );
+
+  const listTitle = el("h3", "dev__sub section-title", "Dispositivos");
+  const list = el("div", "devs");
+
+  // Por IP (redes que bloquean el descubrimiento).
+  const ip = el("input");
+  ip.placeholder = "IP del otro dispositivo (ej. 192.168.1.20)";
+  ip.setAttribute("aria-label", "IP del otro dispositivo");
+  const ipCode = codeInput("Código de vinculación");
+  const byIp = el("details", "dev__more");
+  byIp.append(
+    el("summary", "", "¿No aparece? Vincular por IP"),
+    el("p", "setting__hint dev__tip", "Los dos deben estar en la misma Wi-Fi con «Visible en la red local» activado. En Windows, el firewall bloquea Muiska si la red está marcada como pública: permite Muiska cuando Windows lo pregunte o marca tu Wi-Fi como red privada."),
+    pairForm("dev__manual", [ip, ipCode], "btn-ghost", () => void pair(ip.value, ipCode.value)),
+  );
 
   async function load() {
     try {
       [status, devices] = await Promise.all([lan.status(), lan.devices()]);
     } catch (err) {
       status = null;
-      devices = [];
       root.replaceChildren(el("p", "setting__hint", errMessage(err)));
       return;
     }
-    render();
+    render(status);
   }
 
-  function render() {
-    if (!status) return;
-    const s = status;
-    const nodes: HTMLElement[] = [];
-
-    // Visible en la red.
-    const vis = el("div", "setting");
-    const txt = el("div", "setting__text");
-    txt.append(
-      el("div", "setting__label", "Visible en la red local"),
-      el("p", "setting__hint", "Otros dispositivos con Muiska en tu Wi-Fi pueden encontrar este, vincularse y controlarlo."),
-    );
-    const sw = button("", "switch", () => void lan.enable(!s.enabled).then((st) => ((status = st), void load())).catch(fail));
-    sw.setAttribute("role", "switch");
+  function render(s: LanStatus) {
     sw.setAttribute("aria-checked", String(s.enabled));
-    sw.setAttribute("aria-label", "Visible en la red local");
-    vis.append(txt, sw);
-    nodes.push(vis);
-
-    // Nombre.
-    const nameRow = el("div", "setting");
-    const nameTxt = el("div", "setting__text");
-    nameTxt.append(el("div", "setting__label", "Nombre de este dispositivo"), el("p", "meta", s.enabled && s.port ? `${s.ips.join(" · ") || "SIN IP"} · PUERTO ${s.port}` : "NO VISIBLE"));
-    const name = el("input", "dev__name");
+    where.textContent = s.enabled && s.port ? `${s.ips.join(" · ") || "SIN IP"} · PUERTO ${s.port}` : "NO VISIBLE";
     // El nombre por defecto del teléfono se guarda en español; se muestra en el idioma de la app.
-    name.value = s.name === "Teléfono Android" ? t(s.name) : s.name;
-    name.maxLength = 40;
-    name.setAttribute("aria-label", "Nombre de este dispositivo");
-    name.addEventListener("change", () => void lan.setName(name.value).then((st) => (status = st)).catch(fail));
-    nameRow.append(nameTxt, name);
-    nodes.push(nameRow);
-
-    if (s.enabled) {
-      // Código para que otro se vincule con este.
-      const codeBox = el("div", "dev__code");
-      if (s.code) {
-        codeBox.append(el("span", "meta", "CÓDIGO DE VINCULACIÓN"), el("span", "dev__digits", s.code), el("span", "setting__hint", "Escríbelo en el otro dispositivo. Caduca en 2 minutos."));
-      } else {
-        codeBox.append(
-          el("span", "setting__hint", "Para vincular otro dispositivo con este, muestra un código y escríbelo allí."),
-          button("Mostrar código", "btn-ghost btn-ghost--accent", () =>
-            void lan.startPairing().then(() => {
-              void load();
-              clearTimeout(codeTimer);
-              codeTimer = window.setTimeout(() => void load(), 121_000);
-            }),
-          ),
-        );
-      }
-      nodes.push(codeBox);
-
-      // Lista.
-      const list = el("div", "devs");
-      if (!devices.length) list.append(el("p", "setting__hint", "Buscando otros dispositivos… Abre Muiska en el otro equipo y activa «Visible en la red local»."));
-      for (const d of devices) list.append(deviceRow(d));
-      nodes.push(el("h3", "dev__sub section-title", "Dispositivos"), list);
-
-      // Por IP (redes que bloquean el descubrimiento).
-      const manual = el("form", "dev__manual");
-      const ip = el("input");
-      ip.placeholder = "IP del otro dispositivo (ej. 192.168.1.20)";
-      ip.setAttribute("aria-label", "IP del otro dispositivo");
-      const code = el("input");
-      code.placeholder = "Código";
-      code.inputMode = "numeric";
-      code.maxLength = 4;
-      code.setAttribute("aria-label", "Código de vinculación");
-      const go = el("button", "btn-ghost", "Vincular");
-      go.type = "submit";
-      manual.append(ip, code, go);
-      manual.addEventListener("submit", (e) => {
-        e.preventDefault();
-        void pair(ip.value, code.value);
-      });
-      const det = el("details", "dev__more");
-      det.append(
-        el("summary", "", "¿No aparece? Vincular por IP"),
-        el("p", "setting__hint dev__tip", "Los dos deben estar en la misma Wi-Fi con «Visible en la red local» activado. En Windows, el firewall bloquea Muiska si la red está marcada como pública: permite Muiska cuando Windows lo pregunte o marca tu Wi-Fi como red privada."),
-        manual,
-      );
-      nodes.push(det);
-    }
-    root.replaceChildren(...nodes);
+    if (document.activeElement !== name) name.value = s.name === "Teléfono Android" ? t(s.name) : s.name;
+    if (s.code) codeBox.replaceChildren(el("span", "meta", "CÓDIGO DE VINCULACIÓN"), el("span", "dev__digits", s.code), el("span", "setting__hint", "Escríbelo en el otro dispositivo. Caduca en 2 minutos."));
+    else codeBox.replaceChildren(el("span", "setting__hint", "Para vincular otro dispositivo con este, muestra un código y escríbelo allí."), showCode);
+    for (const n of [codeBox, listTitle, list, byIp]) n.hidden = !s.enabled;
+    if (!root.contains(vis)) root.replaceChildren(vis, nameRow, codeBox, listTitle, list, byIp);
+    renderList();
   }
+
+  /** Mover el campo del código lo deja sin foco: la lista espera a que se termine de escribir. */
+  let listTimer = 0;
+  function renderList() {
+    clearTimeout(listTimer);
+    if (pairing?.form.contains(document.activeElement)) return;
+    if (devices.length) list.replaceChildren(...devices.map(deviceRow));
+    else list.replaceChildren(el("p", "setting__hint", "Buscando otros dispositivos… Abre Muiska en el otro equipo y activa «Visible en la red local»."));
+  }
+  // Con margen: si lo que quita el foco es pulsar «Vincular», ese clic tiene que llegar.
+  list.addEventListener("focusout", () => {
+    clearTimeout(listTimer);
+    listTimer = window.setTimeout(renderList, 400);
+  });
 
   function deviceRow(d: LanDevice) {
     const row = el("div", "dev" + (d.online ? "" : " is-off"));
@@ -151,36 +162,29 @@ export function setupDevices(o: {
     if (d.paired) {
       acts.append(
         button("Controlar", "btn-ghost btn-ghost--tonal", () => void o.remote.control(d.id).catch(fail)),
-        button("Olvidar", "btn-ghost btn-ghost--danger", () => void lan.forget(d.id).then(load)),
+        button("Olvidar", "btn-ghost btn-ghost--danger", () => void lan.forget(d.id).then(load).catch(fail)),
       );
-    } else if (pairingWith === d.id) {
-      const f = el("form", "dev__pair");
-      const c = el("input");
-      c.placeholder = "Código";
-      c.inputMode = "numeric";
-      c.maxLength = 4;
-      c.setAttribute("aria-label", `Código que muestra ${d.name}`);
-      const ok = el("button", "btn-ghost btn-ghost--accent", "Vincular");
-      ok.type = "submit";
-      f.append(c, ok);
-      f.addEventListener("submit", (e) => {
-        e.preventDefault();
-        void pair(d.addr ?? "", c.value);
-      });
-      acts.append(f);
-      queueMicrotask(() => c.focus());
-    } else {
-      acts.append(button("Vincular", "btn-ghost btn-ghost--accent", () => ((pairingWith = d.id), render())));
-    }
+    } else if (pairing?.id === d.id) acts.append(pairing.form);
+    else acts.append(button("Vincular", "btn-ghost btn-ghost--accent", () => startPairing(d)));
     row.append(icon, text, acts);
     return row;
+  }
+
+  function startPairing(d: LanDevice) {
+    const code = codeInput(`Código que muestra ${d.name}`);
+    // Se mira la dirección al enviar: puede haber cambiado mientras se escribía.
+    const form = pairForm("dev__pair", [code], "btn-ghost btn-ghost--accent", () => void pair(devices.find((x) => x.id === d.id)?.addr ?? "", code.value));
+    pairing = { id: d.id, form };
+    renderList();
+    code.focus();
   }
 
   async function pair(addr: string, code: string) {
     if (!addr.trim() || !/^\d{4}$/.test(code.trim())) return o.toast("Escribe la IP y el código de 4 cifras");
     try {
-      const p = await lan.pair(addr, code);
-      pairingWith = null;
+      const p = await lan.pair(addr.trim(), code.trim());
+      pairing = null;
+      ip.value = ipCode.value = "";
       o.toast(`Vinculado con ${p.name}`, "ok");
       await load();
     } catch (err) {
@@ -189,8 +193,7 @@ export function setupDevices(o: {
   }
 
   void listen("lan-devices", () => {
-    if (!root.isConnected || root.closest("[hidden]")) return;
-    void load();
+    if (root.isConnected && !root.closest("[hidden]")) void load();
   });
   void listen<{ id: string; name: string }>("lan-paired", (e) => {
     o.toast(`${e.payload.name} se ha vinculado`, "ok");

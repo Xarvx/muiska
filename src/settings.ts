@@ -1,4 +1,5 @@
 // Ajustes de la app (locales, en localStorage). Cada cambio se aplica al momento.
+import { put, tellAll } from "./store";
 
 export type Motion = "full" | "subtle" | "off";
 export type Speed = "normal" | "fast";
@@ -86,9 +87,9 @@ function apply() {
 
 export function setSetting<K extends keyof Settings>(key: K, value: Settings[K]) {
   settings[key] = value;
-  localStorage.setItem(KEY, JSON.stringify(settings));
+  put(KEY, JSON.stringify(settings));
   apply();
-  listeners.forEach((f) => f(settings, key));
+  tellAll(listeners, settings, key);
 }
 
 export function onSettings(f: (s: Settings, changed: keyof Settings | null) => void) {

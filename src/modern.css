@@ -14,7 +14,6 @@
   --tone-1: color-mix(in srgb, var(--accent) 5%, var(--surface-1));
   --tone-2: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
   --tone-3: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
-  --on-tone: var(--text-primary);
 }
 
 /* ---------- Rail y navegación ---------- */

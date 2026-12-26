@@ -72,16 +72,20 @@ fn stamp() -> String {
     format!("{} {:02}:{:02}:{:02}Z", crate::backup_io::today(), s / 3600, s / 60 % 60, s % 60)
 }
 
-/// Últimas `lines` líneas del registro.
+/// Últimas `lines` líneas del registro (con las del archivo anterior si acaba de rotar).
 pub fn tail(lines: usize) -> String {
     let Some(log) = LOG.get() else { return String::new() };
     let path = log.lock().unwrap_or_else(|e| e.into_inner()).path.clone();
-    let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let read = |p: &Path| std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let mut text = read(&path);
+    if text.lines().count() < lines {
+        text = read(&path.with_file_name("muiska.1.log")) + &text;
+    }
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Quita lo que identifica al usuario: parámetros de URLs, direcciones IPv4 y su carpeta.
+/// Quita lo que identifica al usuario: parámetros de URLs, direcciones IP y su carpeta.
 pub fn redact(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -100,14 +104,44 @@ pub fn redact(s: &str) -> String {
         rest = &tail[end..];
     }
     out.push_str(rest);
-    let out = mask_ips(&out);
+    let out = mask_ipv6(&mask_ipv4(&out));
     match std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
-        Ok(home) if home.len() > 3 => out.replace(&home, "~"),
+        Ok(home) => hide_home(out, &home),
         _ => out,
     }
 }
 
-fn mask_ips(s: &str) -> String {
+/// La carpeta del usuario, tal cual, con `/` o con las barras dobladas (así la escriben los errores).
+fn hide_home(s: String, home: &str) -> String {
+    if home.len() <= 3 {
+        return s;
+    }
+    [home.to_owned(), home.replace('\\', "/"), home.replace('\\', "\\\\")].iter().fold(s, |s, h| s.replace(h.as_str(), "~"))
+}
+
+fn mask_ipv6(s: &str) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == ':';
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(word) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let end = tail.find(|c| !word(c)).unwrap_or(tail.len());
+        // Palabra entera: «std::env» no es una dirección aunque «d::e» lo sería.
+        let token = tail[..end].trim_end_matches(':');
+        if token.contains(':') && token.parse::<std::net::Ipv6Addr>().is_ok() {
+            out.push_str("x::x");
+            out.push_str(&tail[token.len()..end]);
+        } else {
+            out.push_str(&tail[..end]);
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn mask_ipv4(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut run = String::new();
     let flush = |run: &mut String, out: &mut String| {
@@ -134,7 +168,7 @@ fn mask_ips(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redact;
+    use super::{hide_home, redact};
 
     #[test]
     fn hides_query_strings_and_ips() {
@@ -144,6 +178,14 @@ mod tests {
         );
         assert_eq!(redact("conecta con 192.168.1.20:47821."), "conecta con x.x.x.x:47821.");
         assert_eq!(redact("yt-dlp 2026.12.12 listo"), "yt-dlp 2026.12.12 listo");
+        assert_eq!(redact("de [2800:e2:80::1a]:443 a fe80::1%eth0: nada"), "de [x::x]:443 a x::x%eth0: nada");
+        assert_eq!(redact("std::env a las 04:56:12"), "std::env a las 04:56:12");
         assert_eq!(redact("https://github.com/a/b y nada más"), "https://github.com/a/b y nada más");
+    }
+
+    #[test]
+    fn hides_the_home_folder_however_it_is_written() {
+        let s = r#"C:\Users\ana\a.db "C:\\Users\\ana\\b" C:/Users/ana/c"#;
+        assert_eq!(hide_home(s.into(), r"C:\Users\ana"), r#"~\a.db "~\\b" ~/c"#);
     }
 }

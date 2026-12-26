@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, errMessage, type AppUpdate } from "./api";
 import { onSettings, settings } from "./settings";
 import { lang } from "./i18n";
+import { put } from "./store";
 import changelog from "../CHANGELOG.md?raw";
 
 const FIRST_CHECK = 12_000;
@@ -187,7 +188,7 @@ export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") =
   }
 
   function dismiss(until: number) {
-    if (found) localStorage.setItem(LATER_KEY, JSON.stringify({ version: found.version, until }));
+    if (found) put(LATER_KEY, JSON.stringify({ version: found.version, until }));
     box.hidden = true;
   }
   function dismissed(version: string) {
@@ -223,7 +224,7 @@ export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") =
     }
     try {
       found = await api.appUpdateCheck();
-      localStorage.setItem(LAST_KEY, String(Date.now()));
+      put(LAST_KEY, String(Date.now()));
       if (found && (manual || !dismissed(found.version))) show(found);
       if (manual) {
         status.dataset.tone = "ok";
@@ -301,7 +302,7 @@ export function setupUpdates(o: { toast: (text: string, tone?: "ok" | "error") =
     /** Tras actualizarse, enseña una vez qué cambió. */
     announce(version: string) {
       const before = localStorage.getItem(RUNNING_KEY);
-      localStorage.setItem(RUNNING_KEY, version);
+      put(RUNNING_KEY, version);
       if (before && newer(version, before) && !showNews(version, before)) o.toast(`Muiska se actualizó a la ${version}`, "ok");
     },
     handleBack(): boolean {

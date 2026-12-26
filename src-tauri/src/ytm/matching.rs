@@ -126,7 +126,7 @@ fn version_penalty(wanted: &str, cand: &str) -> f64 {
 }
 
 /// Quita sufijos que Spotify y YouTube escriben distinto: "(feat. …)",
-/// " - 2009 Remaster", "[Official Video]", etc.
+/// " - 2009 Remaster", "[Official Video]", etc. Si no queda nada («(Untitled)»), lo deja como está.
 pub(crate) fn strip_noise(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0u32;
@@ -143,7 +143,8 @@ pub(crate) fn strip_noise(s: &str) -> String {
         Some(i) => &out[..i],
         None => &out,
     };
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { s.trim().to_owned() } else { out }
 }
 
 fn clean_title(s: &str) -> String {
@@ -258,6 +259,8 @@ mod tests {
     fn query_uses_primary_artist() {
         let w = Wanted { title: "VOGUE (feat. Tame Impala)", artists: "Don Toliver, Tame Impala", duration_ms: 0 };
         assert_eq!(search_query(&w), "VOGUE Don Toliver");
+        let w = Wanted { title: "(Untitled)", artists: "Yo", duration_ms: 0 };
+        assert_eq!(search_query(&w), "(Untitled) Yo");
     }
 
     #[test]

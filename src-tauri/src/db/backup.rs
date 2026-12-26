@@ -184,8 +184,11 @@ pub async fn import(pool: &SqlitePool, b: &Backup) -> AppResult<ImportSummary> {
         .fetch_one(&mut *tx)
         .await?;
 
-        if let Some(c) = &p.custom_cover {
-            super::custom_cover::put(&mut tx, pid, c).await?;
+        match p.custom_cover.as_deref().map(super::custom_cover::decode) {
+            Some(Ok(image)) => super::custom_cover::put(&mut tx, pid, image).await?,
+            // Una imagen dañada no impide recuperar todo lo demás.
+            Some(Err(e)) => crate::applog!("[respaldo] portada de «{}» descartada: {e}", p.name),
+            None => {}
         }
         sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1").bind(pid).execute(&mut *tx).await?;
 

@@ -64,7 +64,7 @@ export function setupLyrics(o: { player: Player; panel: HTMLElement; button: HTM
   let userScrollUntil = 0;
   let req = 0;
 
-  const keyOf = (t: TrackRow) => `${t.id}:${t.videoId ?? ""}:${t.title}`;
+  const keyOf = (t: TrackRow) => `${t.id}:${t.title}`;
 
   function render() {
     active = -1;
@@ -194,6 +194,9 @@ export function setupLyrics(o: { player: Player; panel: HTMLElement; button: HTM
   player.on("trackChange", () => {
     if (!panel.hidden) void load();
     else forTrack = null;
+  });
+  window.addEventListener("online", () => {
+    if (!panel.hidden && state.kind === "error") void load();
   });
   player.on("timeUpdate", ({ currentTime, duration }) => {
     sync(currentTime);

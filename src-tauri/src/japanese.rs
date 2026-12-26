@@ -123,9 +123,12 @@ impl Dict {
         for (pos, c) in s.char_indices() {
             let end = pos + c.len_utf8();
             let want = &s.as_bytes()[..end];
-            let cut = |b: &[u8]| b[..b.len().min(end)].to_vec();
-            lo += partition(lo, hi, |i| cut(self.surface(i)).as_slice() < want);
-            hi = lo + partition(lo, hi, |i| cut(self.surface(i)).as_slice() <= want);
+            let cut = |i: usize| {
+                let b = self.surface(i);
+                &b[..b.len().min(end)]
+            };
+            lo += partition(lo, hi, |i| cut(i) < want);
+            hi = lo + partition(lo, hi, |i| cut(i) <= want);
             if lo >= hi {
                 return;
             }

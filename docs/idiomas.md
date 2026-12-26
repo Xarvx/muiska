@@ -12,9 +12,9 @@ Muiska está en **español** (el idioma fuente) e **inglés**. El usuario elige 
   los atributos `aria-label`, `title`, `placeholder` y `alt` que la app pone en pantalla, también lo
   que aparece después (menús, avisos, errores que llegan de Rust o de Android).
 - **Huecos.** Una clave con `{0}`, `{1}`… es un patrón: `"Vinculado con {0}": "Paired with {0}"`.
-  Lo que ocupa el hueco se traduce también si es un texto conocido. Desde código:
-  `t("Tema guardado: «{0}»", { 0: nombre })`.
-- **Lo que no se traduce:** títulos, artistas, letras y nombres de playlists. En el HTML van dentro de
+  Lo que ocupa el hueco se traduce también si es un texto conocido, salvo entre comillas («{0}»):
+  ahí va un nombre y se deja como está. Desde código: `t("Tema guardado: «{0}»", { 0: nombre })`.
+- **Lo que no se traduce:** títulos, artistas, letras y nombres de playlists y de temas. En el HTML van dentro de
   un elemento con `translate="no"`; lo que se pinta desde código se excluye por clase (lista `CONTENT`
   en `src/i18n.ts`).
 - **Contenido de YouTube Music.** Inicio, géneros y listas se piden en el idioma de la interfaz

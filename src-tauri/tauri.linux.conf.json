@@ -1,8 +1,34 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": {
+        "media-src": "'self' http://127.0.0.1:* blob:"
+      }
+    }
+  },
   "bundle": {
-    "externalBin": [
-      "binaries/yt-dlp"
-    ]
+    "targets": ["deb", "appimage"],
+    "category": "Music",
+    "shortDescription": "Reproductor de música: playlists de Spotify y YouTube Music",
+    "longDescription": "Importa playlists públicas de Spotify, busca y reproduce desde YouTube Music, enseña la letra sincronizada, descarga para escuchar sin conexión y pasa la música a otros dispositivos de la red. Sin cuentas ni anuncios.",
+    "homepage": "https://github.com/Xarvx/muiska",
+    "license": "GPL-3.0-or-later",
+    "linux": {
+      "deb": {
+        "section": "sound",
+        "depends": ["gstreamer1.0-plugins-good"],
+        "recommends": ["xdg-desktop-portal"],
+        "files": {
+          "/usr/libexec/Muiska/yt-dlp": "binaries/yt-dlp-dir"
+        }
+      },
+      "appimage": {
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/libexec/Muiska/yt-dlp": "binaries/yt-dlp-dir"
+        }
+      }
+    }
   }
 }

@@ -11,11 +11,14 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 
@@ -38,6 +41,16 @@ object StreamHeaders {
   }
 }
 
+/** Una URL caducada o revocada (403, 404, 410) no se arregla insistiendo: cuanto antes se sepa,
+ *  antes se pide otra. El resto (cortes de red) sigue con los reintentos de ExoPlayer. */
+private class LoadErrors : DefaultLoadErrorHandlingPolicy() {
+  override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+    val http = (info.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+    if (http != 403 && http != 404 && http != 410) return super.getRetryDelayMsFor(info)
+    return if (info.errorCount > 1) C.TIME_UNSET else 0L
+  }
+}
+
 /**
  * Reproductor único de la app (ExoPlayer). Vive mientras viva el proceso: lo usan el
  * plugin (órdenes desde la UI) y `PlaybackService` (notificación, pantalla de bloqueo,
@@ -49,6 +62,15 @@ object NativePlayer {
 
   /** Destino de los eventos hacia la UI (lo fija el plugin). */
   var sink: ((JSONObject) -> Unit)? = null
+
+  /** ¿Se ve la app? Con la pantalla apagada basta contar por dónde va de vez en cuando. */
+  var visible = true
+    set(value) {
+      if (field == value) return
+      field = value
+      main.removeCallbacks(ticker)
+      ticker.run()
+    }
 
   fun runOnMain(block: () -> Unit) {
     if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
@@ -71,7 +93,9 @@ object NativePlayer {
     )
     val player = ExoPlayer.Builder(app)
       // DefaultDataSource: `file://` (descargas) del disco y el resto por OkHttp.
-      .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http)))
+      .setMediaSourceFactory(
+        DefaultMediaSourceFactory(DefaultDataSource.Factory(app, http)).setLoadErrorHandlingPolicy(LoadErrors())
+      )
       .setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
         /* handleAudioFocus = */ true,
@@ -123,7 +147,7 @@ object NativePlayer {
   private val ticker = object : Runnable {
     override fun run() {
       emitState()
-      if (exo?.isPlaying == true) main.postDelayed(this, 500)
+      if (exo?.isPlaying == true) main.postDelayed(this, if (visible) 500 else 5000)
     }
   }
 
@@ -161,10 +185,12 @@ object NativePlayer {
       .apply { if (!artwork.isNullOrBlank()) setArtworkUri(Uri.parse(artwork)) }
       .build()
 
-  fun load(context: Context, url: String, meta: MediaMetadata, startMs: Long, play: Boolean) {
-    // El servicio da la notificación y mantiene vivo el proceso con la pantalla apagada.
-    context.startService(Intent(context, PlaybackService::class.java))
+  fun load(context: Context, url: String, meta: MediaMetadata, startMs: Long, play: Boolean, volume: Float) {
+    // El servicio da la notificación y mantiene vivo el proceso con la pantalla apagada. En
+    // segundo plano (p. ej. al pasar la música desde otro equipo) Android puede negarse.
+    runCatching { context.startService(Intent(context, PlaybackService::class.java)) }
     val p = get(context)
+    p.volume = volume
     p.setMediaItem(MediaItem.Builder().setMediaId("current").setUri(url).setMediaMetadata(meta).build(), startMs)
     p.prepare()
     p.playWhenReady = play
@@ -176,12 +202,22 @@ object NativePlayer {
    */
   fun setNext(token: String?, url: String?, meta: MediaMetadata?, repeatOne: Boolean) {
     val p = exo ?: return
+    p.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     val cur = p.currentMediaItemIndex
-    if (p.mediaItemCount > cur + 1) p.removeMediaItems(cur + 1, p.mediaItemCount)
+    if (p.mediaItemCount > cur + 1) {
+      // La misma que ya estaba: quitarla y ponerla tiraría lo que lleva descargado.
+      val had = p.getMediaItemAt(cur + 1)
+      if (p.mediaItemCount == cur + 2 && had.mediaId == token && had.localConfiguration?.uri.toString() == url) return
+      p.removeMediaItems(cur + 1, p.mediaItemCount)
+    }
     if (token != null && url != null && meta != null && p.mediaItemCount > 0) {
       p.addMediaItem(MediaItem.Builder().setMediaId(token).setUri(url).setMediaMetadata(meta).build())
     }
-    p.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+  }
+
+  /** Reproduce: desde el principio si había terminado y reconectando si se paró por un fallo. */
+  fun play() {
+    Util.handlePlayButtonAction(exo)
   }
 
   fun updateMetadata(meta: MediaMetadata) {

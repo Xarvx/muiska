@@ -9,6 +9,7 @@ pub mod matching;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Idioma del contenido de descubrimiento (Inicio, géneros, listas): sigue al de la interfaz.
 static CONTENT_EN: AtomicBool = AtomicBool::new(false);
@@ -24,7 +25,7 @@ pub fn set_content_lang(lang: &str) -> bool {
     CONTENT_EN.swap(en, Ordering::Relaxed) != en
 }
 
-use rustypipe::client::RustyPipe;
+use rustypipe::client::{RustyPipe, RustyPipeQuery};
 use rustypipe::model::TrackItem;
 
 use crate::db::YtMatch;
@@ -35,7 +36,9 @@ use matching::{Candidate, Wanted};
 const CANDIDATES_PER_SEARCH: usize = 8;
 
 pub struct YtMusic {
-    pub(crate) rp: RustyPipe,
+    rp: RustyPipe,
+    /// Ya se consiguió el identificador de visitante que llevan las consultas.
+    visitor: tokio::sync::OnceCell<()>,
 }
 
 impl YtMusic {
@@ -45,12 +48,35 @@ impl YtMusic {
             // No ejecutar binarios externos ni escribir informes de depuración.
             .no_botguard()
             .no_reporter()
-            .timeout(std::time::Duration::from_secs(20));
+            .timeout(Duration::from_secs(20));
         b = match storage_dir {
             Some(dir) => b.storage_dir(dir),
             None => b.no_storage(),
         };
-        Ok(Self { rp: b.build().map_err(yt_err)? })
+        Ok(Self { rp: b.build().map_err(yt_err)?, visitor: Default::default() })
+    }
+
+    /// Una consulta lista para usar; hay que esperarla con [`calm`].
+    ///
+    /// Las consultas llevan un identificador de visitante que rustypipe saca de la portada de YouTube
+    /// Music. Con varias a la vez nada más abrir, cada una lo pedía por su cuenta y YouTube contestaba
+    /// a alguna con una redirección. Aquí se pide una sola vez para todas, y se insiste.
+    pub(crate) async fn query(&self) -> AppResult<RustyPipeQuery> {
+        let q = self.rp.query();
+        let visitor = self.visitor.get_or_try_init(async || {
+            let mut waits = [400, 1500].into_iter();
+            loop {
+                match (calm(q.get_visitor_data(false)).await, waits.next()) {
+                    (Ok(_), _) => return Ok(()),
+                    (Err(AppError::YouTube(_)), Some(ms)) => tokio::time::sleep(Duration::from_millis(ms)).await,
+                    (Err(e), _) => return Err(e),
+                }
+            }
+        });
+        // Si la red no contesta, las que hacen cola no esperan una detrás de otra.
+        let offline = |_| Err(AppError::Offline("no hay conexión con YouTube".into()));
+        tokio::time::timeout(Duration::from_secs(25), visitor).await.unwrap_or_else(offline)?;
+        Ok(q)
     }
 
     /// Busca la pista y devuelve la mejor coincidencia, si supera el umbral.
@@ -90,13 +116,13 @@ impl YtMusic {
     }
 
     async fn candidates(&self, q: &str, w: &Wanted<'_>) -> AppResult<Vec<Candidate>> {
-        let query = self.rp.query();
-        let songs = query.music_search_tracks(q).await.map_err(yt_err)?;
+        let query = self.query().await?;
+        let songs = calm(query.music_search_tracks(q)).await?;
         let mut candidates: Vec<Candidate> =
             songs.items.items.into_iter().take(CANDIDATES_PER_SEARCH).map(to_candidate).collect();
         let good_enough = matching::best(w, &candidates).is_some_and(|(_, s)| s >= 0.8);
         if !good_enough {
-            if let Ok(videos) = query.music_search_videos(q).await {
+            if let Ok(videos) = calm(query.music_search_videos(q)).await {
                 candidates.extend(videos.items.items.into_iter().take(CANDIDATES_PER_SEARCH).map(to_candidate));
             }
         }
@@ -127,8 +153,63 @@ pub(crate) fn upscale_thumbnail(url: &str) -> String {
     }
 }
 
-pub(crate) fn yt_err(e: rustypipe::error::Error) -> AppError {
+fn yt_err(e: rustypipe::error::Error) -> AppError {
     let msg = e.to_string();
     if crate::error::looks_offline(&msg) { AppError::Offline("no hay conexión con YouTube".into()) } else { AppError::YouTube(msg) }
+}
+
+/// Espera una respuesta de rustypipe. Cuando no consigue su identificador de visitante (sin conexión,
+/// por ejemplo) no da un error: se cae con un `unwrap`, y quien esperase el comando se quedaría
+/// esperando para siempre. Aquí esa caída pasa a ser un error más.
+pub(crate) async fn calm<T>(answer: impl Future<Output = Result<T, rustypipe::error::Error>>) -> AppResult<T> {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let mut answer = std::pin::pin!(answer);
+    std::future::poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx))) {
+        Ok(poll) => poll.map(|r| r.map_err(yt_err)),
+        Err(panic) => {
+            let why = panic.downcast_ref::<String>().map_or("", String::as_str);
+            // `reqwest::Error { kind: Request, … }`: no se pudo ni hacer la petición.
+            let offline = why.contains("kind: Request") || crate::error::looks_offline(why);
+            std::task::Poll::Ready(Err(if offline {
+                AppError::Offline("no hay conexión con YouTube".into())
+            } else {
+                AppError::YouTube("no contestó como se esperaba; inténtalo de nuevo".into())
+            }))
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_crash_inside_rustypipe_is_just_an_error() {
+        let crash = async |why: &str| {
+            calm(async {
+                tokio::task::yield_now().await;
+                panic!("called `Result::unwrap()` on an `Err` value: {why}");
+                #[allow(unreachable_code)]
+                Ok(())
+            })
+            .await
+        };
+        let e = crash("Extraction(InvalidData(\"Could not get visitor data, status: 302 Found\"))").await;
+        assert!(matches!(e, Err(AppError::YouTube(_))));
+        let e = crash("Http(reqwest::Error { kind: Request, url: \"https://music.youtube.com/\" })").await;
+        assert!(matches!(e, Err(AppError::Offline(_))));
+        assert_eq!(calm(async { Ok(7) }).await.unwrap(), 7);
+    }
+
+    /// Lo primero que se hace al abrir: una búsqueda (4 consultas) con sugerencias a la vez.
+    #[tokio::test]
+    #[ignore = "usa la red"]
+    async fn survives_a_burst_right_after_opening() {
+        let yt = YtMusic::new(None).unwrap();
+        let (a, b, c) = tokio::join!(yt.search_all("Daft Punk"), yt.suggest("daft"), yt.charts());
+        assert!(!a.unwrap().tracks.is_empty() && !b.unwrap().is_empty());
+        c.unwrap();
+    }
 }
 

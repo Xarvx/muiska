@@ -106,14 +106,11 @@ async fn upsert_track(tx: &mut Transaction<'_, Sqlite>, t: &SpotifyTrack, ts: i6
 
 /// Ids de las pistas ya conocidas, por URI.
 pub async fn known_tracks(pool: &SqlitePool, uris: &[String]) -> AppResult<HashMap<String, i64>> {
-    let mut out = HashMap::new();
-    for u in uris {
-        let row: Option<(i64,)> = sqlx::query_as("SELECT id FROM tracks WHERE spotify_uri = ?1").bind(u).fetch_optional(pool).await?;
-        if let Some((id,)) = row {
-            out.insert(u.clone(), id);
-        }
-    }
-    Ok(out)
+    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT spotify_uri, id FROM tracks WHERE spotify_uri IN (SELECT value FROM json_each(?1))")
+        .bind(super::json(uris))
+        .fetch_all(pool)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// Playlist importada a medias cuyas pistas están todas en `uris`: es la que se quiere completar.
@@ -130,12 +127,14 @@ pub async fn truncated_within(pool: &SqlitePool, uris: &HashSet<String>) -> AppR
 
 /// Guarda `uris` en ese orden: completa la playlist `target` o crea una propia llamada `name`.
 /// `fetched` trae los datos de las que no estaban en la biblioteca; las que falten se omiten.
+/// `cut`: la conexión se cortó a medias, así que `target` sigue contando como incompleta.
 pub async fn save_track_list(
     pool: &SqlitePool,
     target: Option<i64>,
     name: &str,
     uris: &[String],
     fetched: &[SpotifyTrack],
+    cut: bool,
 ) -> AppResult<PlaylistSummary> {
     let mut known = known_tracks(pool, uris).await?;
     let ts = now();
@@ -147,7 +146,7 @@ pub async fn save_track_list(
     let ids: Vec<i64> = uris.iter().filter_map(|u| known.get(u).copied()).collect();
     let id = match target {
         Some(id) => {
-            sqlx::query("UPDATE playlists SET maybe_truncated = 0 WHERE id = ?1").bind(id).execute(&mut *tx).await?;
+            sqlx::query("UPDATE playlists SET maybe_truncated = ?2 WHERE id = ?1").bind(id).bind(cut).execute(&mut *tx).await?;
             id
         }
         None => {
@@ -284,7 +283,7 @@ mod tests {
         assert_eq!(target, Some(pl.id));
         let known = known_tracks(&pool, &all).await.unwrap();
         assert_eq!(known.len(), 100, "solo se piden las 50 que faltan");
-        let done = save_track_list(&pool, target, "", &all, &(100..150).map(track).collect::<Vec<_>>()).await.unwrap();
+        let done = save_track_list(&pool, target, "", &all, &(100..150).map(track).collect::<Vec<_>>(), false).await.unwrap();
         assert_eq!((done.id, done.track_count, done.maybe_truncated), (pl.id, 150, false));
 
         // En Spotify añaden una arriba (999): las 100 primeras empujan a la 99 fuera de la ventana.
@@ -300,7 +299,7 @@ mod tests {
         let pool = open_in_memory().await.unwrap();
         let u = uris(0..3);
         assert_eq!(truncated_within(&pool, &u.iter().cloned().collect()).await.unwrap(), None);
-        let pl = save_track_list(&pool, None, "Mías", &u, &[track(0), track(2)]).await.unwrap();
+        let pl = save_track_list(&pool, None, "Mías", &u, &[track(0), track(2)], false).await.unwrap();
         assert_eq!((pl.source.as_str(), pl.name.as_str(), pl.track_count), ("local", "Mías", 2));
     }
 }

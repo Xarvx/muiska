@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tauri::http::{Request, Response, StatusCode, header};
@@ -77,31 +78,45 @@ async fn serve(
         return Err(StatusCode::FORBIDDEN);
     }
 
-    let file = dir.map(|d| d.join(file_name(&url)));
-    // Las fijadas (descargas) primero: no dependen de la caché.
-    let pinned = dir.map(|d| d.join(PINNED).join(file_name(&url)));
-    for f in pinned.iter().chain(&file) {
-        if let Ok(bytes) = tokio::fs::read(f).await {
-            if let Some(mime) = sniff(&bytes) {
-                let f = f.clone();
-                tokio::task::spawn_blocking(move || touch_if_stale(&f));
-                return Ok((bytes, mime));
-            }
-        }
+    let Some(dir) = dir else {
+        let bytes = download(state, &url).await?;
+        let mime = sniff(&bytes).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
+        return Ok((bytes, mime));
+    };
+    if let Some(hit) = cached(dir, &url).await {
+        return Ok(hit);
     }
-
+    // La misma carátula en varias filas a la vez (un álbum entero): se baja una sola vez.
+    let lock = state.resolve_lock_for(&format!("c:{}", file_name(&url)));
+    let _one = lock.lock().await;
+    if let Some(hit) = cached(dir, &url).await {
+        return Ok(hit);
+    }
     let bytes = download(state, &url).await?;
     let mime = sniff(&bytes).ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
-    if let Some(f) = &file {
-        persist(f, &bytes).await;
-        static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        if WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PRUNE_EVERY == PRUNE_EVERY - 1 {
-            if let Some(dir) = f.parent().map(Path::to_path_buf) {
-                tokio::task::spawn_blocking(move || prune(&dir, CACHE_LIMIT));
-            }
-        }
+    persist(&dir.join(file_name(&url)), &bytes).await;
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    if WRITES.fetch_add(1, Ordering::Relaxed) % PRUNE_EVERY == PRUNE_EVERY - 1 {
+        let dir = dir.to_path_buf();
+        tokio::task::spawn_blocking(move || prune(&dir, CACHE_LIMIT));
     }
     Ok((bytes, mime))
+}
+
+/// La carátula en disco, si está. Las fijadas (descargas) primero: no dependen de la caché.
+async fn cached(dir: &Path, url: &str) -> Option<(Vec<u8>, &'static str)> {
+    let name = file_name(url);
+    let files = [dir.join(PINNED).join(&name), dir.join(&name)];
+    tokio::task::spawn_blocking(move || {
+        files.iter().find_map(|f| {
+            let bytes = std::fs::read(f).ok()?;
+            let mime = sniff(&bytes)?;
+            touch_if_stale(f);
+            Some((bytes, mime))
+        })
+    })
+    .await
+    .ok()?
 }
 
 fn file_name(url: &str) -> String {
@@ -117,33 +132,41 @@ pub async fn pin(state: &AppState, dir: &Path, urls: &[String]) {
             let _ = std::fs::remove_file(e.path());
         }
     }
-    for url in urls.iter().filter(|u| allowed(u)) {
-        let dest = pinned.join(file_name(url));
-        if dest.exists() {
-            continue;
+    for url in urls {
+        if !pin_one(state, dir, url).await {
+            return; // sin conexión: la próxima vez
         }
-        let cached = tokio::fs::read(dir.join(file_name(url))).await.ok().filter(|b| sniff(b).is_some());
-        let bytes = match cached {
-            Some(b) => b,
-            None => match download(state, url).await {
-                Ok(b) => b,
-                Err(StatusCode::BAD_GATEWAY) => return, // sin conexión: la próxima vez
-                Err(_) => continue,
-            },
-        };
-        persist(&dest, &bytes).await;
     }
 }
 
-/// Descarga una imagen con límite de concurrencia y reintentos.
+/// Guarda una carátula en `dir/fijas/` si no estaba. `false` si no hay conexión.
+pub async fn pin_one(state: &AppState, dir: &Path, url: &str) -> bool {
+    let dest = dir.join(PINNED).join(file_name(url));
+    if !allowed(url) || dest.exists() {
+        return true;
+    }
+    let cached = tokio::fs::read(dir.join(file_name(url))).await.ok().filter(|b| sniff(b).is_some());
+    let bytes = match cached {
+        Some(b) => b,
+        None => match download(state, url).await {
+            Ok(b) => b,
+            Err(status) => return status != StatusCode::BAD_GATEWAY,
+        },
+    };
+    persist(&dest, &bytes).await;
+    true
+}
+
+/// Descarga una imagen con límite de concurrencia y reintentos. El turno se suelta mientras
+/// espera para reintentar: una dirección que no contesta no frena a las demás.
 async fn download(state: &AppState, url: &str) -> Result<Vec<u8>, StatusCode> {
-    let _permit = gate().acquire().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     let mut last = StatusCode::BAD_GATEWAY;
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(400 * 2u64.pow(attempt))).await;
         }
-        let res = match state.http.get(url).timeout(Duration::from_secs(12)).send().await {
+        let _permit = gate().acquire().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let mut res = match state.http.get(url).timeout(Duration::from_secs(12)).send().await {
             Ok(r) => r,
             Err(_) => continue,
         };
@@ -152,30 +175,36 @@ async fn download(state: &AppState, url: &str) -> Result<Vec<u8>, StatusCode> {
             return Err(StatusCode::NOT_FOUND); // no tiene sentido reintentar
         }
         if !status.is_success() {
+            last = StatusCode::SERVICE_UNAVAILABLE;
             continue;
         }
-        let Ok(bytes) = res.bytes().await else { continue };
-        if bytes.len() > MAX_BYTES {
-            last = StatusCode::PAYLOAD_TOO_LARGE;
-            break;
+        // Con tope mientras llega: nada de guardar en memoria algo que no es una carátula.
+        let mut bytes = Vec::with_capacity(res.content_length().unwrap_or(0).min(MAX_BYTES as u64) as usize);
+        let whole = loop {
+            match res.chunk().await {
+                Ok(Some(c)) if bytes.len() + c.len() > MAX_BYTES => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(c)) => bytes.extend_from_slice(&c),
+                Ok(None) => break true,
+                Err(_) => break false,
+            }
+        };
+        if !whole {
+            continue;
         }
-        if sniff(&bytes).is_none() {
-            last = StatusCode::UNSUPPORTED_MEDIA_TYPE;
-            break;
-        }
-        return Ok(bytes.to_vec());
+        return if sniff(&bytes).is_some() { Ok(bytes) } else { Err(StatusCode::UNSUPPORTED_MEDIA_TYPE) };
     }
     Err(last)
 }
 
-async fn persist(file: &PathBuf, bytes: &[u8]) {
+async fn persist(file: &Path, bytes: &[u8]) {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
     if let Some(parent) = file.parent() {
         let _ = tokio::fs::create_dir_all(parent).await;
     }
-    // Escritura atómica: un corte no deja una imagen a medias.
-    let tmp = file.with_extension("tmp");
-    if tokio::fs::write(&tmp, bytes).await.is_ok() {
-        let _ = tokio::fs::rename(&tmp, file).await;
+    // Escritura atómica: ni un corte ni dos escrituras a la vez dejan una imagen a medias.
+    let tmp = file.with_extension(format!("{}.tmp", SEQ.fetch_add(1, Ordering::Relaxed)));
+    if tokio::fs::write(&tmp, bytes).await.is_err() || tokio::fs::rename(&tmp, file).await.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
     }
 }
 

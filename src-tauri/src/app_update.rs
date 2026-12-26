@@ -316,14 +316,12 @@ async fn launch(_app: &AppHandle, _kind: Kind, _file: &Path) -> AppResult<Starte
 /// Abre la página de descargas en el navegador.
 pub async fn open_page() -> AppResult<()> {
     #[cfg(target_os = "android")]
-    crate::native::call::<serde_json::Value>("openUrl", serde_json::json!({ "url": PAGE })).await?;
-    #[cfg(windows)]
-    std::process::Command::new("explorer").arg(PAGE).spawn()?;
-    #[cfg(target_os = "macos")]
-    std::process::Command::new("open").arg(PAGE).spawn()?;
-    #[cfg(all(unix, not(target_os = "android"), not(target_os = "macos")))]
-    std::process::Command::new("xdg-open").arg(PAGE).spawn()?;
-    Ok(())
+    return crate::native::call::<serde_json::Value>("openUrl", serde_json::json!({ "url": PAGE })).await.map(drop);
+    #[cfg(not(target_os = "android"))]
+    match tokio::task::spawn_blocking(|| crate::outside::open(PAGE)).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(AppError::Other(format!("No se pudo abrir el navegador. La página es {PAGE}"))),
+    }
 }
 
 #[cfg(test)]

@@ -19,7 +19,6 @@ export interface HostDeps {
   playlists(): PlaylistSummary[];
   isLiked(t: TrackRow): boolean;
   toggleLike(t: TrackRow): Promise<void>;
-  setVolume(v: number): void;
   close(): void;
   openNative(section: string): void;
   toast(text: string): void;
@@ -281,11 +280,7 @@ export class ThemeHost {
     next: () => void this.player.next(),
     prev: () => void this.player.prev(),
     seek: (s) => this.player.seek(Math.max(0, num(s, "seconds"))),
-    setVolume: (v) => {
-      const level = Math.min(1, Math.max(0, num(v, "volume")));
-      this.deps.setVolume(level);
-      this.volumeChanged();
-    },
+    setVolume: (v) => this.player.setVolume(num(v, "volume")),
     setShuffle: (on) => this.player.setShuffle(!!on),
     setRepeat: (mode) => {
       if (mode !== "off" && mode !== "all" && mode !== "one") throw new Error("repeat: usa \"off\", \"all\" u \"one\"");
@@ -672,6 +667,7 @@ export class ThemeHost {
         if (track) void this.loadLyrics(track);
       }),
       p.on("timeUpdate", ({ currentTime, duration, buffered }) => {
+        if (!this.visible || document.hidden) return; // al volver a verse recibe la posición
         const now = performance.now();
         const send = () => {
           this.lastTime = performance.now();
@@ -690,6 +686,7 @@ export class ThemeHost {
         this.patch({ ...q, queueIndex: index }, [["queueChange", { ...q, index }]]);
       }),
       p.on("modeChange", ({ shuffle, repeat }) => this.patch({ shuffle, repeat }, [["modeChange", { shuffle, repeat }]])),
+      p.on("volumeChange", (v) => this.patch(v, [["volumeChange", v]])),
       p.on("streamInfo", (s) => {
         // Algunos motores dan bps y otros kbps: a la API siempre llega en kbps.
         this.stream = streamOf(s);
@@ -705,6 +702,9 @@ export class ThemeHost {
     void this.syncFullscreen();
     window.addEventListener("resize", onResize);
     this.offs.push(() => window.removeEventListener("resize", onResize));
+    const onShown = () => !document.hidden && this.visible && this.sendPosition();
+    document.addEventListener("visibilitychange", onShown);
+    this.offs.push(() => document.removeEventListener("visibilitychange", onShown));
     this.offs.push(
       onLang((locale) => {
         if (!this.destroyed) this.patch({ locale, context: this.context() }, [["localeChange", { locale }]]);
@@ -717,13 +717,12 @@ export class ThemeHost {
           this.patch({ settings }, [["appSettingsChange", settings]]);
         }
       }),
+      onTheme(() => {
+        const theme = this.themeInfo();
+        this.post({ t: "css", css: this.cssVars() });
+        this.patch({ theme }, [["themeChange", theme]]);
+      }),
     );
-    onTheme(() => {
-      if (this.destroyed) return;
-      const theme = this.themeInfo();
-      this.post({ t: "css", css: this.cssVars() });
-      this.patch({ theme }, [["themeChange", theme]]);
-    });
     if (p.current) void this.loadLyrics(p.current);
   }
 
@@ -748,7 +747,9 @@ export class ThemeHost {
       this.lyrics = l;
       this.patch({ lyrics: l }, [["lyricsChange", l]]);
     } catch {
-      if (this.lyricsKey === key) this.patch({ lyrics: null }, [["lyricsChange", null]]);
+      if (this.lyricsKey !== key) return;
+      this.lyricsKey = ""; // sin red: se vuelve a pedir si la canción suena otra vez
+      this.patch({ lyrics: null }, [["lyricsChange", null]]);
     }
   }
 
@@ -761,11 +762,6 @@ export class ThemeHost {
   playlistsChanged() {
     const playlists = this.deps.playlists().map((p) => this.playlist(p));
     this.patch({ playlists }, [["playlistUpdated", playlists]]);
-  }
-
-  volumeChanged() {
-    const volume = this.player.volume;
-    this.patch({ volume }, [["volumeChange", { volume }]]);
   }
 
   /** La ventana entró o salió de pantalla completa (F11, el tema, el sistema…). */
@@ -781,11 +777,13 @@ export class ThemeHost {
     if (v === this.visible) return;
     this.visible = v;
     this.patch({ visible: v }, [["visibilityChange", { visible: v }]]);
-    if (v) {
-      // Al volver: posición al día (mientras estuvo oculto pudo saltarse algún aviso).
-      const d = { progress: this.player.position, duration: (this.player.current?.durationMs ?? 0) / 1000, buffered: 0 };
-      this.patch(d, [["timeUpdate", d]]);
-    }
+    if (v) this.sendPosition();
+  }
+
+  /** Posición al día: mientras no se ve no se le avisa de cómo avanza. */
+  private sendPosition() {
+    const d = { progress: this.player.position, duration: (this.player.current?.durationMs ?? 0) / 1000, buffered: 0 };
+    this.patch(d, [["timeUpdate", d]]);
   }
 
   setSettings(values: Record<string, unknown>) {

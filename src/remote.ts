@@ -7,6 +7,7 @@
 //   {t:"load", tracks, index, pos, play, name}  reproduce esta cola (traspaso o grupo)
 //   {t:"sync", videoId, pos, playing} el líder del grupo marca el paso
 //   {t:"leave"}                       el líder disolvió el grupo
+//   {t:"left"}                        te dejo de seguir: aquí se puso otra música
 //
 // Rust solo reenvía; aquí se decide qué hace el reproductor local con cada mensaje.
 
@@ -15,6 +16,7 @@ import { listen } from "@tauri-apps/api/event";
 import { toTrackRow, type TrackRow } from "./api";
 import type { Source } from "./fullscreen";
 import type { Player, RepeatMode } from "./player";
+import { tellAll } from "./store";
 
 export interface LanDevice {
   id: string;
@@ -72,6 +74,26 @@ const wire = (t: TrackRow | null | undefined): WireTrack | null =>
 
 /** Diferencia máxima tolerada en grupo antes de corregir la posición. */
 const DRIFT = 1.5;
+const MAX_TRACKS = 500;
+/** Sin noticias del otro equipo: cuándo se vuelve a preguntar y cuándo se da por perdido (ms). */
+const ASK_AGAIN = 4000;
+const GIVE_UP = 20_000;
+
+/** Lo que manda otro equipo (quizá con otra versión): solo pistas completas. */
+function readTracks(v: unknown): WireTrack[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .slice(0, MAX_TRACKS)
+    .filter((t) => /^[\w-]{6,20}$/.test(t?.videoId))
+    .map((t) => ({
+      videoId: t.videoId,
+      title: String(t.title ?? ""),
+      artists: String(t.artists ?? ""),
+      album: typeof t.album === "string" ? t.album : null,
+      durationMs: Number(t.durationMs) || 0,
+      coverUrl: typeof t.coverUrl === "string" ? t.coverUrl : null,
+    }));
+}
 
 export function setupRemote(o: {
   player: Player;
@@ -86,13 +108,7 @@ export function setupRemote(o: {
   /** Si sigo a un líder de grupo: su id. */
   let leader: string | null = null;
 
-  const send = (id: string, msg: unknown) => lan.send(id, msg).catch(() => {
-    subscribers.delete(id);
-  });
-
-  async function ensure(id: string) {
-    await lan.connect(id);
-  }
+  const nameOf = (id: string) => names.get(id) ?? "otro dispositivo";
 
   // ---------- Estado hacia quien lo pide ----------
   function snapshot(): WireState {
@@ -113,12 +129,17 @@ export function setupRemote(o: {
   }
   let lastDur = 0;
   let loading = false;
+  let pushing = 0;
+  /** Al cambiar de canción llegan varios avisos juntos (y muchos al mover el volumen): uno solo. */
   function pushState() {
     if (!subscribers.size) return;
-    const s = snapshot();
-    if (lastDur > 0) s.dur = lastDur;
-    s.isLoading = loading;
-    for (const id of subscribers) void send(id, { t: "state", s });
+    pushing ||= window.setTimeout(() => {
+      pushing = 0;
+      const s = snapshot();
+      if (lastDur > 0) s.dur = lastDur;
+      s.isLoading = loading;
+      for (const id of subscribers) lan.send(id, { t: "state", s }).catch(() => subscribers.delete(id));
+    }, 50);
   }
   let lastPush = 0;
   player.on("timeUpdate", ({ duration }) => {
@@ -129,7 +150,15 @@ export function setupRemote(o: {
       pushState();
     }
   });
-  player.on("trackChange", () => pushState());
+  player.on("trackChange", ({ context }) => {
+    pushState();
+    if (leader && context?.key !== "lan") {
+      // Aquí se eligió otra música: este equipo deja de seguir al grupo.
+      lan.send(leader, { t: "left" }).catch(() => {});
+      leader = null;
+    }
+  });
+  player.on("volumeChange", pushState);
   player.on("streamInfo", () => {
     pushState();
     syncGroupTrack();
@@ -139,8 +168,8 @@ export function setupRemote(o: {
     pushState();
     syncGroupPos();
   });
-  player.on("modeChange", () => pushState());
-  player.on("queueChange", () => pushState());
+  player.on("modeChange", pushState);
+  player.on("queueChange", pushState);
 
   // ---------- Grupo: yo marco el paso ----------
   function queueFromHere(): WireTrack[] {
@@ -149,39 +178,56 @@ export function setupRemote(o: {
     return q.slice(i, i + 60).map(wire).filter((t): t is WireTrack => !!t);
   }
   let groupVideo = "";
+  /** Miembros con la conexión cortada y desde cuándo. */
+  const lost = new Map<string, number>();
+  const toMember = (id: string, msg: unknown) => lan.send(id, msg).catch(() => void (lost.has(id) || lost.set(id, Date.now())));
+  const loadMsg = (play: boolean, name: string) => ({ t: "load", tracks: queueFromHere(), index: 0, pos: player.position, play, name: player.queueContext?.name ?? name });
+  const groupLoad = () => loadMsg(player.isPlaying || loading, "Grupo");
   function syncGroupTrack() {
     const cur = player.current?.videoId;
     if (!group.size || !cur || cur === groupVideo) return;
     groupVideo = cur;
-    const msg = { t: "load", tracks: queueFromHere(), index: 0, pos: player.position, play: player.isPlaying || loading, name: player.queueContext?.name ?? "Grupo" };
-    for (const id of group) void send(id, msg);
+    const msg = groupLoad();
+    for (const id of group) void toMember(id, msg);
   }
   function syncGroupPos() {
     const v = player.current?.videoId;
-    if (!group.size || !v) return;
-    for (const id of group) void send(id, { t: "sync", videoId: v, pos: player.position, playing: player.isPlaying });
+    if (!v) return;
+    for (const id of group) if (!lost.has(id)) void toMember(id, { t: "sync", videoId: v, pos: player.position, playing: player.isPlaying });
+  }
+  /** Una caída corta de la Wi-Fi no saca a nadie: vuelve con la cola al día. */
+  async function recover(id: string, since: number) {
+    try {
+      await lan.connect(id);
+      if (group.has(id) && lost.delete(id)) await toMember(id, groupLoad());
+    } catch {
+      if (Date.now() - since < GIVE_UP || !lost.delete(id) || !group.delete(id)) return;
+      toast(`Se perdió la conexión con ${nameOf(id)}`);
+    }
   }
   setInterval(() => {
-    if (group.size && player.isPlaying) syncGroupPos();
-  }, 4000);
+    for (const [id, since] of lost) void recover(id, since);
+    if (player.isPlaying) syncGroupPos();
+  }, ASK_AGAIN);
 
   async function joinGroup(id: string) {
-    await ensure(id);
+    await lan.connect(id);
     group.add(id);
+    lost.delete(id);
     groupVideo = "";
     syncGroupTrack();
   }
   function leaveGroup(id: string) {
-    if (!group.delete(id)) return;
-    void send(id, { t: "leave" });
+    lost.delete(id);
+    if (group.delete(id)) lan.send(id, { t: "leave" }).catch(() => {});
   }
 
   /** Pasar lo que suena a otro equipo y controlarlo desde aquí. */
   async function transfer(id: string) {
-    await ensure(id);
-    const tracks = queueFromHere();
-    if (!tracks.length) throw new Error("No hay nada que pasar");
-    await lan.send(id, { t: "load", tracks, index: 0, pos: player.position, play: true, name: player.queueContext?.name ?? "Muiska" });
+    await lan.connect(id);
+    const msg = loadMsg(true, "Muiska");
+    if (!msg.tracks.length) throw new Error("No hay nada que pasar");
+    await lan.send(id, msg);
     player.pause();
     for (const g of [...group]) leaveGroup(g);
     await control(id);
@@ -189,9 +235,9 @@ export function setupRemote(o: {
 
   // ---------- Recibir ----------
   function load(tracks: WireTrack[], index: number, pos: number, play: boolean, name: string) {
-    const rows = tracks.filter((t) => t?.videoId).map((t, i) => toTrackRow(t, i));
+    const rows = tracks.map(toTrackRow);
     if (!rows.length) return;
-    void player.playQueue(rows, Math.min(index, rows.length - 1), { key: "lan", coverUrl: rows[0].coverUrl, name }, false).then(() => {
+    void player.playQueue(rows, Math.min(Math.max(0, index), rows.length - 1), { key: "lan", coverUrl: rows[0].coverUrl, name }, false).then(() => {
       if (pos > 2) player.seek(pos);
       if (!play) player.pause();
     });
@@ -212,8 +258,7 @@ export function setupRemote(o: {
       case "seek":
         return player.seek(Number(v) || 0);
       case "vol":
-        player.setVolume(Number(v));
-        return pushState();
+        return player.setVolume(Number(v));
       case "shuffle":
         return player.setShuffle(Boolean(v));
       case "repeat":
@@ -236,9 +281,9 @@ export function setupRemote(o: {
         onCommand(String(msg.a), msg.v);
         break;
       case "load":
+        if (leader !== from) toast(`Reproduciendo desde ${nameOf(from)}`, "ok");
         leader = from;
-        load(msg.tracks as WireTrack[], Number(msg.index) || 0, Number(msg.pos) || 0, msg.play !== false, String(msg.name ?? "Muiska"));
-        toast(`Reproduciendo desde ${names.get(from) ?? "otro dispositivo"}`, "ok");
+        load(readTracks(msg.tracks), Number(msg.index) || 0, Number(msg.pos) || 0, msg.play !== false, String(msg.name ?? "Muiska"));
         break;
       case "sync": {
         if (leader !== from) break;
@@ -246,15 +291,20 @@ export function setupRemote(o: {
         if (cur !== msg.videoId) break;
         const pos = Number(msg.pos) || 0;
         if (Math.abs(player.position - pos) > DRIFT) player.seek(pos);
-        if (msg.playing && !player.isPlaying) player.play();
+        // Cargando ya va a sonar: insistir empezaría la carga de cero.
+        if (msg.playing && !player.isPlaying && !player.isLoading) player.play();
         if (!msg.playing && player.isPlaying) player.pause();
         break;
       }
       case "leave":
         if (leader === from) leader = null;
         break;
+      case "left":
+        lost.delete(from);
+        group.delete(from);
+        break;
       case "state":
-        remotes.get(from)?.apply(msg.s as WireState);
+        if (msg.s) remotes.get(from)?.apply(msg.s as WireState);
         break;
     }
   });
@@ -262,11 +312,11 @@ export function setupRemote(o: {
   // ---------- Controlar otro equipo ----------
   const remotes = new Map<string, RemoteSource>();
   async function control(id: string) {
-    await ensure(id);
+    await lan.connect(id);
     let r = remotes.get(id);
-    if (!r) remotes.set(id, (r = new RemoteSource(id)));
+    if (!r) remotes.set(id, (r = new RemoteSource(id, () => toast(`Sin respuesta de ${nameOf(id)}; se sigue intentando`))));
     r.attach();
-    o.showRemote(r, `CONTROLANDO ${(names.get(id) ?? "OTRO EQUIPO").toUpperCase()}`);
+    o.showRemote(r, `CONTROLANDO ${nameOf(id).toUpperCase()}`);
   }
 
   async function refreshNames() {
@@ -297,9 +347,17 @@ class RemoteSource implements Source {
   private row: TrackRow | null = null;
   private nextRow: TrackRow | null = null;
   private timer = 0;
+  /** Última noticia del otro equipo, última vez que se le preguntó y último volumen puesto aquí. */
+  private heard = 0;
+  private asked = 0;
+  private volAt = 0;
+  private lost = false;
   queueContext = null;
 
-  constructor(private id: string) {}
+  constructor(
+    private id: string,
+    private onLost: () => void,
+  ) {}
 
   on(event: string, fn: (p: never) => void) {
     let set = this.handlers.get(event);
@@ -308,26 +366,52 @@ class RemoteSource implements Source {
     return () => set!.delete(fn as (p: unknown) => void);
   }
   private emit(event: string, p: unknown) {
-    this.handlers.get(event)?.forEach((f) => f(p));
+    const fns = this.handlers.get(event);
+    if (fns) tellAll(fns, p);
   }
 
   attach() {
-    void lan.send(this.id, { t: "sub" }).catch(() => {});
+    this.heard = performance.now();
+    this.lost = false;
+    this.ask();
     clearInterval(this.timer);
+    this.timer = window.setInterval(() => this.tick(), 250);
+  }
+  /** Pide el estado (y volver a recibirlo), reconectando si hace falta. */
+  private ask() {
+    this.asked = performance.now();
+    lan
+      .connect(this.id)
+      .then(() => lan.send(this.id, { t: "sub" }))
+      .catch(() => {}); // `tick` vuelve a intentarlo
+  }
+  private tick() {
+    const now = performance.now();
+    // En pausa el otro equipo no manda nada: preguntar también dice si sigue ahí.
+    if (now - Math.max(this.heard, this.asked) > ASK_AGAIN) this.ask();
+    if (!this.lost && now - this.heard > GIVE_UP) {
+      this.lost = true;
+      if (this.s) this.s = { ...this.s, pos: this.position, isPlaying: false, isLoading: true };
+      this.emit("playStateChange", { isPlaying: false, isLoading: true });
+      this.onLost();
+    }
     // Entre estados, la posición avanza sola para que la letra no vaya a saltos.
-    this.timer = window.setInterval(() => {
-      if (this.s?.isPlaying) this.emit("timeUpdate", { currentTime: this.position, duration: this.s.dur, buffered: 0 });
-    }, 250);
+    if (this.s?.isPlaying) this.emit("timeUpdate", { currentTime: this.position, duration: this.s.dur, buffered: 0 });
   }
   detach() {
     clearInterval(this.timer);
-    void lan.send(this.id, { t: "unsub" }).catch(() => {});
+    this.s = this.row = this.nextRow = null;
+    lan.send(this.id, { t: "unsub" }).catch(() => {});
   }
 
   apply(s: WireState) {
     const prev = this.s;
     this.s = s;
-    this.at = performance.now();
+    this.at = this.heard = performance.now();
+    this.lost = false;
+    // Un estado anterior a lo que se acaba de mover aquí no devuelve el volumen a su sitio.
+    if (prev && this.at - this.volAt < 700) s.vol = prev.vol;
+    if (s.vol !== prev?.vol) this.emit("volumeChange", { volume: s.vol });
     if (s.track?.videoId !== prev?.track?.videoId || s.track?.title !== prev?.track?.title) {
       this.row = s.track ? toTrackRow(s.track, 0) : null;
       this.emit("trackChange", { track: this.row, index: 0, context: null });
@@ -369,7 +453,7 @@ class RemoteSource implements Source {
   }
 
   private cmd(a: string, v?: unknown) {
-    void lan.send(this.id, { t: "cmd", a, v }).catch(() => {});
+    lan.send(this.id, { t: "cmd", a, v }).catch(() => this.ask());
   }
   toggle() {
     this.cmd("toggle");
@@ -389,6 +473,9 @@ class RemoteSource implements Source {
   }
   setVolume(v: number) {
     this.cmd("vol", v);
+    this.volAt = performance.now();
+    if (this.s) this.s.vol = v;
+    this.emit("volumeChange", { volume: v });
   }
   setShuffle(on: boolean) {
     this.cmd("shuffle", on);

@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::mpsc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
 use crate::error::{AppError, AppResult};
 
@@ -37,6 +37,15 @@ const MAX_HELLO: usize = 4 * 1024;
 const MAX_CODE_TRIES: u32 = 5;
 const MAX_SEEN: usize = 64;
 const MAX_NAME: usize = 40;
+const MAX_ID: usize = 64;
+/// Conexiones que aún no se han identificado, a la vez.
+const MAX_STRANGERS: usize = 32;
+/// Mensajes esperando a salir por una conexión; si se llena, el otro lado no está leyendo.
+const MAX_QUEUED: usize = 64;
+const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tras este silencio se pregunta al otro lado si sigue ahí («ping» → «pong»).
+const SILENCE: Duration = Duration::from_secs(45);
+const PONG_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,7 +100,9 @@ struct Seen {
 struct Inner {
     saved: Saved,
     seen: HashMap<String, Seen>,
-    links: HashMap<String, mpsc::UnboundedSender<String>>,
+    /// Conexiones abiertas con cada equipo; se escribe por la última. Pueden ser dos si ambos se
+    /// llaman a la vez: cerrar una dejaría a cada lado escribiendo por la que cerró el otro.
+    links: HashMap<String, Vec<mpsc::Sender<String>>>,
     code: Option<(String, Instant)>,
     /// Intentos fallidos con el código actual.
     code_tries: u32,
@@ -103,6 +114,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct Lan {
     inner: Arc<Mutex<Inner>>,
+    strangers: Arc<Semaphore>,
     file: PathBuf,
 }
 
@@ -135,7 +147,8 @@ fn default_name() -> String {
     if cfg!(target_os = "android") {
         return "Teléfono Android".into();
     }
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "Ordenador".into())
+    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).or_else(|_| std::fs::read_to_string("/etc/hostname"));
+    name.ok().map(|n| short_name(&n)).filter(|n| !n.is_empty()).unwrap_or_else(|| "PC".into())
 }
 
 /// Redes IPv4 de este equipo: (ip, dirección de broadcast). Sin loopback ni enlace local
@@ -170,7 +183,8 @@ impl Lan {
         if saved.name.trim().is_empty() {
             saved.name = default_name();
         }
-        let lan = Self { inner: Arc::new(Mutex::new(Inner { saved, ..Default::default() })), file };
+        let strangers = Arc::new(Semaphore::new(MAX_STRANGERS));
+        let lan = Self { inner: Arc::new(Mutex::new(Inner { saved, ..Default::default() })), strangers, file };
         lan.save();
         lan
     }
@@ -260,6 +274,7 @@ impl Lan {
         code
     }
 
+    /// Olvida un equipo; si estaba conectado, la conexión se cierra al soltar sus canales.
     pub fn forget(&self, id: &str) {
         {
             let mut i = self.lock();
@@ -272,8 +287,11 @@ impl Lan {
     pub fn send(&self, id: &str, msg: &Value) -> AppResult<()> {
         let line = msg.to_string();
         let i = self.lock();
-        let tx = i.links.get(id).ok_or_else(|| AppError::Other("Ese dispositivo no está conectado".into()))?;
-        tx.send(line).map_err(|_| AppError::Other("La conexión se cerró".into()))
+        let tx = i.links.get(id).and_then(|l| l.last()).ok_or_else(|| AppError::Other("Ese dispositivo no está conectado".into()))?;
+        tx.try_send(line).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => AppError::Other("El dispositivo no responde".into()),
+            mpsc::error::TrySendError::Closed(_) => AppError::Other("La conexión se cerró".into()),
+        })
     }
 
     /// Enciende o apaga el servicio (descubrimiento + servidor).
@@ -330,10 +348,16 @@ impl Lan {
                 if !me.alive(epoch) {
                     break;
                 }
-                if let Ok((sock, _)) = accepted {
-                    let me = me.clone();
-                    let app = app2.clone();
-                    tauri::async_runtime::spawn(async move { me.serve(app, sock, epoch).await });
+                match accepted {
+                    Ok((sock, _)) => {
+                        // Demasiados desconocidos a la vez: se cuelga sin más.
+                        let Ok(permit) = me.strangers.clone().try_acquire_owned() else { continue };
+                        let me = me.clone();
+                        let app = app2.clone();
+                        tauri::async_runtime::spawn(async move { me.serve(app, sock, epoch, permit).await });
+                    }
+                    // P. ej. sin descriptores libres: el error se repite al momento.
+                    Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
                 }
             }
         });
@@ -386,12 +410,16 @@ impl Lan {
                     continue;
                 }
                 let (Some(id), Some(name), Some(port)) = (v["id"].as_str(), v["name"].as_str(), v["port"].as_u64()) else { continue };
+                let Ok(port) = u16::try_from(port) else { continue };
+                if id.is_empty() || id.len() > MAX_ID {
+                    continue;
+                }
                 let changed = {
                     let mut i = me.lock();
                     if id == i.saved.id {
                         continue;
                     }
-                    let addr = SocketAddr::new(from.ip(), port as u16);
+                    let addr = SocketAddr::new(from.ip(), port);
                     let fresh = i.seen.get(id).is_none_or(|s| s.at.elapsed() >= STALE_AFTER || s.name != short_name(name) || s.addr != addr);
                     if !i.seen.contains_key(id) && i.seen.len() >= MAX_SEEN {
                         i.seen.retain(|_, s| s.at.elapsed() < STALE_AFTER);
@@ -424,13 +452,16 @@ impl Lan {
     }
 
     /// Conexión entrante: saludo con token o vinculación con código.
-    async fn serve(&self, app: AppHandle, sock: TcpStream, epoch: u64) {
+    async fn serve(&self, app: AppHandle, sock: TcpStream, epoch: u64, permit: OwnedSemaphorePermit) {
         let (r, mut w) = sock.into_split();
         let mut lines = Lines::new(r);
         let Ok(Ok(Some(first))) = tokio::time::timeout(Duration::from_secs(10), lines.next(MAX_HELLO)).await else { return };
         let Ok(v) = serde_json::from_str::<Value>(&first) else { return };
         let peer_id = v["id"].as_str().unwrap_or_default().to_owned();
-        let peer_name = short_name(v["name"].as_str().unwrap_or("Dispositivo"));
+        if peer_id.is_empty() || peer_id.len() > MAX_ID {
+            return;
+        }
+        let peer_name = short_name(v["name"].as_str().unwrap_or("Muiska"));
         let (my_id, my_name) = {
             let i = self.lock();
             (i.saved.id.clone(), i.saved.name.clone())
@@ -476,7 +507,7 @@ impl Lan {
             }
             _ => false,
         };
-        if !ok || peer_id.is_empty() {
+        if !ok {
             let _ = w.write_all(b"{\"type\":\"denied\"}\n").await;
             return;
         }
@@ -486,6 +517,7 @@ impl Lan {
                 return;
             }
         }
+        drop(permit);
         self.run_link(app, peer_id, lines, w, epoch).await;
     }
 
@@ -498,44 +530,67 @@ impl Lan {
         mut w: tokio::net::tcp::OwnedWriteHalf,
         epoch: u64,
     ) {
-        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        self.lock().links.insert(peer.clone(), tx.clone());
+        let (tx, mut rx) = mpsc::channel::<String>(MAX_QUEUED);
+        // Solo `links` mantiene abierto el canal: al olvidar el equipo o apagar la red local se
+        // cierra, y con él la conexión.
+        let mine = tx.downgrade();
+        self.lock().links.entry(peer.clone()).or_default().push(tx);
         let _ = app.emit("lan-devices", ());
-        let writer = tauri::async_runtime::spawn(async move {
-            while let Some(line) = rx.recv().await {
-                if w.write_all(line.as_bytes()).await.is_err() || w.write_all(b"\n").await.is_err() {
+        let mut writer = tauri::async_runtime::spawn(async move {
+            while let Some(mut line) = rx.recv().await {
+                line.push('\n');
+                if !matches!(tokio::time::timeout(WRITE_TIMEOUT, w.write_all(line.as_bytes())).await, Ok(Ok(()))) {
                     break;
                 }
             }
         });
+        // Hasta la 0.6.0 no se contestaba a «ping»: a esas versiones no se les exige.
+        let (mut answers, mut asked) = (false, false);
         loop {
-            let next = tokio::time::timeout(Duration::from_secs(45), lines.next(MAX_LINE)).await;
+            let wait = if asked && answers { PONG_WAIT } else { SILENCE };
+            let next = tokio::select! {
+                n = tokio::time::timeout(wait, lines.next(MAX_LINE)) => n,
+                _ = &mut writer => break,
+            };
             if !self.alive(epoch) {
                 break;
             }
-            match next {
+            let reply = match next {
                 Ok(Ok(Some(line))) => {
-                    if line == "ping" {
-                        continue;
-                    }
-                    if let Ok(msg) = serde_json::from_str::<Value>(&line) {
-                        let _ = app.emit("lan-message", json!({ "from": peer, "msg": msg }));
+                    asked = false;
+                    match line.as_str() {
+                        "ping" => "pong",
+                        "pong" => {
+                            answers = true;
+                            continue;
+                        }
+                        _ => {
+                            if let Ok(msg) = serde_json::from_str::<Value>(&line) {
+                                let _ = app.emit("lan-message", json!({ "from": peer, "msg": msg }));
+                            }
+                            continue;
+                        }
                     }
                 }
+                Err(_) if asked && answers => break, // se fue sin despedirse (Wi-Fi, suspensión…)
                 Err(_) => {
-                    // Silencio largo: se comprueba que el otro lado sigue ahí.
-                    if tx.send("ping".into()).is_err() {
-                        break;
-                    }
+                    asked = true;
+                    "ping"
                 }
                 _ => break,
+            };
+            if !mine.upgrade().is_some_and(|tx| tx.try_send(reply.into()).is_ok()) {
+                break;
             }
         }
         writer.abort();
-        {
+        if let Some(mine) = mine.upgrade() {
             let mut i = self.lock();
-            if i.links.get(&peer).is_some_and(|t| t.same_channel(&tx)) {
-                i.links.remove(&peer);
+            if let Some(open) = i.links.get_mut(&peer) {
+                open.retain(|t| !t.same_channel(&mine));
+                if open.is_empty() {
+                    i.links.remove(&peer);
+                }
             }
         }
         let _ = app.emit("lan-devices", ());
@@ -580,10 +635,13 @@ impl Lan {
         }
         let peer = Peer {
             id: v["id"].as_str().unwrap_or_default().to_owned(),
-            name: v["name"].as_str().unwrap_or("Dispositivo").to_owned(),
+            name: short_name(v["name"].as_str().unwrap_or("Muiska")),
             token: v["token"].as_str().unwrap_or_default().to_owned(),
             addr: Some(normalize_addr(addr)?.to_string()),
         };
+        if peer.id.is_empty() || peer.id.len() > MAX_ID || peer.token.is_empty() {
+            return Err(AppError::Other("Respuesta inesperada del dispositivo".into()));
+        }
         {
             let mut i = self.lock();
             i.saved.peers.retain(|p| p.id != peer.id);

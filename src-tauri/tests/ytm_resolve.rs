@@ -22,7 +22,7 @@ async fn finds_and_streams_known_tracks() {
 
     for (i, (title, artists, duration_ms)) in cases.into_iter().enumerate() {
         let w = Wanted { title, artists, duration_ms };
-        let m = ytm.find_match(i as i64, &w, &ytdlp).await.unwrap().expect("debería encontrar coincidencia");
+        let m = ytm.find_match(i as i64, &w, &ytdlp, &[]).await.unwrap().expect("debería encontrar coincidencia");
         println!(
             "{title} → {} «{}» {:?} score={:.2}",
             m.video_id,
@@ -31,7 +31,21 @@ async fn finds_and_streams_known_tracks() {
             m.score.unwrap_or(0.0)
         );
 
-        let r = ytdlp.resolve(&m.video_id).await.unwrap();
+        // YouTube da a veces una URL recortada: 403 a todo menos al comienzo. La app pide otra.
+        let mut tries = 1;
+        let r = loop {
+            let r = ytdlp.resolve(&http, &m.video_id).await.unwrap();
+            let len = r.stream.content_length.unwrap_or(2_200_000) as u64;
+            if range(&http, &r.stream, len - 1024, len - 1).await.status() != reqwest::StatusCode::FORBIDDEN {
+                break r;
+            }
+            println!("   URL recortada ({tries})");
+            if let Some(id) = &r.session {
+                ytdlp.drop_session(id).await;
+            }
+            tries += 1;
+            assert!(tries < 8, "todas las URL de {} vienen recortadas", m.video_id);
+        };
         println!("   carátula: {:?} · miniatura: {:?}", m.cover_url, r.thumbnail);
         let s = r.stream;
         println!(
@@ -46,11 +60,7 @@ async fn finds_and_streams_known_tracks() {
         // Primer trozo y uno pasado el primer MiB (donde fallaba el cliente iOS de rustypipe).
         let total = s.content_length.unwrap_or(2_200_000) as u64;
         for (a, b) in [(0u64, 65_535u64), (1_048_576, 1_114_111), (total - 65_536, total - 1)] {
-            let mut req = http.get(&s.url).header("Range", format!("bytes={a}-{b}"));
-            if let Some(ua) = &s.user_agent {
-                req = req.header("User-Agent", ua);
-            }
-            let res = req.send().await.unwrap();
+            let res = range(&http, &s, a, b).await;
             let status = res.status();
             let len = res.bytes().await.unwrap().len();
             println!("   googlevideo bytes={a}-{b} → {status}, {len} B");
@@ -75,7 +85,7 @@ async fn matches_users_playlist_sample() {
     let mut found = 0;
     for (i, t) in pl.tracks.iter().take(take).enumerate() {
         let w = Wanted { title: &t.title, artists: &t.artists, duration_ms: t.duration_ms };
-        match ytm.find_match(i as i64, &w, &ytdlp).await.unwrap() {
+        match ytm.find_match(i as i64, &w, &ytdlp, &[]).await.unwrap() {
             Some(m) => {
                 found += 1;
                 println!(
@@ -93,6 +103,15 @@ async fn matches_users_playlist_sample() {
     let n = take.min(pl.tracks.len());
     println!("{found}/{n} coincidencias");
     assert!(found * 10 >= n * 8, "menos del 80% de coincidencias");
+}
+
+/// Los bytes `a..=b` del audio, como los pide la app.
+async fn range(http: &reqwest::Client, s: &muiska_lib::db::CachedStream, a: u64, b: u64) -> reqwest::Response {
+    let mut req = http.get(&s.url).header("Range", format!("bytes={a}-{b}"));
+    if let Some(ua) = &s.user_agent {
+        req = req.header("User-Agent", ua);
+    }
+    req.send().await.unwrap()
 }
 
 fn db_now() -> i64 {
@@ -160,7 +179,7 @@ async fn ytdlp_updater_installs_latest_over_broken_copy() {
     assert!(!again.updated);
     assert!(muiska_lib::ytdlp_update::update(&http, &ytdlp, false).await.unwrap().is_none());
 
-    muiska_lib::ytdlp_update::cleanup(&root);
+    muiska_lib::ytdlp_update::tidy(&ytdlp).await;
     assert!(!root.join("2000.01.01").exists());
     std::fs::remove_dir_all(&root).unwrap();
 }

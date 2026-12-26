@@ -30,6 +30,12 @@ export interface TrackRow {
   matchScore: number | null;
 }
 
+/** Un sitio de una playlist propia. Con la pista: si la lista cambió entre medias, no se toca otra. */
+export interface Slot {
+  position: number;
+  trackId: number;
+}
+
 export interface Download {
   videoId: string;
   path: string;
@@ -61,7 +67,7 @@ export interface PreparedTrack {
   bitrate: number | null;
   mime: string | null;
   coverUrl: string | null;
-  /** Solo Android: URL directa para el reproductor nativo. */
+  /** Donde no vale `stream://`: URL directa para el reproductor nativo (Android) o servidor local (Linux). */
   streamUrl?: string;
   streamUa?: string;
 }
@@ -200,9 +206,10 @@ export const api = {
     invoke<{ playlist: PlaylistSummary; completed: boolean; failed: number }>("import_spotify_tracks", { ids, name }),
   listPlaylists: () => invoke<PlaylistSummary[]>("list_playlists"),
   playlistTracks: (playlistId: number) => invoke<TrackRow[]>("get_playlist_tracks", { playlistId }),
-  prepareTrack: (trackId: number) => invoke<PreparedTrack>("prepare_track", { trackId }),
-  prepareVideo: (videoId: string, coverUrl: string | null) =>
-    invoke<PreparedTrack>("prepare_video", { videoId, coverUrl }),
+  /** `ahead`: precarga; no le quita el turno a la canción que se acaba de pulsar. */
+  prepareTrack: (trackId: number, ahead = false) => invoke<PreparedTrack>("prepare_track", { trackId, ahead }),
+  prepareVideo: (videoId: string, coverUrl: string | null, ahead = false) =>
+    invoke<PreparedTrack>("prepare_video", { videoId, coverUrl, ahead }),
   matchAlternatives: (trackId: number) => invoke<YtTrack[]>("match_alternatives", { trackId }),
   setMatch: (trackId: number, track: YtTrack) => invoke<void>("set_match", { trackId, track }),
   warmAudio: (videoId: string) => invoke<void>("warm_audio", { videoId }),
@@ -215,6 +222,8 @@ export const api = {
   ytdlpUpdate: () => invoke<YtDlpOutcome | null>("ytdlp_update"),
   downloadTracks: (items: { trackId: number | null; videoId: string | null; title: string; artists: string }[]) =>
     invoke<void>("download_tracks", { items }),
+  /** Lo que está en cola o bajando ahora mismo. */
+  pendingDownloads: () => invoke<{ key: string; videoId: string | null }[]>("pending_downloads"),
   listDownloads: () => invoke<Download[]>("list_downloads"),
   deleteDownloads: (videoIds: string[]) => invoke<number>("delete_downloads", { videoIds }),
   cancelDownloads: (keys: string[]) => invoke<number>("cancel_downloads", { keys }),
@@ -244,10 +253,10 @@ export const api = {
     invoke<PlaylistSummary>("add_yt_tracks", { playlistId, tracks }),
   addLibraryTracks: (playlistId: number, trackIds: number[]) =>
     invoke<PlaylistSummary>("add_library_tracks", { playlistId, trackIds }),
-  removePlaylistTrack: (playlistId: number, position: number) =>
-    invoke<PlaylistSummary>("remove_playlist_track", { playlistId, position }),
-  movePlaylistTrack: (playlistId: number, from: number, to: number) =>
-    invoke<void>("move_playlist_track", { playlistId, from, to }),
+  removePlaylistTracks: (playlistId: number, slots: Slot[]) =>
+    invoke<PlaylistSummary>("remove_playlist_tracks", { playlistId, slots }),
+  movePlaylistTrack: (playlistId: number, slot: Slot, to: number) =>
+    invoke<void>("move_playlist_track", { playlistId, slot, to }),
   search: (query: string) => invoke<SearchResults>("search_ytm", { query }),
   searchKind: (kind: "tracks" | "albums" | "artists" | "playlists", query: string, limit: number) =>
     invoke<SearchResults>("search_ytm_kind", { kind, query, limit }),

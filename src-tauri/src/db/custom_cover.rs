@@ -15,7 +15,7 @@ pub const URL_PREFIX: &str = "https://muiska.invalid/portada/";
 /// La interfaz la manda recortada a 640 px (~100 KB); esto es solo un tope de seguridad.
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-fn decode(data: &str) -> AppResult<Vec<u8>> {
+pub(super) fn decode(data: &str) -> AppResult<Vec<u8>> {
     let bad = || AppError::Other("No se pudo leer esa imagen".into());
     if data.len() > MAX_BYTES * 4 / 3 + 4 {
         return Err(AppError::Other("La imagen es demasiado grande".into()));
@@ -25,8 +25,7 @@ fn decode(data: &str) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) async fn put(tx: &mut Transaction<'_, Sqlite>, playlist_id: i64, base64: &str) -> AppResult<()> {
-    let bytes = decode(base64)?;
+pub(super) async fn put(tx: &mut Transaction<'_, Sqlite>, playlist_id: i64, bytes: Vec<u8>) -> AppResult<()> {
     sqlx::query(
         "INSERT INTO playlist_covers (playlist_id, hash, data) VALUES (?1, ?2, ?3)
          ON CONFLICT (playlist_id) DO UPDATE SET hash = excluded.hash, data = excluded.data",
@@ -42,8 +41,9 @@ pub(super) async fn put(tx: &mut Transaction<'_, Sqlite>, playlist_id: i64, base
 /// Pone (`Some`, en base64) o quita (`None`) la portada propia de una playlist.
 pub async fn set_playlist_cover(pool: &SqlitePool, playlist_id: i64, base64: Option<&str>) -> AppResult<PlaylistSummary> {
     super::playlist_source(pool, playlist_id).await?; // ¿sigue existiendo?
+    let image = base64.map(decode).transpose()?;
     let mut tx = pool.begin().await?;
-    match base64 {
+    match image {
         Some(b) => put(&mut tx, playlist_id, b).await?,
         None => {
             sqlx::query("DELETE FROM playlist_covers WHERE playlist_id = ?1").bind(playlist_id).execute(&mut *tx).await?;
@@ -87,10 +87,15 @@ mod tests {
         assert!(set_playlist_cover(&pool, id, Some("@@")).await.is_err());
 
         // Viaja en el respaldo a otra biblioteca.
-        let b = export_backup(&pool, None).await.unwrap();
+        let mut b = export_backup(&pool, None).await.unwrap();
         let other = open_in_memory().await.unwrap();
         import_backup(&other, &b).await.unwrap();
         assert_eq!(custom_cover(&other, hash).await.unwrap().as_deref(), Some(JPEG));
+        // Una imagen dañada en el archivo no impide recuperar lo demás.
+        b.playlists[0].custom_cover = Some("@@".into());
+        let third = open_in_memory().await.unwrap();
+        assert_eq!(import_backup(&third, &b).await.unwrap().playlists, 1);
+        assert_eq!(custom_cover(&third, hash).await.unwrap(), None);
 
         let p = set_playlist_cover(&pool, id, None).await.unwrap();
         assert!(!p.custom_cover && p.cover_url.is_none());

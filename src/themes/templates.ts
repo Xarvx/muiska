@@ -13,6 +13,8 @@ export type FieldDef =
 export interface Template {
   id: string;
   name: string;
+  /** Nombre del tema nuevo si no se escribe otro. */
+  newName: string;
   kindLabel: string;
   description: string;
   fields: FieldDef[];
@@ -76,6 +78,7 @@ const manifest = (o: Record<string, unknown>) => JSON.stringify({ api: 1, versio
 const paleta: Template = {
   id: "paleta",
   name: "Paleta",
+  newName: "Mi paleta",
   kindLabel: "CSS · TODA LA APP",
   description: "Cambia los colores, las esquinas y la tipografía de toda la interfaz. Es un tema «solo CSS»: no añade pantallas nuevas.",
   fields: [
@@ -92,6 +95,11 @@ const paleta: Template = {
     const bg = noPure(String(v.bg));
     const ink = scheme === "dark" ? "#f1ece3" : "#16171c";
     const text = mix(ink, bg, 0.04);
+    /** Texto apagado hacia el fondo, pero sin dejar de leerse (AA). */
+    const faded = (k: number): string => {
+      const c = mix(text, bg, k);
+      return k > 0 && contrast(c, bg) < 4.9 ? faded(k - 0.03) : c;
+    };
     const tokens: Record<string, string> = {
       "--bg-primary": bg,
       "--surface-1": mix(bg, ink, scheme === "dark" ? 0.035 : 0.03),
@@ -99,8 +107,8 @@ const paleta: Template = {
       "--surface-3": mix(bg, ink, scheme === "dark" ? 0.11 : 0.1),
       "--line": mix(bg, ink, scheme === "dark" ? 0.15 : 0.18),
       "--text-primary": text,
-      "--text-secondary": mix(text, bg, 0.36),
-      "--text-muted": mix(text, bg, 0.52),
+      "--text-secondary": faded(0.36),
+      "--text-muted": faded(0.52),
     };
     if (!v.followCover) {
       const accent = legible(String(v.accent), bg, text);
@@ -126,7 +134,7 @@ const paleta: Template = {
       .filter((l) => l !== "")
       .join("\n");
     return {
-      "manifest.json": manifest({ id, name: String(v.name || "Mi paleta"), description: "Paleta creada con la plantilla de Muiska.", kind: "css", styles: "style.css", tokens: { [scheme]: tokens } }),
+      "manifest.json": manifest({ id, name: String(v.name), description: "Paleta creada con la plantilla de Muiska.", kind: "css", styles: "style.css", tokens: { [scheme]: tokens } }),
       "style.css": css + "\n",
     };
   },
@@ -213,6 +221,7 @@ api.on("lyricsChange", paintLyrics);
 const reproductor: Template = {
   id: "reproductor",
   name: "Reproductor",
+  newName: "Mi reproductor",
   kindLabel: "HTML · PANTALLA REPRODUCIENDO",
   description: "Crea tu propia pantalla «Reproduciendo» (pantalla completa en el PC, reproductor abierto en el móvil) con carátula, letra y controles.",
   fields: [
@@ -323,7 +332,7 @@ html[data-playing="true"] .i-pause { display: inline; }
 }
 `;
     return {
-      "manifest.json": manifest({ id, name: String(v.name || "Mi reproductor"), description: "Reproductor creado con la plantilla de Muiska.", kind: "player", entry: "index.html", i18n: REPRO_I18N }),
+      "manifest.json": manifest({ id, name: String(v.name), description: "Reproductor creado con la plantilla de Muiska.", kind: "player", entry: "index.html", i18n: REPRO_I18N }),
       "index.html": html,
       "style.css": css,
       "theme.js": REPRO_JS,
@@ -335,6 +344,7 @@ html[data-playing="true"] .i-pause { display: inline; }
 const blanco: Template = {
   id: "blanco",
   name: "En blanco",
+  newName: "Mi tema",
   kindLabel: "HTML · PARA PROGRAMAR",
   description: "Un esqueleto mínimo y comentado que usa MuiskaAPI. Para quien quiere escribir su tema desde cero en el editor.",
   fields: [{ key: "kind", type: "choice", label: "Tipo", hint: "Reproductor: sustituye la pantalla Reproduciendo. App: sustituye toda la interfaz.", options: [["player", "Reproductor"], ["app", "App completa"]] }],
@@ -343,7 +353,7 @@ const blanco: Template = {
     return {
       "manifest.json": manifest({
         id,
-        name: String(v.name || "Mi tema"),
+        name: String(v.name),
         description: "Tema escrito a mano con MuiskaAPI.",
         kind: v.kind === "app" ? "app" : "player",
         entry: "index.html",

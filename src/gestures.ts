@@ -113,7 +113,8 @@ export function setupSwipe(o: {
       if (!on || !li) return;
       on = false;
       if (fire) swallowClick();
-      const act = fire && armed ? (dx > 0 ? acts?.right : acts?.left) : undefined;
+      // Si la lista se rehízo a mitad del gesto, esa fila ya no es la de esa canción.
+      const act = fire && armed && li.isConnected ? (dx > 0 ? acts?.right : acts?.left) : undefined;
       const ms = motionMs("fast");
       li.style.transition = ms ? `transform ${ms}ms var(--ease), opacity ${ms}ms var(--ease)` : "none";
       li.style.transform = act?.leave ? `translateX(${Math.sign(dx) * 100}%)` : "";
@@ -122,7 +123,7 @@ export function setupSwipe(o: {
         hint?.remove();
         li.classList.remove("is-swiping");
         li.style.transition = li.style.transform = li.style.opacity = "";
-        act?.run();
+        if (li.isConnected) act?.run();
       }, ms);
     }
     window.addEventListener("pointermove", move);

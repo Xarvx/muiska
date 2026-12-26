@@ -6,7 +6,7 @@
 //! pintar, frene los temporizadores y ponga `document.visibilityState = "hidden"`. El audio
 //! no se corta. En Linux y macOS el WebView ya lo detecta solo.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use tauri::{AppHandle, Manager, Runtime, Window};
 
@@ -14,6 +14,8 @@ use tauri::{AppHandle, Manager, Runtime, Window};
 static APPLIED: AtomicU8 = AtomicU8::new(0);
 static MINIMIZED: AtomicBool = AtomicBool::new(false);
 static COVERED: AtomicBool = AtomicBool::new(false);
+/// Veces que Muiska recibió el foco: una muestra tomada antes ya no cuenta.
+static FOCUSES: AtomicU32 = AtomicU32::new(0);
 
 /// Llamado en cada `Resized` de la ventana: minimizar / restaurar.
 pub fn sync<R: Runtime>(window: &Window<R>) {
@@ -22,6 +24,16 @@ pub fn sync<R: Runtime>(window: &Window<R>) {
     }
     MINIMIZED.store(window.is_minimized().unwrap_or(false), Ordering::Relaxed);
     apply(window.app_handle());
+}
+
+/// Muiska tiene el foco, así que se ve: se destapa ya, sin esperar al siguiente sondeo.
+pub fn focused<R: Runtime>(window: &Window<R>) {
+    if !cfg!(windows) {
+        return;
+    }
+    FOCUSES.fetch_add(1, Ordering::Relaxed);
+    COVERED.store(false, Ordering::Relaxed);
+    sync(window);
 }
 
 fn apply<R: Runtime>(app: &AppHandle<R>) {
@@ -41,13 +53,21 @@ fn apply<R: Runtime>(app: &AppHandle<R>) {
     let _ = webview;
 }
 
-/// Vigila cada 1,5 s si la ventana en primer plano es de otro programa y ocupa todo el
-/// monitor de Muiska (juego o video a pantalla completa): entonces Muiska no se ve.
+/// Vigila si la ventana en primer plano es de otro programa y ocupa todo el monitor de Muiska
+/// (juego o video a pantalla completa): entonces Muiska no se ve. Hacen falta dos muestras
+/// seguidas para ocultar (cambiar de ventana no cuenta) y al destaparse se nota enseguida.
 #[cfg(windows)]
 pub fn watch<R: Runtime>(app: AppHandle<R>) {
+    use std::time::Duration;
     std::thread::spawn(move || {
+        let (mut hits, mut focuses) = (0u8, 0u32);
         loop {
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let hidden = COVERED.load(Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(if hidden { 300 } else { 1500 }));
+            if MINIMIZED.load(Ordering::Relaxed) {
+                hits = 0;
+                continue;
+            }
             let ours = app
                 .webview_windows()
                 .into_values()
@@ -58,7 +78,13 @@ pub fn watch<R: Runtime>(app: AppHandle<R>) {
             if ours == 0 {
                 continue;
             }
-            let covered = unsafe { win::covered_by_fullscreen(ours) };
+            let seen = unsafe { win::covered_by_fullscreen(ours) };
+            if focuses != FOCUSES.load(Ordering::Relaxed) {
+                focuses = FOCUSES.load(Ordering::Relaxed);
+                hits = 0;
+            }
+            hits = if seen { hits.saturating_add(1) } else { 0 };
+            let covered = hits >= 2;
             if COVERED.swap(covered, Ordering::Relaxed) != covered {
                 apply(&app);
             }
@@ -102,10 +128,28 @@ mod win {
         fn GetClassNameW(h: Hwnd, buf: *mut u16, len: i32) -> i32;
         fn IsWindowVisible(h: Hwnd) -> i32;
         fn GetAncestor(h: Hwnd, flags: u32) -> Hwnd;
+        fn GetWindowLongW(h: Hwnd, index: i32) -> i32;
     }
 
     const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const GA_ROOT: u32 = 2;
+    const GWL_EXSTYLE: i32 = -20;
+    /// Ventanas que dejan ver o tocar lo de debajo (superposiciones de juegos, grabadores…).
+    const SEE_THROUGH: i32 = 0x0008_0000 /* LAYERED */ | 0x20 /* TRANSPARENT */ | 0x80 /* TOOLWINDOW */;
+
+    /// Ventanas del sistema que ocupan el monitor sin taparlo de verdad: el escritorio, la barra
+    /// de tareas, Alt+Tab, la vista de tareas, el menú Inicio y el recorte de pantalla.
+    const SHELL: &[&str] = &[
+        "Progman",
+        "WorkerW",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "MultitaskingViewFrame",
+        "TaskSwitcherWnd",
+        "ForegroundStaging",
+        "XamlExplorerHostIslandWindow",
+        "Windows.UI.Core.CoreWindow",
+    ];
 
     /// ¿La ventana en primer plano es de otro proceso, a pantalla completa y en el mismo
     /// monitor que `ours`?
@@ -124,11 +168,10 @@ mod win {
             if pid == std::process::id() {
                 return false;
             }
-            // El escritorio y la barra de tareas «ocupan» la pantalla, pero no tapan nada.
             let mut class = [0u16; 64];
             let n = GetClassNameW(fg, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
             let class = String::from_utf16_lossy(&class[..n]);
-            if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+            if SHELL.contains(&class.as_str()) || GetWindowLongW(fg, GWL_EXSTYLE) & SEE_THROUGH != 0 {
                 return false;
             }
             let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
@@ -139,12 +182,14 @@ mod win {
             if GetMonitorInfoW(mon, &mut info) == 0 {
                 return false;
             }
-            let mut r = Rect::default();
-            if GetWindowRect(fg, &mut r) == 0 {
+            let (mut r, mut o) = (Rect::default(), Rect::default());
+            if GetWindowRect(fg, &mut r) == 0 || GetWindowRect(ours, &mut o) == 0 {
                 return false;
             }
-            // Pantalla completa: cubre el monitor entero (algunos juegos sobresalen un poco).
-            r.left <= info.monitor.left && r.top <= info.monitor.top && r.right >= info.monitor.right && r.bottom >= info.monitor.bottom
+            let covers = |a: &Rect, slack: i32| r.left <= a.left + slack && r.top <= a.top + slack && r.right >= a.right - slack && r.bottom >= a.bottom - slack;
+            // Pantalla completa: cubre el monitor entero (algunos juegos sobresalen un poco), y con
+            // él a Muiska, que podría asomar por otro monitor (los bordes invisibles no cuentan).
+            covers(&info.monitor, 0) && covers(&o, 16)
         }
     }
 }

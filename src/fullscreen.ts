@@ -10,7 +10,7 @@ import type { Player, RepeatMode } from "./player";
 /** Lo que muestra la pantalla completa: el reproductor local o el de otro equipo. */
 export interface Source {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  on(event: "trackChange" | "timeUpdate" | "playStateChange" | "queueChange" | "modeChange" | "streamInfo", fn: (p: any) => void): () => void;
+  on(event: "trackChange" | "timeUpdate" | "playStateChange" | "queueChange" | "modeChange" | "volumeChange" | "streamInfo", fn: (p: any) => void): () => void;
   readonly current: TrackRow | null;
   readonly queueList: readonly TrackRow[];
   readonly currentIndex: number;
@@ -38,7 +38,7 @@ const mmss = (sec: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; onVolume: () => void; intercept?: () => boolean }) {
+export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; intercept?: () => boolean }) {
   const local = o.player as unknown as Source;
   let player: Source = local;
   const bound = new Set<Source>();
@@ -87,6 +87,7 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
         where.textContent = label;
         paintTrack(player.current);
         paintModes();
+        paintVol();
         return;
       }
     }
@@ -109,7 +110,6 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
     if (open) {
       paintTrack(player.current);
       paintModes();
-      vol.value = String(player.volume);
       paintVol();
       paintTime(player.position, duration);
       root.dataset.state = player.isPlaying ? "playing" : "paused";
@@ -187,9 +187,12 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
         lyrics.replaceChildren(p);
       } else lyrics.replaceChildren(msg("Sin letra para esta canción"));
     } catch {
-      if (lyricsFor === key) lyrics.replaceChildren(msg("No se pudo cargar la letra"));
+      if (lyricsFor !== key) return;
+      lyrics.replaceChildren(msg("No se pudo cargar la letra"));
+      lyricsFor = "\u0000"; // se vuelve a pedir al abrir o cuando haya red
     }
   }
+  window.addEventListener("online", () => open && void loadLyrics(player.current));
 
   function msg(text: string) {
     const p = document.createElement("p");
@@ -224,7 +227,10 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
     repeat.setAttribute("aria-pressed", String(player.repeat !== "off"));
   }
 
-  const paintVol = () => vol.style.setProperty("--v", `${Number(vol.value) * 100}%`);
+  function paintVol() {
+    vol.value = String(player.volume);
+    vol.style.setProperty("--v", `${player.volume * 100}%`);
+  }
 
   // Los controles se atenúan tras unos segundos sin mover el ratón.
   let idle = 0;
@@ -250,6 +256,7 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
       paintModes();
       paintNext();
     });
+    s.on("volumeChange", () => s === player && open && paintVol());
     s.on("timeUpdate", ({ currentTime, duration: d }) => {
       if (s !== player) return;
       duration = d;
@@ -272,11 +279,7 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
   repeat.addEventListener("click", () => player.cycleRepeat());
   q("#fs-exit").addEventListener("click", () => void toggle(false));
   next.addEventListener("click", () => void player.next());
-  vol.addEventListener("input", () => {
-    player.setVolume(Number(vol.value));
-    paintVol();
-    if (player === local) o.onVolume();
-  });
+  vol.addEventListener("input", () => player.setVolume(Number(vol.value)));
   prog.addEventListener("click", (e) => {
     const r = prog.getBoundingClientRect();
     if (duration > 0) player.seek(((e.clientX - r.left) / r.width) * duration);
@@ -292,15 +295,5 @@ export function setupFullscreen(o: { player: Player; button: HTMLButtonElement; 
     }
   });
 
-  return {
-    toggle,
-    isOpen,
-    syncVolume: () => ((vol.value = String(player.volume)), paintVol()),
-    /** El otro equipo cambió algo que no llega por eventos (volumen). */
-    refresh: () => {
-      if (!open) return;
-      vol.value = String(player.volume);
-      paintVol();
-    },
-  };
+  return { toggle, isOpen };
 }

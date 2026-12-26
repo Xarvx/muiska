@@ -7,9 +7,9 @@
 use std::collections::HashSet;
 
 use serde::Deserialize;
-use sqlx::{AssertSqlSafe, Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use super::playlists::{PlaylistSummary, SUMMARY_SELECT};
+use super::playlists::{PlaylistSummary, one as summary};
 use super::now;
 use crate::error::{AppError, AppResult};
 
@@ -32,14 +32,6 @@ fn clean_name(name: &str) -> AppResult<String> {
         return Err(AppError::Other("La playlist necesita un nombre".into()));
     }
     Ok(n)
-}
-
-async fn summary(pool: &SqlitePool, id: i64) -> AppResult<PlaylistSummary> {
-    // Seguro: solo se concatenan constantes; los valores van por bind.
-    Ok(sqlx::query_as(AssertSqlSafe(format!("{SUMMARY_SELECT} WHERE p.id = ?1 GROUP BY p.id")))
-        .bind(id)
-        .fetch_one(pool)
-        .await?)
 }
 
 /// `source_id` de la playlist especial «Me gusta» (no se renombra ni se borra).
@@ -70,14 +62,11 @@ pub(super) async fn order(tx: &mut Transaction<'_, Sqlite>, id: i64) -> AppResul
 /// puede desplazar fila a fila sin colisiones transitorias).
 pub(super) async fn write_order(tx: &mut Transaction<'_, Sqlite>, id: i64, ids: &[i64]) -> AppResult<()> {
     sqlx::query("DELETE FROM playlist_tracks WHERE playlist_id = ?1").bind(id).execute(&mut **tx).await?;
-    for (pos, track_id) in ids.iter().enumerate() {
-        sqlx::query("INSERT INTO playlist_tracks (playlist_id, position, track_id) VALUES (?1, ?2, ?3)")
-            .bind(id)
-            .bind(pos as i64)
-            .bind(track_id)
-            .execute(&mut **tx)
-            .await?;
-    }
+    sqlx::query("INSERT INTO playlist_tracks (playlist_id, position, track_id) SELECT ?1, key, value FROM json_each(?2)")
+        .bind(id)
+        .bind(super::json(ids))
+        .execute(&mut **tx)
+        .await?;
     sqlx::query("UPDATE playlists SET updated_at = ?2 WHERE id = ?1").bind(id).bind(now()).execute(&mut **tx).await?;
     Ok(())
 }
@@ -138,14 +127,19 @@ pub async fn rename_playlist(pool: &SqlitePool, id: i64, name: &str) -> AppResul
 }
 
 /// Borra cualquier playlist (importada o propia). Las pistas quedan en `tracks`
-/// por si otra playlist las usa; se limpian las huérfanas.
+/// por si otra playlist las usa; se limpian las huérfanas (las descargadas conservan sus datos).
 pub async fn delete_playlist(pool: &SqlitePool, id: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     if is_liked(&mut tx, id).await? {
         return Err(AppError::Other("«Me gusta» no se puede eliminar".into()));
     }
     sqlx::query("DELETE FROM playlists WHERE id = ?1").bind(id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM tracks WHERE id NOT IN (SELECT track_id FROM playlist_tracks)").execute(&mut *tx).await?;
+    sqlx::query(
+        "DELETE FROM tracks WHERE id NOT IN (SELECT track_id FROM playlist_tracks)
+           AND id NOT IN (SELECT m.track_id FROM yt_matches m JOIN downloads d ON d.video_id = m.video_id)",
+    )
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(())
 }
@@ -155,7 +149,7 @@ pub async fn add_new_tracks(pool: &SqlitePool, id: i64, tracks: &[NewTrack]) -> 
     let mut tx = pool.begin().await?;
     ensure_local(&mut tx, id).await?;
     let mut ids = order(&mut tx, id).await?;
-    let present: HashSet<i64> = ids.iter().copied().collect();
+    let mut present: HashSet<i64> = ids.iter().copied().collect();
     let ts = now();
 
     for t in tracks {
@@ -192,7 +186,7 @@ pub async fn add_new_tracks(pool: &SqlitePool, id: i64, tracks: &[NewTrack]) -> 
         .execute(&mut *tx)
         .await?;
 
-        if !present.contains(&track_id) && !ids.contains(&track_id) {
+        if present.insert(track_id) {
             ids.push(track_id);
         }
     }
@@ -206,40 +200,58 @@ pub async fn add_existing_tracks(pool: &SqlitePool, id: i64, track_ids: &[i64]) 
     let mut tx = pool.begin().await?;
     ensure_local(&mut tx, id).await?;
     let mut ids = order(&mut tx, id).await?;
-    for &t in track_ids {
-        let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM tracks WHERE id = ?1").bind(t).fetch_optional(&mut *tx).await?;
-        if exists.is_some() && !ids.contains(&t) {
-            ids.push(t);
-        }
-    }
+    let exist: Vec<(i64,)> = sqlx::query_as("SELECT t.id FROM json_each(?1) j JOIN tracks t ON t.id = j.value ORDER BY j.key")
+        .bind(super::json(track_ids))
+        .fetch_all(&mut *tx)
+        .await?;
+    let mut present: HashSet<i64> = ids.iter().copied().collect();
+    ids.extend(exist.into_iter().map(|r| r.0).filter(|t| present.insert(*t)));
     write_order(&mut tx, id, &ids).await?;
     tx.commit().await?;
     summary(pool, id).await
 }
 
-pub async fn remove_track(pool: &SqlitePool, id: i64, position: i64) -> AppResult<PlaylistSummary> {
+/// Una pista de la lista tal como la ve el usuario: dónde estaba y cuál era.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Slot {
+    pub position: i64,
+    pub track_id: i64,
+}
+
+impl Slot {
+    /// Dónde está ahora: normalmente en su sitio, pero la lista pudo cambiar mientras tanto.
+    fn find(&self, ids: &[i64]) -> Option<usize> {
+        let at = usize::try_from(self.position).ok().filter(|&i| ids.get(i) == Some(&self.track_id));
+        at.or_else(|| ids.iter().position(|t| *t == self.track_id))
+    }
+}
+
+fn moved_away() -> AppError {
+    AppError::Other("Esa canción ya no está en la playlist".into())
+}
+
+pub async fn remove_tracks(pool: &SqlitePool, id: i64, slots: &[Slot]) -> AppResult<PlaylistSummary> {
     let mut tx = pool.begin().await?;
     ensure_local(&mut tx, id).await?;
-    let mut ids = order(&mut tx, id).await?;
-    if position < 0 || position as usize >= ids.len() {
-        return Err(AppError::Other("Posición fuera de rango".into()));
+    let ids = order(&mut tx, id).await?;
+    let gone: HashSet<usize> = slots.iter().filter_map(|s| s.find(&ids)).collect();
+    if gone.is_empty() {
+        return Err(moved_away());
     }
-    ids.remove(position as usize);
-    write_order(&mut tx, id, &ids).await?;
+    let left: Vec<i64> = ids.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, t)| t).collect();
+    write_order(&mut tx, id, &left).await?;
     tx.commit().await?;
     summary(pool, id).await
 }
 
-pub async fn move_track(pool: &SqlitePool, id: i64, from: i64, to: i64) -> AppResult<()> {
+pub async fn move_track(pool: &SqlitePool, id: i64, slot: Slot, to: i64) -> AppResult<()> {
     let mut tx = pool.begin().await?;
     ensure_local(&mut tx, id).await?;
     let mut ids = order(&mut tx, id).await?;
-    let n = ids.len() as i64;
-    if from < 0 || from >= n || to < 0 || to >= n {
-        return Err(AppError::Other("Posición fuera de rango".into()));
-    }
-    let item = ids.remove(from as usize);
-    ids.insert(to as usize, item);
+    let from = slot.find(&ids).ok_or_else(moved_away)?;
+    let item = ids.remove(from);
+    ids.insert((to.max(0) as usize).min(ids.len()), item);
     write_order(&mut tx, id, &ids).await?;
     tx.commit().await?;
     Ok(())
@@ -274,15 +286,20 @@ mod tests {
         // Duplicados ignorados.
         assert_eq!(add_new_tracks(&pool, pl.id, &[nt("aaaaaaaaaaa")]).await.unwrap().track_count, 3);
 
-        move_track(&pool, pl.id, 2, 0).await.unwrap();
+        let at = async |i: usize| Slot { position: i as i64, track_id: get_playlist_tracks(&pool, pl.id).await.unwrap()[i].id };
+        move_track(&pool, pl.id, at(2).await, 0).await.unwrap();
         let rows = get_playlist_tracks(&pool, pl.id).await.unwrap();
         let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["t-ccccccccccc", "t-aaaaaaaaaaa", "t-bbbbbbbbbbb"]);
         assert_eq!(rows[0].video_id.as_deref(), Some("ccccccccccc"), "la coincidencia ya está fijada");
         assert_eq!(rows.iter().map(|r| r.position).collect::<Vec<_>>(), [0, 1, 2]);
 
-        assert_eq!(remove_track(&pool, pl.id, 1).await.unwrap().track_count, 2);
-        assert!(remove_track(&pool, pl.id, 9).await.is_err());
+        // Aunque la posición ya no sea esa (la lista cambió), se quita la que el usuario eligió.
+        let stale = Slot { position: 0, ..at(1).await };
+        assert_eq!(remove_tracks(&pool, pl.id, &[stale]).await.unwrap().track_count, 2);
+        let titles: Vec<_> = get_playlist_tracks(&pool, pl.id).await.unwrap().into_iter().map(|r| r.title).collect();
+        assert_eq!(titles, ["t-ccccccccccc", "t-bbbbbbbbbbb"]);
+        assert!(remove_tracks(&pool, pl.id, &[stale]).await.is_err(), "ya no está");
 
         let r = rename_playlist(&pool, pl.id, "Otro").await.unwrap();
         assert_eq!(r.name, "Otro");
@@ -295,6 +312,17 @@ mod tests {
         delete_playlist(&pool, pl2.id).await.unwrap();
         let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM tracks").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 0, "no quedan pistas huérfanas");
+    }
+
+    #[tokio::test]
+    async fn downloaded_tracks_keep_their_data_after_deleting_the_playlist() {
+        let pool = open_in_memory().await.unwrap();
+        let pl = create_playlist(&pool, "Mix").await.unwrap();
+        add_new_tracks(&pool, pl.id, &[nt("aaaaaaaaaaa"), nt("bbbbbbbbbbb")]).await.unwrap();
+        sqlx::query("INSERT INTO downloads (video_id, path, bytes, created_at) VALUES ('aaaaaaaaaaa', 'aaaaaaaaaaa.webm', 1, 0)").execute(&pool).await.unwrap();
+        delete_playlist(&pool, pl.id).await.unwrap();
+        let left: Vec<(String,)> = sqlx::query_as("SELECT title FROM tracks").fetch_all(&pool).await.unwrap();
+        assert_eq!(left, [("t-aaaaaaaaaaa".to_string(),)]);
     }
 
     #[tokio::test]

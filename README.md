@@ -32,6 +32,7 @@ Descarga el instalador de la última versión en [Releases](../../releases):
 
 - **Windows**: `Muiska_x.y.z_x64-setup.exe` (o el `.msi`).
 - **Android**: `muiska-x.y.z-arm64.apk` (arm64).
+- **Linux**: de momento se compila desde el código (abajo, en [Desarrollo](#desarrollo)).
 
 A partir de la 0.4.0, las siguientes versiones se instalan desde la propia app. Para saber si hay una nueva, Muiska consulta la página pública de releases en GitHub (Ajustes → Acerca de para apagarlo); no envía ningún dato.
 
@@ -53,7 +54,12 @@ Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
 
 ## Desarrollo
 
-Requisitos en Windows: Rust (toolchain **MSVC**), Node 20+, VS Build Tools y WebView2.
+- **Windows**: Rust (toolchain **MSVC**), Node 20+, VS Build Tools y WebView2.
+- **Linux** (nombres de Debian y Ubuntu): Rust, Node 20+ y estos paquetes. Los de GStreamer son los que hacen sonar la música.
+  ```sh
+  sudo apt install build-essential curl file pkg-config patchelf libwebkit2gtk-4.1-dev librsvg2-dev \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+  ```
 
 ```sh
 npm install
@@ -61,7 +67,7 @@ node scripts/fetch-yt-dlp.mjs   # descarga yt-dlp (verifica SHA-256) a src-tauri
 npx tauri dev
 ```
 
-Instalador de escritorio: `npx tauri build` (deja el `.exe` y el `.msi` en `src-tauri/target/release/bundle/`).
+Instalador de escritorio: `npx tauri build` (deja el `.exe` y el `.msi`, o el `.deb` y el AppImage, en `src-tauri/target/release/bundle/`).
 APK de Android: `pwsh scripts/android-build.ps1` (necesita Android SDK/NDK y un keystore propio).
 
 Publicar una versión: [docs/releases.md](docs/releases.md).
@@ -78,6 +84,7 @@ cargo test -- --ignored --nocapture         # contra Spotify / YouTube reales
 
 - La página pública de Spotify expone como máximo **100 pistas** por playlist. Para traer las demás, copia las canciones en Spotify de escritorio (Ctrl+A, Ctrl+C) y pégalas en Ajustes → Importación. Las playlists de YouTube se importan completas (hasta 5000).
 - Algunas pistas solo existen en YouTube como subidas de terceros; se marcan con baja confianza.
+- Linux: con algunas tarjetas NVIDIA, WebKitGTK deja la ventana en blanco. Se arregla abriendo Muiska con `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
 
 ## Licencia
 

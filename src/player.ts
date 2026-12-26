@@ -3,6 +3,7 @@
 // Su forma (state / controls / on) es la base de la futura `window.MuiskaAPI`.
 import { api, errKind, errMessage, streamUrl, type PreparedTrack, type TrackRow } from "./api";
 import { IS_ANDROID, NativeAudio, type AudioLike } from "./native-audio";
+import { put, tellAll } from "./store";
 
 export interface QueueContext {
   /** Identifica la lista de origen: `pl:<id>`, `album:<id>`, `search`… */
@@ -20,6 +21,7 @@ export interface PlayerEvents {
   error: { message: string };
   queueChange: { queue: readonly TrackRow[]; index: number };
   modeChange: { shuffle: boolean; repeat: RepeatMode };
+  volumeChange: { volume: number };
 }
 
 /** Lo que hace falta para seguir donde se dejó. */
@@ -38,14 +40,31 @@ export interface Session {
 
 /** Unos 20 minutos esperando a que vuelva la conexión antes de rendirse. */
 const MAX_WAIT_TRIES = 44;
+/** Pistas seguidas que pueden fallar antes de parar. */
+const MAX_FAILURES = 4;
+/** Saltando canciones deprisa solo se prepara aquella en la que uno se detiene (ms). */
+const BURST = 700;
+const BURST_WAIT = 350;
+/** Con este rato de música entre medias, un corte nuevo no cuenta como el mismo (s). */
+const HEALTHY = 30;
 
 export type RepeatMode = "off" | "all" | "one";
 
 type Handler<K extends keyof PlayerEvents> = (payload: PlayerEvents[K]) => void;
 
-/** Las pistas con id negativo vienen de la búsqueda y no están en la base de datos. */
-const prepare = (t: TrackRow) =>
-  t.id < 0 && t.videoId ? api.prepareVideo(t.videoId, t.coverUrl) : api.prepareTrack(t.id);
+/**
+ * Las pistas con id negativo vienen de la búsqueda y no están en la base de datos. Una que se borró
+ * de la biblioteca mientras seguía en la cola (o en la sesión guardada) suena por su vídeo.
+ */
+async function prepare(t: TrackRow, ahead = false): Promise<PreparedTrack> {
+  if (t.id < 0 && t.videoId) return api.prepareVideo(t.videoId, t.coverUrl, ahead);
+  try {
+    return await api.prepareTrack(t.id, ahead);
+  } catch (e) {
+    if (errKind(e) !== "database" || !t.videoId) throw e;
+    return api.prepareVideo(t.videoId, t.coverUrl, ahead);
+  }
+}
 
 /// v2: el valor guardado es la posición del control (0..1), no la ganancia lineal.
 const VOLUME_KEY = "muiska.volume.v2";
@@ -99,6 +118,7 @@ export class Player {
   private ghostAt = 0;
   /** Generación de pista a la que se refiere `retries` (reintentos automáticos gastados). */
   private retriedGen = -1;
+  private retriedAt = 0;
   private retries = 0;
   /** La pista actual aún no está en la salida de audio: `play()` tiene que cargarla. */
   private needsLoad = false;
@@ -192,7 +212,8 @@ export class Player {
   }
 
   private emit<K extends keyof PlayerEvents>(event: K, payload: PlayerEvents[K]) {
-    this.handlers.get(event)?.forEach((fn) => (fn as Handler<K>)(payload));
+    const fns = this.handlers.get(event) as Set<Handler<K>> | undefined;
+    if (fns) tellAll(fns, payload);
   }
 
   private emitTime() {
@@ -201,12 +222,22 @@ export class Player {
     const buffered = !this.needsLoad && a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
     const duration = !this.needsLoad && Number.isFinite(a.duration) ? a.duration : (this.current?.durationMs ?? 0) / 1000;
     this.emit("timeUpdate", { currentTime, duration, buffered });
-    if ("mediaSession" in navigator && duration > 0 && currentTime <= duration) {
-      try {
-        navigator.mediaSession.setPositionState({ duration, position: currentTime, playbackRate: 1 });
-      } catch {
-        /* algunos WebViews no lo implementan */
-      }
+    this.tellPosition(currentTime, duration);
+  }
+
+  /** Lo último que se contó al sistema: él mismo hace avanzar la posición, solo hay que corregirla. */
+  private told = { position: 0, duration: 0, playing: false, at: 0 };
+  private tellPosition(position: number, duration: number) {
+    if (this.nativeAudio || !("mediaSession" in navigator) || !(duration > 0) || position > duration) return;
+    const now = performance.now();
+    const { told } = this;
+    const guess = told.position + (told.playing ? (now - told.at) / 1000 : 0);
+    if (told.duration === duration && told.playing === this.isPlaying && Math.abs(guess - position) < 1.5) return;
+    this.told = { position, duration, playing: this.isPlaying, at: now };
+    try {
+      navigator.mediaSession.setPositionState({ duration, position, playbackRate: 1 });
+    } catch {
+      /* algunos WebViews no lo implementan */
     }
   }
 
@@ -224,6 +255,7 @@ export class Player {
   /** Reemplaza la lista de reproducción y empieza en `index`. «A continuación» se conserva. */
   async playQueue(tracks: TrackRow[], index: number, context: QueueContext, keepUpNext = true) {
     const mine = keepUpNext ? this.upNextList : [];
+    this.consecutiveFailures = 0;
     this.base = [...tracks];
     this.context = context;
     const first = tracks[index];
@@ -319,14 +351,23 @@ export class Player {
     const cur = this.current;
     // Lo que el usuario añadió al final no es de la playlist: editarla no lo borra.
     this.base = [...tracks, ...this.base.filter((t) => this.added.has(t))];
-    let list = [...this.base];
-    if (this.shuffleOn) {
-      const head = this.fromUpNext ? this.lastOfList : cur;
-      const first = head ? (list.find((t) => t === head) ?? list.find((t) => t.id === head.id)) : undefined;
-      list = first ? [first, ...shuffled(list.filter((t) => t !== first))] : shuffled(list);
-    }
-    this.relist(list, cur, mine);
+    this.relist(this.shuffleOn ? this.reshuffled(cur) : [...this.base], cur, mine);
     this.emitQueue();
+  }
+
+  /** `base` en el orden barajado que ya había; lo nuevo cae al azar entre lo que falta por sonar. */
+  private reshuffled(cur: TrackRow | null): TrackRow[] {
+    const left = new Map<number, TrackRow[]>();
+    for (const t of this.base) {
+      const same = left.get(t.id);
+      if (same) same.push(t);
+      else left.set(t.id, [t]);
+    }
+    const list = this.listOnly.map((t) => left.get(t.id)?.shift()).filter((t) => t !== undefined);
+    const head = this.fromUpNext ? this.lastOfList : cur;
+    const from = head ? list.findIndex((t) => t.id === head.id) + 1 : 0;
+    for (const t of [...left.values()].flat()) list.splice(from + Math.floor(Math.random() * (list.length - from + 1)), 0, t);
+    return list;
   }
 
   setShuffle(on: boolean) {
@@ -335,7 +376,7 @@ export class Player {
     const cur = this.current;
     const old = this.listOnly;
     this.shuffleOn = on;
-    localStorage.setItem(SHUFFLE_KEY, on ? "1" : "0");
+    put(SHUFFLE_KEY, on ? "1" : "0");
     let list: TrackRow[];
     if (on) {
       const head = this.fromUpNext ? this.lastOfList : cur;
@@ -344,7 +385,8 @@ export class Player {
       list = first ? [first, ...rest] : rest;
     } else {
       // Vuelve al orden de origen.
-      list = [...this.base, ...old.filter((t) => !this.base.includes(t))];
+      const known = new Set(this.base);
+      list = [...this.base, ...old.filter((t) => !known.has(t))];
     }
     this.relist(list, cur, mine);
     this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
@@ -354,7 +396,7 @@ export class Player {
   /** off → all → one → off */
   cycleRepeat(): RepeatMode {
     this.repeatMode = this.repeatMode === "off" ? "all" : this.repeatMode === "all" ? "one" : "off";
-    localStorage.setItem(REPEAT_KEY, this.repeatMode);
+    put(REPEAT_KEY, this.repeatMode);
     this.emit("modeChange", { shuffle: this.shuffleOn, repeat: this.repeatMode });
     this.syncNativeNext();
     return this.repeatMode;
@@ -419,7 +461,7 @@ export class Player {
     this.queue.push(...tracks);
     this.base.push(...tracks);
     this.emitQueue();
-    if (this.index >= 0) this.prefetch(this.index + 1);
+    this.prefetch(this.nextIndex());
   }
 
   removeFromQueue(i: number) {
@@ -440,41 +482,42 @@ export class Player {
     if (!this.loading) this.syncNativeNext();
   }
 
-  // ---------- Android: siguiente pista en el reproductor nativo ----------
-  /** Lo que se dejó preparado en ExoPlayer detrás de la pista actual. */
-  private nativeNext: { token: string; index: number; track: TrackRow; prepared: PreparedTrack } | null = null;
-  private nextReq = 0;
-
-  /** Índice que sonará al acabar la actual, o -1. */
-  private upcomingIndex(): number {
-    if (this.repeatMode === "one" || this.index < 0) return -1;
-    if (this.index < this.queue.length - 1) return this.index + 1;
-    return this.repeatMode === "all" && this.queue.length > 1 ? 0 : -1;
+  /** Posición de la cola que va detrás de la actual, o -1 si no hay más. */
+  private nextIndex(): number {
+    if (this.nextAt < this.queue.length) return this.nextAt;
+    return this.repeatMode === "all" && this.queue.length ? 0 : -1;
   }
+
+  // ---------- Android: siguiente pista en el reproductor nativo ----------
+  /**
+   * Lo que se le ha dado a ExoPlayer para seguir tras la pista actual. Puede haber cambiado en el
+   * mismo instante en que él ya avanzaba: por eso se guarda todo lo ofrecido y no solo lo último.
+   */
+  private offered = new Map<string, { track: TrackRow; prepared: PreparedTrack }>();
+  private nextReq = 0;
 
   private syncNativeNext() {
     const nat = this.nativeAudio;
     if (!nat || !this.current || this.needsLoad) return;
     const req = ++this.nextReq;
-    const i = this.upcomingIndex();
+    const i = this.repeatMode === "one" ? -1 : this.nextIndex();
     const t = this.queue[i];
-    if (!t) {
-      this.nativeNext = null;
+    if (!t || i === this.index) {
       void nat.setNext(null, this.repeatMode === "one");
       return;
     }
     const gen = this.generation;
-    prepare(t)
+    prepare(t, true)
       .then((p) => {
         if (req !== this.nextReq || gen !== this.generation || this.queue[i] !== t || !p.streamUrl) return;
         t.videoId = p.videoId;
         t.matchScore = p.score;
         if (p.coverUrl) t.coverUrl = p.coverUrl;
         const token = `${gen}:${i}:${t.id}`;
-        this.nativeNext = { token, index: i, track: t, prepared: p };
+        this.offered.set(token, { track: t, prepared: p });
         const art = this.artFor(t);
         void nat.setNext(
-          { token, url: p.streamUrl, meta: { title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art } },
+          { token, url: p.streamUrl, meta: { title: t.title, artist: t.artists, album: this.albumOf(t), artwork: art } },
           false,
         );
       })
@@ -485,9 +528,10 @@ export class Player {
 
   /** ExoPlayer ya está tocando la siguiente: ponerse al día sin volver a cargarla. */
   private adoptNativeAdvance(token: string) {
-    const n = this.nativeNext;
-    this.nativeNext = null;
-    if (!n || n.token !== token) return;
+    const n = this.offered.get(token);
+    this.offered.clear();
+    if (!n) return;
+    if (!this.queue.includes(n.track)) return void this.next(); // se quitó de la cola justo al empezar
     this.cancelWait();
     this.needsLoad = false;
     ++this.generation;
@@ -498,7 +542,7 @@ export class Player {
     this.emit("streamInfo", n.prepared);
     this.emitQueue();
     this.emitState();
-    this.prefetch(this.index + 1);
+    this.prefetch(this.nextIndex());
   }
 
   private async onEnded() {
@@ -510,23 +554,26 @@ export class Player {
     await this.next();
   }
 
+  private startedAt = -BURST;
   async playIndex(index: number) {
     const track = this.queue[index];
     if (!track) return;
+    const hurry = performance.now() - this.startedAt < BURST;
+    this.startedAt = performance.now();
     this.arrive(track);
     this.waitTries = 0;
     this.begin(0);
     this.emit("trackChange", { track, index: this.index, context: this.context });
     this.emitQueue();
     this.emitTime();
-    await this.load(track);
+    await this.load(track, hurry);
   }
 
   /** Deja el reproductor listo para cargar la pista actual desde `at` segundos. */
   private begin(at: number) {
     ++this.generation;
     this.cancelWait();
-    this.nativeNext = null;
+    this.offered.clear();
     this.audio.pause();
     this.resumeAt = at;
     this.needsLoad = true;
@@ -535,10 +582,13 @@ export class Player {
   }
 
   /** Prepara y hace sonar `track` desde `resumeAt`. */
-  private async load(track: TrackRow) {
+  private async load(track: TrackRow, hurry = false) {
     const gen = this.generation;
-    const index = this.index;
     this.updateMediaMetadata(track);
+    if (hurry) {
+      await new Promise((r) => window.setTimeout(r, BURST_WAIT));
+      if (gen !== this.generation) return;
+    }
     try {
       const prepared = await prepare(track);
       if (gen !== this.generation) return; // el usuario ya eligió otra
@@ -550,7 +600,7 @@ export class Player {
       this.emit("streamInfo", prepared);
       if (!this.wanted) return; // se pulsó pausa mientras se preparaba
       if (this.nativeAudio && !prepared.streamUrl) throw new Error("Sin URL de audio");
-      this.audio.src = this.nativeAudio ? prepared.streamUrl! : streamUrl(prepared.videoId);
+      this.audio.src = prepared.streamUrl ?? streamUrl(prepared.videoId);
       if (this.resumeAt > 0) this.audio.currentTime = this.resumeAt;
       this.needsLoad = false;
       if (this.nativeAudio) this.updateMediaMetadata(track);
@@ -559,10 +609,8 @@ export class Player {
       this.setLoading(false);
       this.syncNativeNext();
       // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
-      if (index >= 0) {
-        this.prefetch(index + 1);
-        window.setTimeout(() => gen === this.generation && this.prefetch(index + 2), 2500);
-      }
+      this.prefetch(this.nextIndex());
+      window.setTimeout(() => gen === this.generation && this.nextIndex() > 0 && this.prefetch(this.nextIndex() + 1), 2500);
     } catch (e) {
       if (gen !== this.generation) return;
       if (e instanceof DOMException) {
@@ -586,33 +634,28 @@ export class Player {
     const gen = this.generation;
     const nat = this.nativeAudio;
     if (nat?.offline || !navigator.onLine) return this.waitForNetwork(at);
-    if (this.retriedGen !== gen) {
+    if (this.retriedGen !== gen || at > this.retriedAt + HEALTHY) {
       this.retriedGen = gen;
       this.retries = 0;
     }
+    this.retriedAt = at;
+    // También con el código 3: es lo que llega al desconectar los auriculares o el altavoz.
     const attempt = ++this.retries;
-    if ((code !== 2 && code !== 4) || attempt > 2 || !track.videoId) {
-      return this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
-    }
+    if (attempt > 2 || !track.videoId) return this.fail(track, `El audio no se pudo reproducir (código ${code})`, "media");
     this.setLoading(true);
-    if (attempt === 1 && !nat) {
-      const src = this.audio.src.split("?")[0];
-      this.audio.src = `${src}?retry=${Date.now()}`;
+    const again = () => {
+      this.audio.src = `${this.audio.src.split("?")[0]}?retry=${Date.now()}`;
       this.audio.currentTime = at;
       void this.audio.play().catch(() => {});
-      return;
-    }
+    };
+    if (attempt === 1 && !nat) return again();
     try {
       const p = await api.refreshStream(track.videoId);
       if (gen !== this.generation) return;
       if (nat) {
         if (!p.streamUrl) throw new Error("Sin URL de audio");
         await nat.reload(p.streamUrl, at);
-      } else {
-        this.audio.src = `${streamUrl(track.videoId)}?retry=${Date.now()}`;
-        this.audio.currentTime = at;
-        void this.audio.play().catch(() => {});
-      }
+      } else again();
     } catch (e) {
       if (gen === this.generation) this.fail(track, errMessage(e), errKind(e));
     }
@@ -662,12 +705,12 @@ export class Player {
       return;
     }
     this.emit("trackFailed", { track, message, kind });
-    this.consecutiveFailures++;
-    if (this.consecutiveFailures < 4 && this.index < this.queue.length - 1) {
-      void this.playIndex(this.index + 1);
-    } else {
+    if (++this.consecutiveFailures >= MAX_FAILURES) {
       this.emit("error", { message: "Varias pistas seguidas fallaron; reproducción detenida." });
+      return;
     }
+    const next = this.nextIndex();
+    if (next >= 0 && next !== this.index) void this.playIndex(next);
   }
 
   // ---------- Sesión anterior ----------
@@ -705,6 +748,8 @@ export class Player {
     this.emitState();
     this.emitTime();
     this.updateMediaMetadata(track);
+    // Lo normal al abrir es darle a seguir: que no tenga que esperar a YouTube.
+    window.setTimeout(() => this.needsLoad && this.prefetch(this.index), 1500);
   }
 
   /** Precarga de las siguientes pistas (Ajustes → Reproducción). */
@@ -713,7 +758,7 @@ export class Player {
   private prefetch(index: number) {
     const t = this.queue[index];
     if (!t || !this.prefetchEnabled) return;
-    prepare(t)
+    prepare(t, true)
       .then((p) => {
         t.videoId = p.videoId;
         t.matchScore = p.score;
@@ -728,7 +773,7 @@ export class Player {
 
   play() {
     if (this.current && this.needsLoad) {
-      this.waitTries = 0;
+      this.waitTries = this.consecutiveFailures = 0;
       this.retryNow();
     } else if (this.current && this.audio.src) void this.audio.play().catch(() => {});
     else if (this.queue.length) void this.playIndex(Math.max(0, this.index));
@@ -744,21 +789,10 @@ export class Player {
     else this.play();
   }
   async next() {
-    if (this.index < 0 && this.ghost) {
-      const at = this.ghostAt;
-      if (at < this.queue.length) await this.playIndex(at);
-      else {
-        this.audio.pause();
-        this.emitState();
-      }
-      return;
-    }
-    if (this.index < this.queue.length - 1) await this.playIndex(this.index + 1);
-    else if (this.repeatMode === "all" && this.queue.length) await this.playIndex(0);
-    else {
-      this.audio.pause();
-      this.emitState();
-    }
+    const at = this.nextIndex();
+    if (at >= 0) return this.playIndex(at);
+    this.audio.pause();
+    this.emitState();
   }
   /** `always`: pasa a la anterior aunque la actual lleve rato (gesto de deslizar). */
   async prev(always = false) {
@@ -781,9 +815,11 @@ export class Player {
     this.emitTime();
   }
   setVolume(v: number) {
+    if (!Number.isFinite(v)) return;
     this.level = Math.min(1, Math.max(0, v));
     this.audio.volume = gain(this.level);
-    localStorage.setItem(VOLUME_KEY, String(this.level));
+    put(VOLUME_KEY, String(this.level));
+    this.emit("volumeChange", { volume: this.level });
   }
 
   // ---------- Integración con el SO ----------
@@ -803,18 +839,23 @@ export class Player {
     return url?.startsWith("https://muiska.invalid/") ? null : url;
   }
 
+  /** Lo que el sistema enseña como álbum: el suyo o, si no se sabe, la lista de la que sale. */
+  private albumOf(t: TrackRow): string {
+    return t.album || (this.context?.key.includes(":") ? this.context.name : "");
+  }
+
   private updateMediaMetadata(t: TrackRow) {
     const art = this.artFor(t);
     const nat = this.nativeAudio;
     if (nat) {
-      nat.setMeta({ title: t.title, artist: t.artists, album: this.context?.name ?? "", artwork: art });
+      nat.setMeta({ title: t.title, artist: t.artists, album: this.albumOf(t), artwork: art });
       return;
     }
     if (!("mediaSession" in navigator)) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title,
       artist: t.artists,
-      album: this.context?.name ?? "",
+      album: this.albumOf(t),
       artwork: art ? [{ src: art }] : [],
     });
   }
