@@ -171,15 +171,17 @@ pub async fn list_playlists(state: State<'_, AppState>) -> AppResult<Vec<Playlis
 }
 
 /// Una precarga (`ahead`) no le quita el turno a la canción que se acaba de pulsar.
-async fn in_turn<F: Future>(ahead: Option<bool>, work: F) -> F::Output {
-    if ahead.unwrap_or(false) { crate::ytdlp::later(work).await } else { work.await }
+async fn in_turn<F: Future>(ahead: bool, work: F) -> F::Output {
+    if ahead { crate::ytdlp::later(work).await } else { work.await }
 }
 
 /// Busca la pista en YouTube Music (si hace falta) y cachea su URL de audio.
-/// La UI reproduce después `stream://localhost/<videoId>`.
+/// La UI reproduce después `stream://localhost/<videoId>`. El comienzo de una precarga (`ahead`)
+/// se pide aparte, con [`warm_audio`], cuando lo que suena tenga margen.
 #[tauri::command]
 pub async fn prepare_track(state: State<'_, AppState>, track_id: i64, ahead: Option<bool>) -> AppResult<media::PreparedTrack> {
-    in_turn(ahead, media::prepare_track(&state, track_id)).await
+    let ahead = ahead.unwrap_or(false);
+    in_turn(ahead, media::prepare_track(&state, track_id, !ahead)).await
 }
 
 #[tauri::command]
@@ -231,7 +233,8 @@ pub async fn prepare_video(
     cover_url: Option<String>,
     ahead: Option<bool>,
 ) -> AppResult<media::PreparedTrack> {
-    in_turn(ahead, media::prepare_video(&state, &video_id, cover_url)).await
+    let ahead = ahead.unwrap_or(false);
+    in_turn(ahead, media::prepare_video(&state, &video_id, cover_url, !ahead)).await
 }
 
 // ---------- Playlists propias ----------
@@ -339,7 +342,7 @@ pub fn start_cover_fill(app: tauri::AppHandle, playlist_id: i64) {
 /// Deja lista de antemano una pista precargada. Los fallos se ignoran.
 #[tauri::command]
 pub async fn warm_audio(state: State<'_, AppState>, video_id: String) -> AppResult<()> {
-    in_turn(Some(true), crate::audio_proxy::warm(&state, &video_id)).await
+    in_turn(true, crate::audio_proxy::warm(&state, &video_id)).await
 }
 
 /// Android: orden al reproductor nativo (cargar, pausar, buscar, volumen…).

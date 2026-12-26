@@ -421,7 +421,7 @@ async fn fetch(app: &AppHandle, state: &AppState, job: &Job, part_out: &mut Opti
 async fn patient_chunk(state: &AppState, video_id: &str, pos: u64) -> AppResult<crate::audio_proxy::Chunk> {
     let mut tries = 0;
     loop {
-        let wait = match crate::audio_proxy::fetch_chunk(state, video_id, pos, pos + CHUNK - 1).await {
+        let wait = match crate::audio_proxy::fetch_chunk(state, video_id, pos, pos + CHUNK - 1, None).await {
             Err(AppError::YouTube(_)) if tries < 2 => 2,
             Err(AppError::Offline(_)) if tries < 5 => 3,
             r => return r,

@@ -461,7 +461,7 @@ export class Player {
     this.queue.push(...tracks);
     this.base.push(...tracks);
     this.emitQueue();
-    this.prefetch(this.nextIndex());
+    void this.prefetch(this.nextIndex());
   }
 
   removeFromQueue(i: number) {
@@ -542,7 +542,7 @@ export class Player {
     this.emit("streamInfo", n.prepared);
     this.emitQueue();
     this.emitState();
-    this.prefetch(this.nextIndex());
+    void this.prefetch(this.nextIndex());
   }
 
   private async onEnded() {
@@ -608,9 +608,12 @@ export class Player {
       if (gen !== this.generation) return;
       this.setLoading(false);
       this.syncNativeNext();
-      // Precarga las dos siguientes (escalonadas: no compiten con la que está arrancando).
-      this.prefetch(this.nextIndex());
-      window.setTimeout(() => gen === this.generation && this.nextIndex() > 0 && this.prefetch(this.nextIndex() + 1), 2500);
+      // Precarga las dos siguientes, de una en una: no compiten entre sí ni con la que está arrancando.
+      const next = this.prefetch(this.nextIndex());
+      window.setTimeout(async () => {
+        await next;
+        if (gen === this.generation && this.nextIndex() > 0) void this.prefetch(this.nextIndex() + 1);
+      }, 2500);
     } catch (e) {
       if (gen !== this.generation) return;
       if (e instanceof DOMException) {
@@ -755,20 +758,31 @@ export class Player {
   /** Precarga de las siguientes pistas (Ajustes → Reproducción). */
   prefetchEnabled = true;
 
-  private prefetch(index: number) {
+  private async prefetch(index: number) {
     const t = this.queue[index];
     if (!t || !this.prefetchEnabled) return;
-    prepare(t, true)
-      .then((p) => {
-        t.videoId = p.videoId;
-        t.matchScore = p.score;
-        if (p.coverUrl) t.coverUrl = p.coverUrl;
-        // Deja descargado el primer trozo: al llegar a esta pista suena al instante.
-        return api.warmAudio(p.videoId);
-      })
-      .catch(() => {
-        /* se reintentará al llegar a ella */
-      });
+    const gen = this.generation;
+    try {
+      const p = await prepare(t, true);
+      t.videoId = p.videoId;
+      t.matchScore = p.score;
+      if (p.coverUrl) t.coverUrl = p.coverUrl;
+      // Deja descargado el primer trozo: al llegar a esta pista suena al instante.
+      await this.spareLine();
+      if (gen === this.generation) await api.warmAudio(p.videoId);
+    } catch {
+      /* se reintentará al llegar a ella */
+    }
+  }
+
+  /** Con una conexión floja, lo que suena va primero: espera (con tope) a que tenga 20 s de margen. */
+  private async spareLine() {
+    const a = this.audio;
+    for (let i = 0; i < 40 && !this.nativeAudio && !a.paused; i++) {
+      const until = a.buffered.length ? a.buffered.end(a.buffered.length - 1) : 0;
+      if (until - a.currentTime > 20 || a.duration - until < 1) return;
+      await new Promise((r) => window.setTimeout(r, 500));
+    }
   }
 
   play() {

@@ -350,8 +350,8 @@ export class ThemeHost {
     "library.collection": async (kind, id) => this.collection(await api.openCollection(kind as CollectionKind, this.id(id))),
     "library.radio": async (r) => {
       const row = this.resolve(r);
-      // Sin vídeo conocido todavía (pistas importadas): se resuelve primero.
-      const videoId = row.videoId ?? (await api.prepareTrack(row.id)).videoId;
+      // Sin vídeo conocido todavía (pistas importadas): se resuelve primero (`true`: no va a sonar).
+      const videoId = row.videoId ?? (await api.prepareTrack(row.id, true)).videoId;
       return { tracks: (await api.radioTracks(videoId)).map((t, i) => this.track(toTrackRow(t, i))) };
     },
     "library.mix": async (id) => ({ tracks: (await api.radioTracks(this.id(id))).map((t, i) => this.track(toTrackRow(t, i))) }),

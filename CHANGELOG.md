@@ -23,6 +23,9 @@ menos.
 - En el PC, una canción que nunca has oído empieza casi dos segundos antes. YouTube entregaba
   incompleta una de cada tres y había que volver a pedirla; ahora casi nunca pasa. Tampoco espera ya
   detrás de las descargas ni de las canciones que se van preparando.
+- Con una conexión lenta, en el PC las canciones empiezan antes y saltar a otro punto ya no deja la
+  música parada. Muiska pide primero trozos pequeños, que crecen mientras suena, y lo que acabas de
+  pulsar va por delante de todo lo demás.
 - Al abrir la app, la canción en la que te quedaste se prepara sola: al darle a seguir, suena.
 - Un grupo de dispositivos y el control a distancia aguantan un corte de Wi-Fi. Se reconectan solos
   y, si no hay manera, avisan.
@@ -35,6 +38,7 @@ menos.
 ### Arreglado
 
 - Nada más abrir la app, una búsqueda podía quedarse en «Buscando…» para siempre.
+- Con el disco del equipo muy ocupado, Muiska podía no llegar a abrirse. Ahora espera.
 - Si ibas a otra sección mientras Muiska cargaba, volvía sola a Inicio.
 - Cuando YouTube pedía esperar un rato, Muiska daba el video por borrado y cambiaba la canción por
   otra versión.

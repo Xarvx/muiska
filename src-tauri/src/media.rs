@@ -99,6 +99,9 @@ async fn match_without(state: &AppState, track_id: i64, gone: &[String]) -> AppR
 /// YouTube la dio recortada, ese comienzo basta para empezar y la URL buena la pide después quien
 /// quiera el resto: no se guarda, y la siguiente llamada resuelve otra.
 pub async fn ensure_stream(state: &AppState, video_id: &str, warm: bool) -> AppResult<(CachedStream, Option<String>)> {
+    if warm {
+        state.audio_now.put_on(video_id, false);
+    }
     if let Some(s) = db::fresh_stream(&state.db, video_id).await? {
         return Ok((s, None));
     }
@@ -157,9 +160,10 @@ pub async fn track_audio(state: &AppState, track_id: i64, warm: bool) -> AppResu
     }
 }
 
-/// Deja una pista lista para sonar: coincidencia + URL en caché + carátula.
-pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<PreparedTrack> {
-    let (m, s, thumbnail) = track_audio(state, track_id, true).await?;
+/// Deja una pista lista para sonar: coincidencia + URL en caché + carátula. `warm`, como en
+/// [`ensure_stream`].
+pub async fn prepare_track(state: &AppState, track_id: i64, warm: bool) -> AppResult<PreparedTrack> {
+    let (m, s, thumbnail) = track_audio(state, track_id, warm).await?;
 
     // Carátula: la de la pista si ya tiene; si no, la del resultado de YTM
     // (cuadrada, del álbum) o, en su defecto, la miniatura del video.
@@ -183,10 +187,10 @@ pub async fn prepare_track(state: &AppState, track_id: i64) -> AppResult<Prepare
 }
 
 /// Prepara un video de YouTube Music directamente (resultado de búsqueda), sin pista en la base.
-pub async fn prepare_video(state: &AppState, video_id: &str, cover_url: Option<String>) -> AppResult<PreparedTrack> {
+pub async fn prepare_video(state: &AppState, video_id: &str, cover_url: Option<String>, warm: bool) -> AppResult<PreparedTrack> {
     let (s, thumbnail) = match local_stream(state, video_id).await? {
         Some(l) => (l, None),
-        None => ensure_stream(state, video_id, true).await?,
+        None => ensure_stream(state, video_id, warm).await?,
     };
     let cover_url = cover_url
         .or(thumbnail)

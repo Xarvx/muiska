@@ -45,6 +45,8 @@ pub struct AppState {
     pub covers: covers::Jobs,
     /// Primeros trozos de audio de las pistas precargadas.
     pub audio_warm: audio_proxy::Warm,
+    /// Qué canción suena y por dónde va.
+    pub audio_now: audio_proxy::Playing,
     /// Solo Linux: dirección del audio por HTTP, sin el `video_id` (ver `audio_http`).
     pub audio_base: std::sync::OnceLock<String>,
     /// Descargas en marcha.
@@ -59,7 +61,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(db: SqlitePool, http: reqwest::Client, ytm: ytm::YtMusic, ytdlp: ytdlp::YtDlp, lan: lan::Lan) -> Self {
-        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), audio_base: Default::default(), downloads: Default::default(), lan, updates: Default::default(), notice: Default::default() }
+        Self { db, http, ytm, ytdlp, resolve_locks: Default::default(), covers: Default::default(), audio_warm: Default::default(), audio_now: Default::default(), audio_base: Default::default(), downloads: Default::default(), lan, updates: Default::default(), notice: Default::default() }
     }
 
     pub fn resolve_lock_for(&self, video_id: &str) -> Arc<tokio::sync::Mutex<()>> {

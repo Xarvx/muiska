@@ -76,12 +76,14 @@ pub async fn open_in_memory() -> AppResult<SqlitePool> {
 }
 
 async fn connect(opts: SqliteConnectOptions, max: u32) -> AppResult<SqlitePool> {
+    // Con el disco saturado, abrir la base o esperar a otra escritura puede tardar más que los 30 s
+    // y 5 s de fábrica. Es lentitud, no un fallo: mejor esperar que no arrancar o perder un cambio.
     let opts = opts
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
-    Ok(SqlitePoolOptions::new().max_connections(max).connect_with(opts).await?)
+        .busy_timeout(Duration::from_secs(30));
+    Ok(SqlitePoolOptions::new().max_connections(max).acquire_timeout(Duration::from_secs(120)).connect_with(opts).await?)
 }
 
 /// Una lista como parámetro de `json_each(?)`: una sola consulta en vez de una por elemento.

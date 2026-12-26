@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tauri::Manager;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::ReadHalf;
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::AppState;
@@ -66,7 +67,9 @@ async fn answer(mut sock: TcpStream, key: &str, source: &impl Source) -> std::io
         return sock.write_all(NOT_FOUND).await;
     };
     let (start, end) = range.unwrap_or((0, None));
-    let (mut chunk, total) = match source.chunk(id, start, end).await {
+    let (mut asks, mut sock) = sock.split();
+    let Some(first) = wanted(&mut asks, source.chunk(id, start, end)).await else { return Ok(()) };
+    let (mut chunk, total) = match first {
         Ok(Chunk { total: None, .. }) => return sock.write_all(BAD_GATEWAY).await, // sin tamaño no hay barra
         Ok(c) => {
             let total = c.total.unwrap_or_default();
@@ -98,7 +101,8 @@ async fn answer(mut sock: TcpStream, key: &str, source: &impl Source) -> std::io
         if at > last {
             return sock.shutdown().await;
         }
-        chunk = match source.chunk(id, at, Some(last)).await {
+        let Some(next) = wanted(&mut asks, source.chunk(id, at, Some(last))).await else { return Ok(()) };
+        chunk = match next {
             Ok(c) if !c.body.is_empty() && c.total == Some(total) => c,
             // Cortar antes de lo anunciado es un error de red para el WebView: lo volverá a pedir.
             r => {
@@ -108,6 +112,16 @@ async fn answer(mut sock: TcpStream, key: &str, source: &impl Source) -> std::io
                 return Ok(());
             }
         };
+    }
+}
+
+/// Lo que dé `work`, o nada si el WebView cierra antes la conexión (saltó o cambió de pista): seguir
+/// bajando ese trozo le quitaría sitio a lo que ha pedido después.
+async fn wanted<T>(asks: &mut ReadHalf<'_>, work: impl Future<Output = T>) -> Option<T> {
+    let gone = async { while matches!(asks.read(&mut [0; 256]).await, Ok(1..)) {} };
+    tokio::select! {
+        r = work => Some(r),
+        () = gone => None,
     }
 }
 
@@ -150,6 +164,26 @@ mod tests {
             let body = self.audio.get(start as usize..to as usize).unwrap_or_default().to_vec();
             Ok(Chunk::new(body, "audio/webm", start, Some(total)))
         }
+    }
+
+    #[tokio::test]
+    async fn stops_downloading_when_nobody_waits() {
+        struct Slow;
+        impl Source for Slow {
+            async fn chunk(&self, _: &str, _: u64, _: Option<u64>) -> AppResult<Chunk> {
+                std::future::pending().await
+            }
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        client.write_all(b"GET /clave/abcdefghijk HTTP/1.1\r\n\r\n").await.unwrap();
+        let (sock, _) = listener.accept().await.unwrap();
+        let answering = tokio::spawn(async move { answer(sock, "clave", &Slow).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!answering.is_finished());
+        drop(client);
+        let ended = tokio::time::timeout(Duration::from_secs(5), answering).await;
+        assert!(ended.is_ok(), "siguió bajando");
     }
 
     /// Respuesta a `request`: cabecera y cuerpo.
