@@ -2,7 +2,7 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
-## Sin publicar
+## 0.7.0 — 28 de diciembre de 2026
 
 Un repaso a la app entera: casi todo lo de esta versión es que lo que ya había falle menos y gaste
 menos.
@@ -10,7 +10,7 @@ menos.
 ### Nuevo
 
 - **Linux.** Muiska ya suena en Linux, con los controles multimedia del escritorio y su propio
-  yt-dlp. De momento se compila desde el código (`.deb` o AppImage).
+  yt-dlp. Hay paquete `.deb` y AppImage.
 - **Las descargas pendientes siguen** al volver a abrir la app si la cerraste a la mitad.
 
 ### Mejorado

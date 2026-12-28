@@ -32,6 +32,7 @@ NO_STRIP=true npx tauri build   # .deb y AppImage
   entero y falla con las bibliotecas que trae yt-dlp.
 - Si el AppImage falla a medias, borra `src-tauri/target/release/bundle/appimage_deb` antes de
   repetir: Tauri reutiliza lo que quedó ahí.
+- Súbelos a la misma release como `Muiska_<versión>_amd64.deb` y `Muiska_<versión>_amd64.AppImage`.
 - No hace falta firmarlos: en Linux la app avisa de la versión nueva y abre la página de descargas.
 
 ## La clave de firma

@@ -32,9 +32,9 @@ Descarga el instalador de la última versión en [Releases](../../releases):
 
 - **Windows**: `Muiska_x.y.z_x64-setup.exe` (o el `.msi`).
 - **Android**: `muiska-x.y.z-arm64.apk` (arm64).
-- **Linux**: de momento se compila desde el código (abajo, en [Desarrollo](#desarrollo)).
+- **Linux** (x86-64, Ubuntu 24.04 o equivalente en adelante): `Muiska_x.y.z_amd64.deb` o `Muiska_x.y.z_amd64.AppImage` (dale permiso de ejecución).
 
-A partir de la 0.4.0, las siguientes versiones se instalan desde la propia app. Para saber si hay una nueva, Muiska consulta la página pública de releases en GitHub (Ajustes → Acerca de para apagarlo); no envía ningún dato.
+A partir de la 0.4.0, las siguientes versiones se instalan desde la propia app (en Linux, avisa y abre la página de descargas). Para saber si hay una nueva, Muiska consulta la página pública de releases en GitHub (Ajustes → Acerca de para apagarlo); no envía ningún dato.
 
 Qué cambió en cada versión: [CHANGELOG.md](CHANGELOG.md).
 
