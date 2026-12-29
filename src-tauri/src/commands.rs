@@ -171,8 +171,9 @@ pub async fn list_playlists(state: State<'_, AppState>) -> AppResult<Vec<Playlis
 }
 
 /// Una precarga (`ahead`) no le quita el turno a la canción que se acaba de pulsar.
-async fn in_turn<F: Future>(ahead: bool, work: F) -> F::Output {
-    if ahead { crate::ytdlp::later(work).await } else { work.await }
+// En el montón: un futuro grande dentro de un comando infla la pila del hilo principal (ver `ytm::calm`).
+fn in_turn<'a, F: Future + Send + 'a>(ahead: bool, work: F) -> std::pin::Pin<Box<dyn Future<Output = F::Output> + Send + 'a>> {
+    if ahead { Box::pin(crate::ytdlp::later(work)) } else { Box::pin(work) }
 }
 
 /// Busca la pista en YouTube Music (si hace falta) y cachea su URL de audio.

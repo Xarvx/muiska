@@ -1,0 +1,2 @@
+# Los comandos pasan por la pila del hilo principal: lo grande va en el montón (ver `ytm::calm`).
+future-size-threshold = 8000

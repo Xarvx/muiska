@@ -81,7 +81,7 @@ pub async fn get(pool: &SqlitePool, http: &reqwest::Client, ytm: &crate::ytm::Yt
     if !force && (old.is_some() || fresh_miss) {
         return Ok(old);
     }
-    let (found, missing) = fetch(http, ytm, q).await;
+    let (found, missing) = Box::pin(fetch(http, ytm, q)).await;
     let at = match (&found, missing) {
         (Some(_), _) | (None, Missing::None) => crate::db::now(),
         (None, Missing::Some) => crate::db::now() - MISS_TTL + UNSURE_TTL,

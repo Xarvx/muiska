@@ -7,13 +7,17 @@
    npm run tauri build
    pwsh scripts/android-build.ps1
    ```
-3. Copia los instaladores a `releases/<versión>/` con estos nombres exactos, que son los que
+3. Abre `src-tauri/target/release/muiska.exe` antes de publicar (usa tu biblioteca de verdad; para no
+   tocarla, compila con otro identificador, como abajo). La compilación de desarrollo no basta: la
+   0.7.0 solo se cerraba en la final. `cargo clippy` avisa de lo que lo causó, funciones asíncronas
+   demasiado grandes para la pila.
+4. Copia los instaladores a `releases/<versión>/` con estos nombres exactos, que son los que
    busca la app:
    - `Muiska_<versión>_x64-setup.exe`
    - `Muiska_<versión>_x64_en-US.msi`
    - `muiska-<versión>-arm64.apk`
-4. Fírmalos: `pwsh scripts/sign-release.ps1 -Version <versión>` deja un `.sig` junto a cada uno.
-5. Crea la release `v<versión>` en GitHub con los tres instaladores **y los tres `.sig`**. El texto
+5. Fírmalos: `pwsh scripts/sign-release.ps1 -Version <versión>` deja un `.sig` junto a cada uno.
+6. Crea la release `v<versión>` en GitHub con los tres instaladores **y los tres `.sig`**. El texto
    de la release es lo que la app enseña en «Qué hay de nuevo».
 
 Una release sin `.sig` no rompe nada: la app avisa y ofrece abrir la página, pero no la instala.

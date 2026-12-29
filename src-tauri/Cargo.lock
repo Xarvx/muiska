@@ -2479,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "muiska"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "any_ascii",
  "base64 0.22.1",

@@ -1,6 +1,6 @@
 [package]
 name = "muiska"
-version = "0.7.0"
+version = "0.7.1"
 description = "Cliente de música multiplataforma: playlists de Spotify, audio de YouTube Music"
 authors = ["kxtudios"]
 license = "GPL-3.0-or-later"
@@ -72,3 +72,6 @@ strip = true
 [lints.rust]
 # MSVC imprime "Creando biblioteca …" al enlazar el cdylib; no es un problema.
 linker_messages = "allow"
+
+[lints.clippy]
+large_futures = "warn"

@@ -161,10 +161,15 @@ fn yt_err(e: rustypipe::error::Error) -> AppError {
 /// Espera una respuesta de rustypipe. Cuando no consigue su identificador de visitante (sin conexión,
 /// por ejemplo) no da un error: se cae con un `unwrap`, y quien esperase el comando se quedaría
 /// esperando para siempre. Aquí esa caída pasa a ser un error más.
-pub(crate) async fn calm<T>(answer: impl Future<Output = Result<T, rustypipe::error::Error>>) -> AppResult<T> {
+///
+/// Va en el montón a propósito: estos futuros ocupan decenas de KB cada uno y, dentro de los
+/// comandos, desbordaban la pila del hilo principal en Windows (1 MB) nada más abrir la 0.7.0.
+pub(crate) fn calm<'a, T: 'a>(
+    answer: impl Future<Output = Result<T, rustypipe::error::Error>> + Send + 'a,
+) -> std::pin::Pin<Box<dyn Future<Output = AppResult<T>> + Send + 'a>> {
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    let mut answer = std::pin::pin!(answer);
-    std::future::poll_fn(|cx| match catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx))) {
+    let mut answer = Box::pin(answer);
+    Box::pin(std::future::poll_fn(move |cx| match catch_unwind(AssertUnwindSafe(|| answer.as_mut().poll(cx))) {
         Ok(poll) => poll.map(|r| r.map_err(yt_err)),
         Err(panic) => {
             let why = panic.downcast_ref::<String>().map_or("", String::as_str);
@@ -176,8 +181,7 @@ pub(crate) async fn calm<T>(answer: impl Future<Output = Result<T, rustypipe::er
                 AppError::YouTube("no contestó como se esperaba; inténtalo de nuevo".into())
             }))
         }
-    })
-    .await
+    }))
 }
 
 #[cfg(test)]

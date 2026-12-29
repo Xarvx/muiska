@@ -2,6 +2,14 @@
 
 Las descargas de cada versión están en [Releases](../../releases).
 
+## 0.7.1 — 29 de diciembre de 2026
+
+### Arreglado
+
+- En Windows, la 0.7.0 se cerraba sola nada más abrirla. Si te pasa, descarga esta versión e
+  instálala encima: no se pierde nada.
+- En Android, menos memoria en las operaciones internas, que también podía acabar en un cierre.
+
 ## 0.7.0 — 28 de diciembre de 2026
 
 Un repaso a la app entera: casi todo lo de esta versión es que lo que ya había falle menos y gaste
